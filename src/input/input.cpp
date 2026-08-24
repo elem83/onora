@@ -5,6 +5,12 @@ InputSystem::InputSystem() {
     m_eventQueue.reserve(128);
 }
 
+auto InputSystem::beginFrame() -> void {
+    // only mouse deltas need this treatment
+    m_mouseDeltaX = 0.0;
+    m_mouseDeltaY = 0.0;
+}
+
 auto InputSystem::pushKeyEvent(int key, int action) -> void {
     if (key < 0 || key >= 512) {
         return;

@@ -37,6 +37,7 @@ struct InputSystem {
     auto pushMousePositionEvent(double x, double y) -> void;
 
     auto update() -> void;
+    auto beginFrame() -> void;
 
     [[nodiscard]] inline auto isKeyDown(int key) const -> bool {
         return m_currentKeyStates[static_cast<size_t>(key)];

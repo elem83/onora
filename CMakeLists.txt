@@ -48,8 +48,9 @@ add_executable(onora
     src/main.cpp
     src/input/input.cpp
     src/windowing/window.cpp
+    src/renderer/renderer.cpp
 )
 
 target_include_directories(onora PRIVATE src)
-target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}")
+target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES)
 target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator)
