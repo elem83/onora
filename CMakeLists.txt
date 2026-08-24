@@ -44,13 +44,44 @@ FetchContent_Declare(
 set(VMA_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(vma)
 
+FetchContent_Declare(
+    cgltf
+    GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+    GIT_TAG        v1.13
+)
+FetchContent_MakeAvailable(cgltf)
+
+FetchContent_Declare(
+    stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG        master
+)
+FetchContent_MakeAvailable(stb)
+
+FetchContent_Declare(
+    glm
+    GIT_REPOSITORY https://github.com/g-truc/glm.git
+    GIT_TAG        1.0.1
+)
+FetchContent_MakeAvailable(glm)
+
 add_executable(onora
     src/main.cpp
     src/input/input.cpp
     src/windowing/window.cpp
     src/renderer/renderer.cpp
+    src/renderer/vma_allocator.cpp
+    src/renderer/descriptors.cpp
+    src/renderer/buffer_manager.cpp
+    src/renderer/texture_manager.cpp
+    src/renderer/mesh_loader.cpp
+    src/renderer/material_manager.cpp
 )
 
-target_include_directories(onora PRIVATE src)
+target_include_directories(onora PRIVATE
+    src
+    ${cgltf_SOURCE_DIR}
+    ${stb_SOURCE_DIR}
+)
 target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES)
-target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator)
+target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm)
