@@ -2,10 +2,9 @@
 
 #include <cstring>
 
-#include "shaders.inc"
-
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <fstream>
 #include <print>
 #include <set>
 #include <volk.h>
@@ -20,6 +19,19 @@
     } while (0)
 
 namespace {
+
+auto loadSpv(const char* path) -> std::vector<uint32_t> {
+    std::ifstream file(path, std::ios::ate | std::ios::binary);
+    if (!file.is_open()) {
+        std::println(stderr, "Onora: failed to open shader: {}", path);
+        return {};
+    }
+    size_t fileSize = static_cast<size_t>(file.tellg());
+    std::vector<uint32_t> buffer(fileSize / sizeof(uint32_t));
+    file.seekg(0);
+    file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(fileSize));
+    return buffer;
+}
 
 auto findQueueFamilies(VkPhysicalDevice device, VkSurfaceKHR surface) -> std::pair<uint32_t, uint32_t> {
     uint32_t count = 0;
@@ -424,8 +436,11 @@ auto Renderer::createDepthResources() -> bool {
 }
 
 auto Renderer::createPipelines() -> bool {
-    VkShaderModule vertModule = VK_NULL_HANDLE;
-    VkShaderModule fragModule = VK_NULL_HANDLE;
+    auto vertCode = loadSpv(SHADER_DIR "/mesh_vert.spv");
+    auto fragCode = loadSpv(SHADER_DIR "/mesh_frag.spv");
+    if (vertCode.empty() || fragCode.empty()) {
+        return false;
+    }
 
     auto createShaderModule = [&](const uint32_t* code, size_t size, VkShaderModule* out) -> bool {
         VkShaderModuleCreateInfo info{};
@@ -435,11 +450,14 @@ auto Renderer::createPipelines() -> bool {
         return vkCreateShaderModule(m_device, &info, nullptr, out) == VK_SUCCESS;
     };
 
-    if (!createShaderModule(mesh_vert_spv, mesh_vert_spv_size * sizeof(uint32_t), &vertModule)) {
+    VkShaderModule vertModule = VK_NULL_HANDLE;
+    VkShaderModule fragModule = VK_NULL_HANDLE;
+
+    if (!createShaderModule(vertCode.data(), vertCode.size() * sizeof(uint32_t), &vertModule)) {
         std::println(stderr, "Onora: failed to create vertex shader module");
         return false;
     }
-    if (!createShaderModule(mesh_frag_spv, mesh_frag_spv_size * sizeof(uint32_t), &fragModule)) {
+    if (!createShaderModule(fragCode.data(), fragCode.size() * sizeof(uint32_t), &fragModule)) {
         std::println(stderr, "Onora: failed to create fragment shader module");
         vkDestroyShaderModule(m_device, vertModule, nullptr);
         return false;

@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+find_program(SLANGC slangc REQUIRED)
+
 include(FetchContent)
 
 FetchContent_Declare(
@@ -65,6 +67,45 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(glm)
 
+set(SHADER_DIR ${CMAKE_SOURCE_DIR}/shaders)
+set(SHADER_OUT_DIR ${CMAKE_BINARY_DIR}/shaders)
+file(MAKE_DIRECTORY ${SHADER_OUT_DIR})
+
+set(SHADER_DEFS
+    mesh.slang vertex meshVertex mesh_vert
+    mesh.slang fragment meshFragment mesh_frag
+)
+
+set(SPV_OUTPUTS "")
+list(LENGTH SHADER_DEFS SHADER_DEFS_LEN)
+
+set(I 0)
+while(I LESS SHADER_DEFS_LEN)
+    list(GET SHADER_DEFS ${I}     SLANG_FILE)
+    math(EXPR I "${I} + 1")
+    list(GET SHADER_DEFS ${I}     STAGE)
+    math(EXPR I "${I} + 1")
+    list(GET SHADER_DEFS ${I}     ENTRY)
+    math(EXPR I "${I} + 1")
+    list(GET SHADER_DEFS ${I}     OUTPUT_NAME)
+    math(EXPR I "${I} + 1")
+
+    set(SPV_FILE ${SHADER_OUT_DIR}/${OUTPUT_NAME}.spv)
+
+    add_custom_command(
+        OUTPUT ${SPV_FILE}
+        COMMAND ${SLANGC} -target spirv -stage ${STAGE} -entry ${ENTRY}
+                -o ${SPV_FILE} ${SHADER_DIR}/${SLANG_FILE}
+        DEPENDS ${SHADER_DIR}/${SLANG_FILE}
+        COMMENT "Compiling ${SLANG_FILE} [${STAGE}:${ENTRY}] -> ${OUTPUT_NAME}.spv"
+        VERBATIM
+    )
+
+    list(APPEND SPV_OUTPUTS ${SPV_FILE})
+endwhile()
+
+add_custom_target(shaders DEPENDS ${SPV_OUTPUTS})
+
 add_executable(onora
     src/main.cpp
     src/input/input.cpp
@@ -83,5 +124,6 @@ target_include_directories(onora PRIVATE
     ${cgltf_SOURCE_DIR}
     ${stb_SOURCE_DIR}
 )
-target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES)
+target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"")
 target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm)
+add_dependencies(onora shaders)
