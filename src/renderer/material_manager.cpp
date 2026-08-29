@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include <print>
+
 auto MaterialManager::init(VkDevice device, BufferManager& bufferManager) -> void {
     m_device = device;
     m_bufferManager = &bufferManager;
@@ -49,18 +51,14 @@ auto MaterialManager::uploadToGpu() -> void {
         return;
     }
 
-    if (m_ssbo.buffer == VK_NULL_HANDLE || m_ssbo.size < newSize) {
-        m_ssbo = m_bufferManager->createStorageBuffer(static_cast<uint32_t>(newSize));
+    VmaAllocator allocator = m_bufferManager->getAllocator();
+
+    // Destroy the old buffer if it exists
+    if (m_ssbo.buffer != VK_NULL_HANDLE) {
+        vmaDestroyBuffer(allocator, m_ssbo.buffer, m_ssbo.allocation);
+        m_ssbo = {};
     }
 
-    void* mapped = nullptr;
-    VmaAllocationCreateInfo info{};
-    // for now, recreate the buffer with fresh data
-    // TODO: do something about this
-    VkBuffer newBuffer = VK_NULL_HANDLE;
-    VmaAllocation newAlloc = VK_NULL_HANDLE;
-
-    VmaAllocator allocator = m_bufferManager->getAllocator();
     VkBufferCreateInfo bufInfo{};
     bufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     bufInfo.size = newSize;
@@ -70,20 +68,18 @@ auto MaterialManager::uploadToGpu() -> void {
     vmaInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
     vmaInfo.usage = VMA_MEMORY_USAGE_CPU_ONLY;
 
-    vmaCreateBuffer(allocator, &bufInfo, &vmaInfo, &newBuffer, &newAlloc, nullptr);
-
-    void* data = nullptr;
-    vmaMapMemory(allocator, newAlloc, &data);
-    memcpy(data, m_gpuData.data(), newSize);
-    vmaUnmapMemory(allocator, newAlloc);
-
-    if (m_ssbo.buffer) {
-        vmaDestroyBuffer(allocator, m_ssbo.buffer, m_ssbo.allocation);
+    if (vmaCreateBuffer(allocator, &bufInfo, &vmaInfo, &m_ssbo.buffer, &m_ssbo.allocation, nullptr) != VK_SUCCESS) {
+        std::println(stderr, "Onora: failed to recreate material SSBO");
+        return;
     }
 
-    m_ssbo.buffer = newBuffer;
-    m_ssbo.allocation = newAlloc;
     m_ssbo.size = static_cast<uint32_t>(newSize);
+
+    void* data = nullptr;
+    vmaMapMemory(allocator, m_ssbo.allocation, &data);
+    memcpy(data, m_gpuData.data(), newSize);
+    vmaUnmapMemory(allocator, m_ssbo.allocation);
+
     m_dirty = false;
 }
 

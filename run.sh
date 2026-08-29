@@ -13,6 +13,12 @@ build() {
   (cd build/ && ninja)
 }
 
+build_o3() {
+  BUILD_DIR_O3="build_o3"
+  [ -f "$BUILD_DIR_O3/build.ninja" ] || cmake -S . -B "$BUILD_DIR_O3" -G Ninja -DCMAKE_CXX_COMPILER="${CXX:-clang++}" -DCMAKE_CXX_FLAGS="-O3"
+  (cd "$BUILD_DIR_O3" && ninja)
+}
+
 run() {
   build
   echo ""
@@ -35,13 +41,14 @@ clean() {
 
 case "${1:-run}" in
   build)      build ;;
+  build_o3)   build_o3 ;;
   run)        run ;;
   lint)       lint ;;
   fmt)        fomt ;;
   clean)      clean ;;
   configure)  configure ;;
   *)
-    echo "Usage: $0 {build|run|lint|fmt|clean|configure}"
+    echo "Usage: $0 {build|build_o3|run|lint|fmt|clean|configure}"
     exit 1
     ;;
 esac

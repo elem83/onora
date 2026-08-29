@@ -57,6 +57,7 @@ class BufferManager {
     auto createIndexBuffer(std::span<const uint32_t> indices) -> GpuBuffer;
     auto createUniformBuffer(uint32_t size) -> GpuBuffer;
     auto createStorageBuffer(uint32_t size) -> GpuBuffer;
+    auto createGpuStorageBuffer(uint32_t size) -> GpuBuffer;
     auto destroyBuffer(const GpuBuffer& buf) -> void;
 
     auto frameAllocate(uint32_t size) -> std::pair<void*, VkBuffer>;

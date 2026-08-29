@@ -178,6 +178,30 @@ auto BufferManager::createStorageBuffer(uint32_t size) -> GpuBuffer {
     return result;
 }
 
+auto BufferManager::createGpuStorageBuffer(uint32_t size) -> GpuBuffer {
+    GpuBuffer result{};
+    result.size = size;
+
+    VkBufferCreateInfo bufInfo{};
+    bufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufInfo.size = size;
+    bufInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bufInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    VmaAllocationCreateInfo vmaInfo{};
+    vmaInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+
+    VkResult res = vmaCreateBuffer(m_allocator, &bufInfo, &vmaInfo, &result.buffer, &result.allocation, nullptr);
+    if (res != VK_SUCCESS) {
+        std::println(stderr, "Onora: failed to create GPU storage buffer (size={}): {}", size, static_cast<int>(res));
+        result.buffer = VK_NULL_HANDLE;
+        result.allocation = VK_NULL_HANDLE;
+        result.size = 0;
+    }
+
+    return result;
+}
+
 auto BufferManager::destroyBuffer(const GpuBuffer& buf) -> void {
     if (buf.buffer) {
         vmaDestroyBuffer(m_allocator, buf.buffer, buf.allocation);

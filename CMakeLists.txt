@@ -74,6 +74,25 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(meshoptimizer)
 
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG        v1.91.5
+)
+FetchContent_MakeAvailable(imgui)
+add_library(imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_demo.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
+)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_link_libraries(imgui PUBLIC glfw volk_headers)
+target_compile_definitions(imgui PUBLIC VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
+
 set(SHADER_DIR ${CMAKE_SOURCE_DIR}/shaders)
 set(SHADER_OUT_DIR ${CMAKE_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_OUT_DIR})
@@ -141,5 +160,5 @@ target_include_directories(onora PRIVATE
     ${stb_SOURCE_DIR}
 )
 target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"")
-target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer)
+target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui)
 add_dependencies(onora shaders)

@@ -1,5 +1,6 @@
 #include "renderer.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 
@@ -9,6 +10,9 @@
 #include <algorithm>
 #include <fstream>
 #include <glm/gtc/matrix_transform.hpp>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_vulkan.h>
 #include <print>
 #include <set>
 #include <volk.h>
@@ -216,23 +220,31 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     createCommandBuffers();
     createSyncObjects();
     recreateFrameResources();
+    createQueryPool();
+    createImguiPool();
+    initImgui(window);
+    m_lastFpsTime = std::chrono::steady_clock::now();
 
     std::println("Onora: renderer initialized (Vulkan 1.3, dynamic rendering, PBR)");
     return true;
 }
 
 auto Renderer::updateGlobalDescriptorSet() -> void {
-    VkDescriptorBufferInfo cameraInfo{};
-    cameraInfo.buffer = m_cameraUBO.buffer;
-    cameraInfo.offset = 0;
-    cameraInfo.range = sizeof(CameraData);
+    VkDescriptorBufferInfo cameraInfo{
+        .buffer = m_cameraUBO.buffer,
+        .offset = 0,
+        .range = sizeof(CameraData),
+    };
+    VkDescriptorBufferInfo lightInfo{
+        .buffer = m_lightSSBO.buffer,
+        .offset = 0,
+        .range = sizeof(LightData),
+    };
 
-    VkDescriptorBufferInfo lightInfo{};
-    lightInfo.buffer = m_lightSSBO.buffer;
-    lightInfo.offset = 0;
-    lightInfo.range = sizeof(LightData);
+    VkDescriptorBufferInfo tileCountInfo{};
+    VkDescriptorBufferInfo tileIndicesInfo{};
 
-    std::array<VkWriteDescriptorSet, 5> writes{};
+    std::array<VkWriteDescriptorSet, 4> writes{};
 
     writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[0].dstSet = m_globalDescriptorSet;
@@ -248,11 +260,16 @@ auto Renderer::updateGlobalDescriptorSet() -> void {
     writes[1].descriptorCount = 1;
     writes[1].pBufferInfo = &lightInfo;
 
+    uint32_t writeCount = 2;
+
     if (m_tileLightCount.buffer) {
-        VkDescriptorBufferInfo tileCountInfo{};
         tileCountInfo.buffer = m_tileLightCount.buffer;
         tileCountInfo.offset = 0;
         tileCountInfo.range = m_tileLightCount.size;
+
+        tileIndicesInfo.buffer = m_tileLightIndices.buffer;
+        tileIndicesInfo.offset = 0;
+        tileIndicesInfo.range = m_tileLightIndices.size;
 
         writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[2].dstSet = m_globalDescriptorSet;
@@ -261,20 +278,16 @@ auto Renderer::updateGlobalDescriptorSet() -> void {
         writes[2].descriptorCount = 1;
         writes[2].pBufferInfo = &tileCountInfo;
 
-        VkDescriptorBufferInfo tileIndicesInfo{};
-        tileIndicesInfo.buffer = m_tileLightIndices.buffer;
-        tileIndicesInfo.offset = 0;
-        tileIndicesInfo.range = m_tileLightIndices.size;
-
         writes[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[3].dstSet = m_globalDescriptorSet;
         writes[3].dstBinding = 6;
         writes[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         writes[3].descriptorCount = 1;
         writes[3].pBufferInfo = &tileIndicesInfo;
+
+        writeCount = 4;
     }
 
-    uint32_t writeCount = m_tileLightCount.buffer ? 4 : 2;
     vkUpdateDescriptorSets(m_device, writeCount, writes.data(), 0, nullptr);
 }
 
@@ -481,9 +494,14 @@ auto Renderer::pickPhysicalDevice() -> bool {
 }
 
 auto Renderer::createLogicalDevice() -> bool {
+    VkPhysicalDeviceHostQueryResetFeatures hostQueryResetFeatures{};
+    hostQueryResetFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES;
+    hostQueryResetFeatures.hostQueryReset = VK_TRUE;
+
     VkPhysicalDeviceShaderDrawParametersFeatures drawParamsFeatures{};
     drawParamsFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES;
     drawParamsFeatures.shaderDrawParameters = VK_TRUE;
+    drawParamsFeatures.pNext = &hostQueryResetFeatures;
 
     VkPhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeatures{};
     dynamicRenderingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
@@ -930,9 +948,11 @@ auto Renderer::createTileBuffers() -> void {
     uint32_t tilesY = (m_swapchainExtent.height + TILE_SIZE - 1) / TILE_SIZE;
     uint32_t totalTiles = tilesX * tilesY;
 
-    m_tileLightCount = m_bufferManager.createStorageBuffer(totalTiles * sizeof(uint32_t));
-    m_tileLightIndices = m_bufferManager.createStorageBuffer(static_cast<__ssize_t>(totalTiles * MAX_LIGHTS_PER_TILE) *
-                                                             sizeof(uint32_t));
+    VkDeviceSize countBytes = static_cast<VkDeviceSize>(totalTiles) * sizeof(uint32_t);
+    m_tileLightCount = m_bufferManager.createGpuStorageBuffer(static_cast<uint32_t>(countBytes));
+
+    VkDeviceSize indicesBytes = static_cast<VkDeviceSize>(totalTiles) * MAX_LIGHTS_PER_TILE * sizeof(uint32_t);
+    m_tileLightIndices = m_bufferManager.createGpuStorageBuffer(static_cast<uint32_t>(indicesBytes));
 }
 
 auto Renderer::createLightCullPipeline() -> bool {
@@ -1031,6 +1051,78 @@ auto Renderer::dispatchLightCulling(VkCommandBuffer cmd) -> void {
     vkCmdPushConstants(cmd, m_lightCullPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(CullPush), &cullPush);
 
     vkCmdDispatch(cmd, tilesX, tilesY, 1);
+}
+
+auto Renderer::createQueryPool() -> void {
+    VkQueryPoolCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = 2;
+    vkCreateQueryPool(m_device, &info, nullptr, &m_queryPool);
+    vkResetQueryPool(m_device, m_queryPool, 0, 2);
+}
+
+auto Renderer::createImguiPool() -> bool {
+    VkDescriptorPoolSize sizes[] = {{.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, .descriptorCount = 100},
+                                    {.type = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, .descriptorCount = 100}};
+    VkDescriptorPoolCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+    info.maxSets = 1000;
+    info.poolSizeCount = 11;
+    info.pPoolSizes = sizes;
+    return vkCreateDescriptorPool(m_device, &info, nullptr, &m_imguiPool) == VK_SUCCESS;
+}
+
+auto Renderer::initImgui(GLFWwindow* window) -> bool {
+    if (!m_imguiPool) {
+        return false;
+    }
+    ImGui_ImplVulkan_LoadFunctions(
+        [](const char* name, void* user_data) -> PFN_vkVoidFunction {
+            return reinterpret_cast<PFN_vkVoidFunction>(
+                vkGetInstanceProcAddr(*static_cast<VkInstance*>(user_data), name));
+        },
+        &m_instance);
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::StyleColorsDark();
+    ImGui_ImplGlfw_InitForVulkan(window, true);
+    ImGui_ImplVulkan_InitInfo ii{};
+    ii.Instance = m_instance;
+    ii.PhysicalDevice = m_physicalDevice;
+    ii.Device = m_device;
+    ii.QueueFamily = m_graphicsQueueFamily;
+    ii.Queue = m_graphicsQueue;
+    ii.DescriptorPool = m_imguiPool;
+    ii.MinImageCount = 2;
+    ii.ImageCount = static_cast<uint32_t>(m_swapchainImages.size());
+    ii.MSAASamples = m_msaaSamples;
+    ii.UseDynamicRendering = true;
+    VkFormat colorFormat = m_swapchainFormat;
+    ii.PipelineRenderingCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+    ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &colorFormat;
+    ii.PipelineRenderingCreateInfo.depthAttachmentFormat = m_depthFormat;
+    return ImGui_ImplVulkan_Init(&ii);
+}
+
+auto Renderer::shutdownImgui() -> void {
+    if (m_imguiPool) {
+        vkDeviceWaitIdle(m_device);
+        ImGui_ImplVulkan_Shutdown();
+        ImGui_ImplGlfw_Shutdown();
+        ImGui::DestroyContext();
+    }
 }
 
 auto Renderer::createSkyboxPipeline() -> void {
@@ -1313,6 +1405,34 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     vkBeginCommandBuffer(cmd, &beginInfo);
 
+    m_frameTriCount = 0;
+    for (auto& o : objects) {
+        m_frameTriCount += o.mesh->indexCount / 3;
+    }
+    {
+        uint64_t ts[2]{};
+        if (m_queryPool &&
+            vkGetQueryPoolResults(m_device, m_queryPool, 0, 2, sizeof(ts), ts, sizeof(uint64_t),
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
+            ts[1] > ts[0]) {
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(m_physicalDevice, &props);
+            m_gpuMs = static_cast<double>(ts[1] - ts[0]) * props.limits.timestampPeriod / 1e6;
+        }
+        auto now = std::chrono::steady_clock::now();
+        m_fpsFrameCount++;
+        double elapsed = std::chrono::duration<double>(now - m_lastFpsTime).count();
+        if (elapsed >= 0.5) {
+            m_fps = m_fpsFrameCount / elapsed;
+            m_fpsFrameCount = 0;
+            m_lastFpsTime = now;
+        }
+    }
+    if (m_queryPool) {
+        vkCmdResetQueryPool(cmd, m_queryPool, 0, 2);
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_queryPool, 0);
+    }
+
     bool useMsaa = m_msaaSamples != VK_SAMPLE_COUNT_1_BIT;
 
     VkImageMemoryBarrier swapchainBarrier{};
@@ -1372,7 +1492,7 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
 
     dispatchLightCulling(cmd);
 
-    {
+    if (m_tileLightCount.buffer && m_tileLightIndices.buffer) {
         VkBufferMemoryBarrier barriers[2]{};
         barriers[0].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
         barriers[0].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -1508,6 +1628,25 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
         vkCmdDrawIndexed(cmd, obj.mesh->indexCount, 1, 0, 0, 0);
     }
 
+    if (m_queryPool) {
+        ImGui_ImplVulkan_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.35f);
+        ImGui::Begin("HUD", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize |
+                         ImGuiWindowFlags_NoMove);
+        ImGui::Text("FPS %.0f | %.2f ms | %u tris", m_fps, m_gpuMs, m_frameTriCount);
+        ImGui::End();
+        ImGui::Render();
+        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+    }
+
+    if (m_queryPool) {
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_queryPool, 1);
+    }
+
     vkCmdEndRendering(cmd);
 
     swapchainBarrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1575,7 +1714,11 @@ auto Renderer::recreateSwapchain(GLFWwindow* window) -> void {
 
     if (m_tileLightCount.buffer) {
         vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightCount.buffer, m_tileLightCount.allocation);
+        m_tileLightCount = {};
+    }
+    if (m_tileLightIndices.buffer) {
         vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightIndices.buffer, m_tileLightIndices.allocation);
+        m_tileLightIndices = {};
     }
     createTileBuffers();
     updateGlobalDescriptorSet();
@@ -1656,11 +1799,20 @@ auto Renderer::shutdown() -> void {
         vkDestroyDescriptorSetLayout(m_device, m_skyboxDescLayout, nullptr);
     }
 
+    shutdownImgui();
+    if (m_queryPool) {
+        vkDestroyQueryPool(m_device, m_queryPool, nullptr);
+    }
+    if (m_imguiPool) {
+        vkDestroyDescriptorPool(m_device, m_imguiPool, nullptr);
+    }
     if (m_tileLightCount.buffer) {
         vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightCount.buffer, m_tileLightCount.allocation);
+        m_tileLightCount = {};
     }
     if (m_tileLightIndices.buffer) {
         vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightIndices.buffer, m_tileLightIndices.allocation);
+        m_tileLightIndices = {};
     }
 
     if (m_globalDescLayout) {

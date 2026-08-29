@@ -8,6 +8,8 @@
 #include "texture_manager.h"
 #include "vma_allocator.h"
 
+#include <chrono>
+
 #include <array>
 #include <glm/mat4x4.hpp>
 #include <vector>
@@ -109,6 +111,10 @@ class Renderer {
     auto createSkyboxPipeline() -> void;
     auto createSkyboxDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout;
     auto dispatchLightCulling(VkCommandBuffer cmd) -> void;
+    auto createQueryPool() -> void;
+    auto createImguiPool() -> bool;
+    auto initImgui(GLFWwindow* window) -> bool;
+    auto shutdownImgui() -> void;
 
     VkInstance m_instance = VK_NULL_HANDLE;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
@@ -181,4 +187,12 @@ class Renderer {
     VkDescriptorSet m_skyboxDescSet = VK_NULL_HANDLE;
     VkPipelineLayout m_skyboxPipelineLayout = VK_NULL_HANDLE;
     VkPipeline m_skyboxPipeline = VK_NULL_HANDLE;
+
+    VkQueryPool m_queryPool = VK_NULL_HANDLE;
+    VkDescriptorPool m_imguiPool = VK_NULL_HANDLE;
+    double m_gpuMs = 0.0;
+    double m_fps = 0.0;
+    uint32_t m_frameTriCount = 0;
+    std::chrono::steady_clock::time_point m_lastFpsTime{};
+    uint32_t m_fpsFrameCount = 0;
 };
