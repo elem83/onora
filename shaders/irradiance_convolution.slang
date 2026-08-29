@@ -87,7 +87,5 @@ void irradianceConv(uint3 id : SV_DispatchThreadID) {
     }
 
     irradiance = irradiance / max(totalWeight, 0.001);
-    irradiance = irradiance / PI;
-
     outIrradiance[uint3(id.xy, pc.face)] = float4(irradiance, 1.0);
 }

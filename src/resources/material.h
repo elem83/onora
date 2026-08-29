@@ -20,6 +20,7 @@ struct PbrMaterial {
     uint32_t normalTexture = INVALID_TEXTURE_INDEX;
     uint32_t occlusionTexture = INVALID_TEXTURE_INDEX;
     uint32_t emissiveTexture = INVALID_TEXTURE_INDEX;
+    uint32_t transmissionTexture = INVALID_TEXTURE_INDEX;
 
     glm::vec4 albedoFactor = {1.0f, 1.0f, 1.0f, 1.0f};
     float metallicFactor = 1.0f;
@@ -28,11 +29,11 @@ struct PbrMaterial {
     float occlusionStrength = 1.0f;
     glm::vec3 emissiveFactor = {0.0f, 0.0f, 0.0f};
     float emissiveStrength = 1.0f;
+    float transmissionFactor = 0.0f;
     AlphaMode alphaMode = AlphaMode::OPAQUE;
     float alphaCutoff = 0.5f;
 };
 
-// 80 bytes (5 × vec4), array stride 80
 struct MaterialGpuData {
     glm::vec4 albedoFactor;         // offset 0
     glm::vec4 emissiveAndStrength;  // offset 16: xyz=emissiveFactor, w=emissiveStrength
@@ -41,7 +42,11 @@ struct MaterialGpuData {
     uint32_t emissiveTexture;       // offset 64
     float alphaMode;                // offset 68
     float alphaCutoff;              // offset 72
-    float _pad0;                    // offset 76
+    float transmissionFactor;       // offset 76
+    uint32_t transmissionTexture;   // offset 80
+    float _pad0;                    // offset 84
+    float _pad1;                    // offset 88
+    float _pad2;                    // offset 92
 
     static auto fromPbrMaterial(const PbrMaterial& mat) -> MaterialGpuData {
         return {
@@ -54,13 +59,16 @@ struct MaterialGpuData {
             .emissiveTexture = mat.emissiveTexture,
             .alphaMode = static_cast<float>(static_cast<uint32_t>(mat.alphaMode)),
             .alphaCutoff = mat.alphaCutoff,
+            .transmissionFactor = mat.transmissionFactor,
+            .transmissionTexture = mat.transmissionTexture,
         };
     }
 };
 
-static_assert(sizeof(MaterialGpuData) == 80, "MaterialGpuData must be 80 bytes for std430 SSBO alignment");
+static_assert(sizeof(MaterialGpuData) == 96, "MaterialGpuData must be 96 bytes for std430 SSBO alignment");
 static_assert(offsetof(MaterialGpuData, albedoFactor) == 0);
 static_assert(offsetof(MaterialGpuData, emissiveAndStrength) == 16);
 static_assert(offsetof(MaterialGpuData, pbrFactors) == 32);
 static_assert(offsetof(MaterialGpuData, textureIndices) == 48);
 static_assert(offsetof(MaterialGpuData, emissiveTexture) == 64);
+static_assert(offsetof(MaterialGpuData, transmissionFactor) == 76);

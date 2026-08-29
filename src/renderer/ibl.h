@@ -79,6 +79,7 @@ class IblManager {
     VmaAllocation m_prefilteredAlloc = VK_NULL_HANDLE;
     VkImageView m_prefilteredCubeView = VK_NULL_HANDLE;
     VkImageView m_prefilteredArrayView = VK_NULL_HANDLE;
+    std::vector<VkImageView> m_prefilteredMipViews;
 
     VkImage m_brdfLutImage = VK_NULL_HANDLE;
     VmaAllocation m_brdfLutAlloc = VK_NULL_HANDLE;

@@ -66,7 +66,7 @@ void brdfLutGen(uint3 id : SV_DispatchThreadID) {
     float scale = 0.0;
     float bias = 0.0;
 
-    const uint sampleCount = 1024u;
+    const uint sampleCount = 512u;
     for (uint i = 0u; i < sampleCount; i++) {
         float2 Xi = hammersley(i, sampleCount);
         float3 H = importanceSampleGGX(Xi, N, roughness);

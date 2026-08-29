@@ -109,6 +109,10 @@ auto IblManager::destroy() -> void {
         vmaDestroyImage(m_allocator, m_irradianceImage, m_irradianceAlloc);
     }
 
+    for (auto v : m_prefilteredMipViews) {
+        vkDestroyImageView(m_device, v, nullptr);
+    }
+    m_prefilteredMipViews.clear();
     if (m_prefilteredCubeView) {
         vkDestroyImageView(m_device, m_prefilteredCubeView, nullptr);
     }
@@ -347,10 +351,12 @@ auto IblManager::submitAndWait(VkCommandBuffer cmd, VkCommandPool pool, VkQueue 
     submitInfo.pCommandBuffers = &cmd;
     vkQueueSubmit(queue, 1, &submitInfo, fence);
 
-    while (vkWaitForFences(m_device, 1, &fence, VK_TRUE, 0) != VK_SUCCESS) {
+    while (vkWaitForFences(m_device, 1, &fence, VK_TRUE, 1'000'000) == VK_TIMEOUT) {
         onProgress();
     }
+    onProgress();
     vkDestroyFence(m_device, fence, nullptr);
+    vkFreeCommandBuffers(m_device, pool, 1, &cmd);
 
     VkCommandBufferAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -529,6 +535,26 @@ auto IblManager::precompute(VkCommandBuffer& cmd, uint32_t envTextureIndex, Text
     cmd = submitAndWait(cmd, pool, queue, onProgress);
 
     {
+        m_prefilteredMipViews.resize(PREFILTER_MIP_LEVELS);
+        for (uint32_t mip = 0; mip < PREFILTER_MIP_LEVELS; mip++) {
+            VkImageViewCreateInfo viewInfo{};
+            viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            viewInfo.image = m_prefilteredImage;
+            viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            viewInfo.format = VK_FORMAT_R32G32B32A32_SFLOAT;
+            viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            viewInfo.subresourceRange.baseMipLevel = mip;
+            viewInfo.subresourceRange.levelCount = 1;
+            viewInfo.subresourceRange.baseArrayLayer = 0;
+            viewInfo.subresourceRange.layerCount = 6;
+            vkCreateImageView(m_device, &viewInfo, nullptr, &m_prefilteredMipViews[mip]);
+        }
+
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(m_physicalDevice, &props);
+        bool isIntegrated = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        uint32_t prefilterSamples = isIntegrated ? 256 : 1024;
+
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_prefilterPipeline);
 
         for (uint32_t mip = 0; mip < PREFILTER_MIP_LEVELS; mip++) {
@@ -539,7 +565,7 @@ auto IblManager::precompute(VkCommandBuffer& cmd, uint32_t envTextureIndex, Text
                 VkDescriptorSet descSet = allocDescSet();
 
                 VkDescriptorImageInfo storageInfo{};
-                storageInfo.imageView = m_prefilteredArrayView;
+                storageInfo.imageView = m_prefilteredMipViews[mip];
                 storageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 
                 VkDescriptorImageInfo sampledInfo{};
@@ -589,11 +615,18 @@ auto IblManager::precompute(VkCommandBuffer& cmd, uint32_t envTextureIndex, Text
                 push.face = face;
                 push.cubeSize = mipSize;
                 push.srcCubeSize = CUBE_SIZE;
-                push.sampleCount = 1024;
+                push.sampleCount = prefilterSamples;
                 push.roughness = roughness;
 
                 vkCmdPushConstants(cmd, m_prefilterLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
                 vkCmdDispatch(cmd, (mipSize + 15) / 16, (mipSize + 15) / 16, 1);
+            }
+            if (mip + 1 < PREFILTER_MIP_LEVELS) {
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                                     0, nullptr, 0, nullptr, 0, nullptr);
+                std::println("Onora: prefiltered mip {}/{} done", mip, PREFILTER_MIP_LEVELS);
+                cmd = submitAndWait(cmd, pool, queue, onProgress);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_prefilterPipeline);
             }
         }
 

@@ -13,8 +13,8 @@ auto MaterialManager::init(VkDevice device, BufferManager& bufferManager) -> voi
 
 auto MaterialManager::shutdown() -> void {
     if (m_ssbo.buffer) {
-        vkDestroyBuffer(m_device, m_ssbo.buffer, nullptr);
-        m_ssbo.buffer = VK_NULL_HANDLE;
+        vmaDestroyBuffer(m_bufferManager->getAllocator(), m_ssbo.buffer, m_ssbo.allocation);
+        m_ssbo = {};
     }
     m_materials.clear();
     m_gpuData.clear();

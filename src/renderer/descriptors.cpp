@@ -134,7 +134,7 @@ auto createGlobalDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout {
 }
 
 auto createMaterialDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout {
-    std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 6> bindings{};
 
     // binding 0: albedo texture
     bindings[0].binding = 0;
@@ -165,6 +165,12 @@ auto createMaterialDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout {
     bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[4].descriptorCount = 1;
     bindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    // binding 5: transmission texture
+    bindings[5].binding = 5;
+    bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[5].descriptorCount = 1;
+    bindings[5].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;

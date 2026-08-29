@@ -44,7 +44,7 @@ auto main() -> int {
     {
         VkCommandBuffer cmd = renderer.beginSingleTimeCommands();
 
-        if (!scene.loadGLB("assets/helmet.glb", renderer.getBufferManager(), renderer.getTextureManager(),
+        if (!scene.loadGLB("assets/refrigerator.glb", renderer.getBufferManager(), renderer.getTextureManager(),
                            renderer.getMaterialManager(), cmd)) {
             std::println(stderr, "Failed to load scene");
             renderer.shutdown();
@@ -164,7 +164,7 @@ auto main() -> int {
 
     vkDeviceWaitIdle(renderer.getDevice());
 
-    scene.destroy();
+    scene.destroy(renderer.getBufferManager());
     renderer.shutdown();
     window.shutdown();
     return 0;

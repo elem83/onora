@@ -367,9 +367,7 @@ auto Renderer::createMaterialDescriptorSet(MaterialHandle material) -> VkDescrip
         if (texIdx != INVALID_TEXTURE_INDEX && texIdx < texManager.getTextureCount()) {
             info.imageView = texManager.getTexture(texIdx).view;
         } else {
-            if (binding == 0) {
-                info.imageView = texManager.getTexture(texManager.getWhiteTexture()).view;
-            } else if (binding == 1) {
+            if (binding == 1) {
                 info.imageView = texManager.getTexture(texManager.getNeutralMRTexture()).view;
             } else if (binding == 2) {
                 info.imageView = texManager.getTexture(texManager.getFlatNormalTexture()).view;
@@ -394,6 +392,7 @@ auto Renderer::createMaterialDescriptorSet(MaterialHandle material) -> VkDescrip
     writeTex(2, mat.normalTexture);
     writeTex(3, mat.occlusionTexture);
     writeTex(4, mat.emissiveTexture);
+    writeTex(5, mat.transmissionTexture);
 
     if (material >= m_materialDescriptorSets.size()) {
         m_materialDescriptorSets.resize(material + 1, VK_NULL_HANDLE);

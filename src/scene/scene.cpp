@@ -72,6 +72,9 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         if (mat.occlusion_texture.texture) {
             linearTextures.insert(mat.occlusion_texture.texture - data->textures);
         }
+        if (mat.has_transmission && mat.transmission.transmission_texture.texture) {
+            linearTextures.insert(mat.transmission.transmission_texture.texture - data->textures);
+        }
     }
 
     for (cgltf_size i = 0; i < data->textures_count; i++) {
@@ -127,6 +130,14 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         }
         pbrMat.emissiveFactor = glm::vec3(mat.emissive_factor[0], mat.emissive_factor[1], mat.emissive_factor[2]);
 
+        if (mat.has_transmission) {
+            pbrMat.transmissionFactor = static_cast<float>(mat.transmission.transmission_factor);
+            if (mat.transmission.transmission_texture.texture) {
+                uint32_t texIdx = m_textureIndices[mat.transmission.transmission_texture.texture - data->textures];
+                pbrMat.transmissionTexture = texIdx;
+            }
+        }
+
         switch (mat.alpha_mode) {
             case cgltf_alpha_mode_mask:
                 pbrMat.alphaMode = AlphaMode::MASK;
@@ -141,6 +152,9 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
             default:
                 pbrMat.alphaMode = AlphaMode::OPAQUE;
                 break;
+        }
+        if (pbrMat.transmissionFactor > 0.01f) {
+            pbrMat.alphaMode = AlphaMode::BLEND;
         }
 
         matManager.addMaterial(pbrMat);
@@ -380,7 +394,13 @@ auto Scene::flattenToRenderObjects() const -> std::vector<RenderObject> {
     return objects;
 }
 
-auto Scene::destroy() -> void {
+auto Scene::destroy(BufferManager& bufferManager) -> void {
+    for (auto& mesh : m_meshes) {
+        for (auto& prim : mesh.primitives) {
+            bufferManager.destroyBuffer(prim.vertexBuffer);
+            bufferManager.destroyBuffer(prim.indexBuffer);
+        }
+    }
     m_nodes.clear();
     m_meshes.clear();
     m_rootNodes.clear();

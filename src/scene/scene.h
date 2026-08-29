@@ -34,7 +34,7 @@ class Scene {
                  MaterialManager& matManager, VkCommandBuffer cmd) -> bool;
     auto computeWorldTransforms() -> void;
     [[nodiscard]] auto flattenToRenderObjects() const -> std::vector<RenderObject>;
-    auto destroy() -> void;
+    auto destroy(BufferManager& bufferManager) -> void;
 
     [[nodiscard]] auto getNodes() const -> const std::vector<SceneNode>& {
         return m_nodes;

@@ -77,6 +77,9 @@ Sampler2D occlusionTex;
 [[vk::binding(4, 1)]]
 Sampler2D emissiveTex;
 
+[[vk::binding(5, 1)]]
+Sampler2D transmissionTex;
+
 struct MaterialGpuData {
     float4 albedoFactor;
     float4 emissiveAndStrength;
@@ -85,7 +88,11 @@ struct MaterialGpuData {
     uint emissiveTexture;
     float alphaMode;
     float alphaCutoff;
+    float transmissionFactor;
+    uint transmissionTexture;
     float _pad0;
+    float _pad1;
+    float _pad2;
 };
 
 [[vk::binding(0, 2)]]
@@ -206,18 +213,16 @@ MeshFragmentOutput meshFragment(MeshFragmentInput input) {
 
     float4 baseColor = albedoTex.Sample(input.uv) * material.albedoFactor;
 
-    if (material.alphaMode < 0.5) { // something is fucked
-    } else if (material.alphaMode < 1.5) {
-        if (baseColor.a < material.alphaCutoff) {
-            discard;
-        }
-    }
-
     float4 mr = metallicRoughnessTex.Sample(input.uv);
     float metallic = mr.b * material.pbrFactors.x;
     float roughness = mr.g * material.pbrFactors.y;
     roughness = clamp(roughness, c_MinRoughness, 1.0);
     metallic = clamp(metallic, 0.0, 1.0);
+
+    float transmissionTexSample = transmissionTex.Sample(input.uv).r;
+    float transmission = material.transmissionFactor * transmissionTexSample;
+    transmission *= lerp(1.0, 1.0 - roughness, step(0.01, material.transmissionFactor));
+    baseColor.a *= (1.0 - transmission);
 
     float ao = occlusionTex.Sample(input.uv).r;
     ao = lerp(1.0, ao, material.pbrFactors.w);
@@ -226,25 +231,24 @@ MeshFragmentOutput meshFragment(MeshFragmentInput input) {
 
     float3 T = normalize(input.worldTangent.xyz - dot(input.worldTangent.xyz, N) * N);
     float3 B = cross(N, T) * input.worldTangent.w;
-    float3x3 TBN = float3x3(T, B, N);
+
+    float3 V = normalize(camera.position.xyz - input.worldPosition);
 
     float3 normalSample = normalTex.Sample(input.uv).xyz;
     float3 mappedNormal = normalSample * 2.0 - 1.0;
     mappedNormal.xy *= material.pbrFactors.z;
-    N = normalize(mul(TBN, mappedNormal));
+    N = normalize(T * mappedNormal.x + B * mappedNormal.y + N * mappedNormal.z);
+    N = dot(N, V) < 0.0 ? -N : N;
 
     float3 emissive = emissiveTex.Sample(input.uv).rgb *
                       material.emissiveAndStrength.xyz * material.emissiveAndStrength.w;
 
-    float3 V = normalize(camera.position.xyz - input.worldPosition);
-
     float3 F0 = float3(0.04, 0.04, 0.04);
     F0 = lerp(F0, baseColor.rgb, metallic);
 
-    float3 diffuseColor = baseColor.rgb * (float3(1.0, 1.0, 1.0) - F0);
-    diffuseColor *= (1.0 - metallic);
-
-    float3 specularColor = lerp(F0, baseColor.rgb, metallic);
+    float3 diffuseColor = baseColor.rgb * (1.0 - metallic);
+    float3 specularColor = F0;
+    float NdotV = clamp(dot(N, V), 0.0, 1.0);
 
     float3 Lo = float3(0.0, 0.0, 0.0);
 
@@ -286,25 +290,25 @@ MeshFragmentOutput meshFragment(MeshFragmentInput input) {
         float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
 
         float3 numerator = NDF * G * F;
-        float denominator = 4.0 * max(dot(N, V), 0.0) * max(dot(N, L), 0.0) + 0.0001;
+        float denominator = 4.0 * max(NdotV, 0.001) * max(dot(N, L), 0.001) + 0.0001;
         float3 specular = numerator / denominator;
 
         float NdotL = max(dot(N, L), 0.0);
         Lo += (kD * diffuseColor / PI + specular) * radiance * NdotL;
     }
 
-    float3 F_ambient = fresnelSchlickRoughness(max(dot(N, V), 0.0), F0, roughness);
-    float3 kD_ambient = (float3(1.0, 1.0, 1.0) - F_ambient) * (1.0 - metallic);
+    float3 F_ambient = fresnelSchlickRoughness(NdotV, F0, roughness);
+    float3 kD_ambient = float3(1.0, 1.0, 1.0) - F_ambient;
 
     float3 irradiance = irradianceMap.SampleLevel(N, 0).rgb;
     float3 diffuseIBL = kD_ambient * irradiance * diffuseColor;
 
     float3 R = reflect(-V, N);
     float3 prefilteredColor = prefilteredMap.SampleLevel(R, roughness * MAX_REFLECTION_LOD).rgb;
-    float2 brdf = brdfLUT.SampleLevel(float2(max(dot(N, V), 0.0), roughness), 0).rg;
+    float2 brdf = brdfLUT.SampleLevel(float2(NdotV, roughness), 0).rg;
     float3 specularIBL = prefilteredColor * (specularColor * brdf.x + brdf.y);
 
-    float3 ambient = (diffuseIBL + specularIBL) * ao;
+    float3 ambient = diffuseIBL * ao + specularIBL;
 
     float3 color = Lo + ambient + emissive;
 
