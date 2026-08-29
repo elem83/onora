@@ -672,7 +672,8 @@ auto Renderer::createMsaaResources() -> bool {
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VmaAllocationCreateInfo vmaInfo{};
     vmaInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    VK_CHECK(vmaCreateImage(m_vmaAllocator.get(), &imageInfo, &vmaInfo, &m_msaaColorImage, &m_msaaColorAllocation, nullptr));
+    VK_CHECK(
+        vmaCreateImage(m_vmaAllocator.get(), &imageInfo, &vmaInfo, &m_msaaColorImage, &m_msaaColorAllocation, nullptr));
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = m_msaaColorImage;
@@ -1347,8 +1348,8 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                                         .layerCount = 1};
         msaaBarrier.srcAccessMask = 0;
         msaaBarrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
-                             nullptr, 0, nullptr, 1, &msaaBarrier);
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+                             0, nullptr, 0, nullptr, 1, &msaaBarrier);
     }
 
     VkImageMemoryBarrier depthBarrier{};

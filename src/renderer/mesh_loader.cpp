@@ -3,6 +3,7 @@
 
 #include <cgltf.h>
 
+#include <meshoptimizer.h>
 #include <print>
 
 auto MeshLoader::init(BufferManager& buffers) -> void {
@@ -143,19 +144,14 @@ auto MeshLoader::loadGLB(const std::string& path) -> std::optional<MeshData> {
                 }
             }
 
-            MeshPrimitive meshPrim{};
-            meshPrim.vertexBuffer = m_buffers->createVertexBuffer(vertices);
-            meshPrim.materialIndex =
-                primitive.material ? static_cast<uint32_t>(primitive.material - data->materials) : 0;
-
+            std::vector<uint32_t> indices;
+            uint32_t indexCount = 0;
             if (primitive.indices) {
                 const auto* indexAccessor = primitive.indices;
-                meshPrim.indexCount = static_cast<uint32_t>(indexAccessor->count);
-
-                std::vector<uint32_t> indices(indexAccessor->count);
+                indexCount = static_cast<uint32_t>(indexAccessor->count);
+                indices.resize(indexCount);
                 const uint8_t* indexData = static_cast<const uint8_t*>(indexAccessor->buffer_view->buffer->data) +
                                            indexAccessor->buffer_view->offset + indexAccessor->offset;
-
                 for (cgltf_size idx = 0; idx < indexAccessor->count; idx++) {
                     switch (indexAccessor->component_type) {
                         case cgltf_component_type_r_16u:
@@ -172,7 +168,24 @@ auto MeshLoader::loadGLB(const std::string& path) -> std::optional<MeshData> {
                             break;
                     }
                 }
+                meshopt_optimizeVertexCache(indices.data(), indices.data(), indexCount, vertexCount);
+                meshopt_optimizeOverdraw(indices.data(), indices.data(), indexCount,
+                                         reinterpret_cast<const float*>(vertices.data()), vertexCount, sizeof(Vertex),
+                                         1.05f);
+                std::vector<Vertex> remapped(vertices.size());
+                size_t remappedVertices = meshopt_optimizeVertexFetch(remapped.data(), indices.data(), indexCount,
+                                                                      vertices.data(), vertexCount, sizeof(Vertex));
+                remapped.resize(remappedVertices);
+                vertices = std::move(remapped);
+            }
 
+            MeshPrimitive meshPrim{};
+            meshPrim.vertexBuffer = m_buffers->createVertexBuffer(vertices);
+            meshPrim.materialIndex =
+                primitive.material ? static_cast<uint32_t>(primitive.material - data->materials) : 0;
+
+            if (!indices.empty()) {
+                meshPrim.indexCount = indexCount;
                 meshPrim.indexBuffer = m_buffers->createIndexBuffer(indices);
             } else {
                 meshPrim.indexCount = vertexCount;
