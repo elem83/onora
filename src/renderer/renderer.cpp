@@ -1031,22 +1031,20 @@ auto Renderer::dispatchLightCulling(VkCommandBuffer cmd) -> void {
 
     vkCmdDispatch(cmd, tilesX, tilesY, 1);
 
-    VkBufferMemoryBarrier barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.buffer = m_tileLightCount.buffer;
-    barrier.offset = 0;
-    barrier.size = VK_WHOLE_SIZE;
-
+    VkBufferMemoryBarrier barriers[2]{};
+    barriers[0].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    barriers[0].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    barriers[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barriers[0].buffer = m_tileLightCount.buffer;
+    barriers[0].offset = 0;
+    barriers[0].size = m_tileLightCount.size;
+    barriers[1] = barriers[0];
+    barriers[1].buffer = m_tileLightIndices.buffer;
+    barriers[1].size = m_tileLightIndices.size;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
-                         nullptr, 1, &barrier, 0, nullptr);
-
-    barrier.buffer = m_tileLightIndices.buffer;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
-                         nullptr, 1, &barrier, 0, nullptr);
+                         nullptr, 2, barriers, 0, nullptr);
 }
 
 auto Renderer::createSkyboxPipeline() -> void {
