@@ -12,6 +12,8 @@ static constexpr uint32_t MAX_BINDLESS_TEXTURES = 4096;
 
 using MaterialHandle = uint32_t;
 
+enum class AlphaMode : uint32_t { OPAQUE = 0, MASK = 1, BLEND = 2 };
+
 struct PbrMaterial {
     uint32_t albedoTexture = INVALID_TEXTURE_INDEX;
     uint32_t metallicRoughnessTexture = INVALID_TEXTURE_INDEX;
@@ -26,17 +28,20 @@ struct PbrMaterial {
     float occlusionStrength = 1.0f;
     glm::vec3 emissiveFactor = {0.0f, 0.0f, 0.0f};
     float emissiveStrength = 1.0f;
+    AlphaMode alphaMode = AlphaMode::OPAQUE;
+    float alphaCutoff = 0.5f;
 };
 
-// std430 layout for SSBO
 // 80 bytes (5 × vec4), array stride 80
 struct MaterialGpuData {
     glm::vec4 albedoFactor;         // offset 0
-    glm::vec4 emissiveAndStrength;  // offset 16: xyz=emissive, w=strength
+    glm::vec4 emissiveAndStrength;  // offset 16: xyz=emissiveFactor, w=emissiveStrength
     glm::vec4 pbrFactors;           // offset 32: x=metallic, y=roughness, z=normalScale, w=occlusion
     glm::uvec4 textureIndices;      // offset 48: x=albedo, y=metallicRoughness, z=normal, w=occlusion
     uint32_t emissiveTexture;       // offset 64
-    float _pad[3];                  // offset 68: pad to 80
+    float alphaMode;                // offset 68
+    float alphaCutoff;              // offset 72
+    float _pad0;                    // offset 76
 
     static auto fromPbrMaterial(const PbrMaterial& mat) -> MaterialGpuData {
         return {
@@ -47,6 +52,8 @@ struct MaterialGpuData {
             .textureIndices = {mat.albedoTexture, mat.metallicRoughnessTexture, mat.normalTexture,
                                mat.occlusionTexture},
             .emissiveTexture = mat.emissiveTexture,
+            .alphaMode = static_cast<float>(static_cast<uint32_t>(mat.alphaMode)),
+            .alphaCutoff = mat.alphaCutoff,
         };
     }
 };

@@ -38,60 +38,109 @@ auto MeshLoader::loadGLB(const std::string& path) -> std::optional<MeshData> {
                 continue;
             }
 
-            const float* positions = nullptr;
-            const float* normals = nullptr;
-            const float* uvs = nullptr;
-            const float* tangents = nullptr;
+            const uint8_t* posBase = nullptr;
+            cgltf_size posStride = 0;
+            const uint8_t* normBase = nullptr;
+            cgltf_size normStride = 0;
+            const uint8_t* uvBase = nullptr;
+            cgltf_size uvStride = 0;
+            const uint8_t* tanBase = nullptr;
+            cgltf_size tanStride = 0;
 
             cgltf_size vertexCount = 0;
 
             for (cgltf_size k = 0; k < primitive.attributes_count; k++) {
                 const auto& attr = primitive.attributes[k];
                 const auto* accessor = attr.data;
+                const uint8_t* base = static_cast<const uint8_t*>(accessor->buffer_view->buffer->data) +
+                                      accessor->buffer_view->offset + accessor->offset;
+
+                cgltf_size stride = accessor->stride;
+                if (stride == 0) {
+                    cgltf_size compSize = 4;
+                    switch (accessor->component_type) {
+                        case cgltf_component_type_r_8u:
+                        case cgltf_component_type_r_8:
+                            compSize = 1;
+                            break;
+                        case cgltf_component_type_r_16u:
+                        case cgltf_component_type_r_16:
+                            compSize = 2;
+                            break;
+                        default:
+                            compSize = 4;
+                            break;
+                    }
+                    cgltf_size compCount = 1;
+                    switch (accessor->type) {
+                        case cgltf_type_vec2:
+                            compCount = 2;
+                            break;
+                        case cgltf_type_vec3:
+                            compCount = 3;
+                            break;
+                        case cgltf_type_vec4:
+                            compCount = 4;
+                            break;
+                        default:
+                            compCount = 1;
+                            break;
+                    }
+                    stride = compSize * compCount;
+                }
 
                 switch (attr.type) {
                     case cgltf_attribute_type_position:
-                        positions = reinterpret_cast<const float*>(
-                            static_cast<const uint8_t*>(accessor->buffer_view->buffer->data) +
-                            accessor->buffer_view->offset + accessor->offset);
+                        posBase = base;
+                        posStride = stride;
                         vertexCount = accessor->count;
                         break;
                     case cgltf_attribute_type_normal:
-                        normals = reinterpret_cast<const float*>(
-                            static_cast<const uint8_t*>(accessor->buffer_view->buffer->data) +
-                            accessor->buffer_view->offset + accessor->offset);
+                        normBase = base;
+                        normStride = stride;
                         break;
                     case cgltf_attribute_type_texcoord:
                         if (attr.index == 0) {
-                            uvs = reinterpret_cast<const float*>(
-                                static_cast<const uint8_t*>(accessor->buffer_view->buffer->data) +
-                                accessor->buffer_view->offset + accessor->offset);
+                            uvBase = base;
+                            uvStride = stride;
                         }
                         break;
                     case cgltf_attribute_type_tangent:
-                        tangents = reinterpret_cast<const float*>(
-                            static_cast<const uint8_t*>(accessor->buffer_view->buffer->data) +
-                            accessor->buffer_view->offset + accessor->offset);
+                        tanBase = base;
+                        tanStride = stride;
                         break;
                     default:
                         break;
                 }
             }
 
-            if (!positions || vertexCount == 0) {
+            if (!posBase || vertexCount == 0) {
                 continue;
             }
 
             std::vector<Vertex> vertices(vertexCount);
             for (cgltf_size v = 0; v < vertexCount; v++) {
                 auto& vert = vertices[v];
-                vert.position = {positions[v * 3 + 0], positions[v * 3 + 1], positions[v * 3 + 2]};
-                vert.normal = normals ? glm::vec3(normals[v * 3 + 0], normals[v * 3 + 1], normals[v * 3 + 2])
-                                      : glm::vec3(0.0f, 1.0f, 0.0f);
-                vert.uv = uvs ? glm::vec2(uvs[v * 2 + 0], uvs[v * 2 + 1]) : glm::vec2(0.0f);
-                vert.tangent = tangents ? glm::vec4(tangents[v * 4 + 0], tangents[v * 4 + 1], tangents[v * 4 + 2],
-                                                    tangents[v * 4 + 3])
-                                        : glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+                const auto* pp = reinterpret_cast<const float*>(posBase + v * posStride);
+                vert.position = {pp[0], pp[1], pp[2]};
+                if (normBase) {
+                    const auto* np = reinterpret_cast<const float*>(normBase + v * normStride);
+                    vert.normal = {np[0], np[1], np[2]};
+                } else {
+                    vert.normal = {0.0f, 1.0f, 0.0f};
+                }
+                if (uvBase) {
+                    const auto* up = reinterpret_cast<const float*>(uvBase + v * uvStride);
+                    vert.uv = {up[0], up[1]};
+                } else {
+                    vert.uv = {0.0f, 0.0f};
+                }
+                if (tanBase) {
+                    const auto* tp = reinterpret_cast<const float*>(tanBase + v * tanStride);
+                    vert.tangent = {tp[0], tp[1], tp[2], tp[3]};
+                } else {
+                    vert.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
+                }
             }
 
             MeshPrimitive meshPrim{};

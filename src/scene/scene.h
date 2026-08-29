@@ -1,0 +1,57 @@
+#pragma once
+
+#include "renderer/buffer_manager.h"
+#include "renderer/material_manager.h"
+#include "renderer/mesh_loader.h"
+#include "renderer/texture_manager.h"
+#include "resources/material.h"
+
+#include <glm/mat4x4.hpp>
+#include <string>
+#include <vector>
+
+struct cgltf_data;
+
+struct SceneNode {
+    std::string name;
+    glm::mat4 localTransform = glm::mat4(1.0f);
+    glm::mat4 worldTransform = glm::mat4(1.0f);
+    int meshIndex = -1;
+    int materialIndex = -1;
+    std::vector<uint32_t> children;
+    uint32_t parent = UINT32_MAX;
+};
+
+struct RenderObject {
+    MeshPrimitive* mesh = nullptr;
+    glm::mat4 transform = glm::mat4(1.0f);
+    MaterialHandle material = 0;
+};
+
+class Scene {
+   public:
+    auto loadGLB(const std::string& path, BufferManager& bufferManager, TextureManager& texManager,
+                 MaterialManager& matManager, VkCommandBuffer cmd) -> bool;
+    auto computeWorldTransforms() -> void;
+    [[nodiscard]] auto flattenToRenderObjects() const -> std::vector<RenderObject>;
+    auto destroy() -> void;
+
+    [[nodiscard]] auto getNodes() const -> const std::vector<SceneNode>& {
+        return m_nodes;
+    }
+    [[nodiscard]] auto getMeshes() const -> const std::vector<MeshData>& {
+        return m_meshes;
+    }
+    [[nodiscard]] auto getRootNodes() const -> const std::vector<uint32_t>& {
+        return m_rootNodes;
+    }
+
+   private:
+    auto traverseNode(uint32_t nodeIndex, const glm::mat4& parentTransform) -> void;
+
+    std::vector<SceneNode> m_nodes;
+    std::vector<MeshData> m_meshes;
+    std::vector<uint32_t> m_rootNodes;
+    std::vector<uint32_t> m_textureIndices;
+    std::vector<cgltf_data*> m_cgltfData;
+};

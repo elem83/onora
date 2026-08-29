@@ -32,6 +32,13 @@ auto MaterialManager::getMaterial(MaterialHandle handle) const -> const PbrMater
     return m_materials[handle];
 }
 
+auto MaterialManager::getAlphaMode(MaterialHandle handle) const -> AlphaMode {
+    if (handle >= m_materials.size()) {
+        return AlphaMode::OPAQUE;
+    }
+    return m_materials[handle].alphaMode;
+}
+
 auto MaterialManager::uploadToGpu() -> void {
     if (!m_dirty) {
         return;

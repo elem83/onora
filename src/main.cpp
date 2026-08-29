@@ -1,23 +1,26 @@
 #include <csignal>
 
 #include "input/input.h"
+#include "renderer/light.h"
 #include "renderer/renderer.h"
 #include "scene/camera.h"
+#include "scene/scene.h"
 #include "windowing/window.h"
 
 #include <GLFW/glfw3.h>
 #include <atomic>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <numbers>
 #include <print>
 
 namespace {
-std::atomic<bool> g_running{true};
+std::atomic<bool> gRunning{true};
 }
 
 auto main() -> int {
-    std::signal(SIGINT, [](int) { g_running.store(false); });
-    std::signal(SIGTERM, [](int) { g_running.store(false); });
+    std::signal(SIGINT, [](int) -> void { gRunning.store(false); });
+    std::signal(SIGTERM, [](int) -> void { gRunning.store(false); });
 
     std::println("Onora Engine v{}", VERSION);
 
@@ -37,25 +40,72 @@ auto main() -> int {
         return 1;
     }
 
-    MeshLoader meshLoader;
-    meshLoader.init(renderer.getBufferManager());
+    Scene scene;
+    {
+        VkCommandBuffer cmd = renderer.beginSingleTimeCommands();
 
-    auto meshData = meshLoader.loadGLB("assets/helmet.glb");
-    if (!meshData) {
-        std::println(stderr, "Failed to load helmet mesh");
-        renderer.shutdown();
-        return 1;
+        if (!scene.loadGLB("assets/helmet.glb", renderer.getBufferManager(), renderer.getTextureManager(),
+                           renderer.getMaterialManager(), cmd)) {
+            std::println(stderr, "Failed to load scene");
+            renderer.shutdown();
+            return 1;
+        }
+
+        renderer.endSingleTimeCommands(cmd);
+        renderer.getTextureManager().freePendingStaging();
     }
+
+    renderer.getMaterialManager().uploadToGpu();
+    renderer.updateMaterialSsboDescriptor();
+
+    {
+        auto& matMgr = renderer.getMaterialManager();
+        for (uint32_t i = 0; i < matMgr.getMaterialCount(); i++) {
+            renderer.createMaterialDescriptorSet(i);
+        }
+    }
+
+    {
+        VkCommandBuffer cmd = renderer.beginSingleTimeCommands();
+
+        auto envTexOpt = renderer.getTextureManager().loadFromHDR("assets/sky.hdr", cmd);
+        if (envTexOpt) {
+            renderer.getIblManager().precompute(cmd, *envTexOpt, renderer.getTextureManager(),
+                                                renderer.getCommandPool(), renderer.getGraphicsQueue(),
+                                                [&]() -> void { window.pollEvents(); });
+        } else {
+            std::println(stderr, "warning: failed to load sky.hdr, IBL disabled");
+        }
+
+        renderer.endSingleTimeCommands(cmd);
+        renderer.getTextureManager().freePendingStaging();
+    }
+
+    renderer.updateIBLDescriptors();
+    renderer.updateSkyboxDescriptor();
 
     Camera camera;
     camera.position = glm::vec3(0.0f, 0.0f, 3.0f);
+
+    LightData lightData{};
+    lightData.ambientAndIntensity = glm::vec4(0.03f, 0.03f, 0.03f, 1.0f);
+    lightData.lightCount = 2;
+    lightData.lights[0].positionAndType = glm::vec4(std::numbers::inv_sqrt3_v<float>, std::numbers::inv_sqrt3_v<float>,
+                                                    std::numbers::inv_sqrt3_v<float>, 0.0f);
+    lightData.lights[0].colorAndIntensity = glm::vec4(1.0f, 1.0f, 1.0f, 3.0f);
+    lightData.lights[0].directionAndRange = glm::vec4(
+        -std::numbers::inv_sqrt3_v<float>, -std::numbers::inv_sqrt3_v<float>, -std::numbers::inv_sqrt3_v<float>, 0.0f);
+
+    lightData.lights[1].positionAndType = glm::vec4(-2.0f, 2.0f, 2.0f, 1.0f);
+    lightData.lights[1].colorAndIntensity = glm::vec4(1.0f, 0.8f, 0.6f, 5.0f);
+    lightData.lights[1].directionAndRange = glm::vec4(0.0f, -1.0f, 0.0f, 20.0f);
 
     double lastTime = glfwGetTime();
     bool firstFrame = true;
 
     glfwSetInputMode(window.getNativeHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
-    while (!window.shouldClose() && g_running.load()) {
+    while (!window.shouldClose() && gRunning.load()) {
         window.pollEvents();
         input.update();
 
@@ -107,22 +157,14 @@ auto main() -> int {
         cameraUBO.projection = camera.getProjectionMatrix(aspect);
         cameraUBO.position = glm::vec4(camera.position, 1.0f);
 
-        std::vector<RenderObject> renderObjects;
-        glm::mat4 model = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
-        for (auto& prim : meshData->primitives) {
-            RenderObject obj{};
-            obj.mesh = &prim;
-            obj.transform = model;
-            renderObjects.push_back(obj);
-        }
+        auto renderObjects = scene.flattenToRenderObjects();
 
-        renderer.drawFrame(window.getNativeHandle(), renderObjects, cameraUBO);
+        renderer.drawFrame(window.getNativeHandle(), renderObjects, cameraUBO, lightData);
     }
 
     vkDeviceWaitIdle(renderer.getDevice());
 
-    meshLoader.destroyMesh(*meshData);
-    meshLoader.destroy();
+    scene.destroy();
     renderer.shutdown();
     window.shutdown();
     return 0;

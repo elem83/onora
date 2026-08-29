@@ -2,8 +2,9 @@
 
 #include "buffer_manager.h"
 #include "descriptors.h"
+#include "ibl.h"
+#include "light.h"
 #include "material_manager.h"
-#include "mesh_loader.h"
 #include "texture_manager.h"
 #include "vma_allocator.h"
 
@@ -14,13 +15,14 @@
 
 struct GLFWwindow;
 
+struct RenderObject;
+
 struct PushConstants {
     glm::mat4 model;
-};
-
-struct RenderObject {
-    MeshPrimitive* mesh;
-    glm::mat4 transform;
+    uint32_t materialIndex;
+    float screenWidth;
+    float screenHeight;
+    float _pad0;
 };
 
 class Renderer {
@@ -34,35 +36,30 @@ class Renderer {
     auto operator=(Renderer&&) -> Renderer& = delete;
 
     auto initialize(GLFWwindow* window) -> bool;
-    auto drawFrame(GLFWwindow* window, const std::vector<RenderObject>& objects, const CameraData& camera) -> void;
+    auto drawFrame(GLFWwindow* window, const std::vector<RenderObject>& objects, const CameraData& camera,
+                   const LightData& lightData) -> void;
     auto shutdown() -> void;
 
-    auto getDevice() const -> VkDevice {
+    [[nodiscard]] auto getDevice() const -> VkDevice {
         return m_device;
     }
-    auto getPhysicalDevice() const -> VkPhysicalDevice {
+    [[nodiscard]] auto getPhysicalDevice() const -> VkPhysicalDevice {
         return m_physicalDevice;
     }
-    auto getVmaAllocator() const -> VmaAllocator {
+    [[nodiscard]] auto getVmaAllocator() const -> VmaAllocator {
         return m_vmaAllocator.get();
     }
-    auto getGraphicsQueue() const -> VkQueue {
+    [[nodiscard]] auto getGraphicsQueue() const -> VkQueue {
         return m_graphicsQueue;
     }
-    auto getCommandPool() const -> VkCommandPool {
+    [[nodiscard]] auto getCommandPool() const -> VkCommandPool {
         return m_commandPool;
     }
-    auto getCurrentFrame() const -> uint32_t {
+    [[nodiscard]] auto getCurrentFrame() const -> uint32_t {
         return m_currentFrame;
     }
-    auto getSwapchainExtent() const -> VkExtent2D {
+    [[nodiscard]] auto getSwapchainExtent() const -> VkExtent2D {
         return m_swapchainExtent;
-    }
-    auto getGlobalDescriptorSet() const -> VkDescriptorSet {
-        return m_globalDescriptorSet;
-    }
-    auto getGlobalDescriptorLayout() const -> VkDescriptorSetLayout {
-        return m_bindlessLayout;
     }
     auto getBufferManager() -> BufferManager& {
         return m_bufferManager;
@@ -73,9 +70,17 @@ class Renderer {
     auto getMaterialManager() -> MaterialManager& {
         return m_materialManager;
     }
+    auto getIblManager() -> IblManager& {
+        return m_iblManager;
+    }
 
     auto beginSingleTimeCommands() -> VkCommandBuffer;
     auto endSingleTimeCommands(VkCommandBuffer cmd) -> void;
+
+    auto createMaterialDescriptorSet(MaterialHandle material) -> VkDescriptorSet;
+    auto updateMaterialSsboDescriptor() -> void;
+    auto updateIBLDescriptors() -> void;
+    auto updateSkyboxDescriptor() -> void;
 
    private:
     auto createInstance() -> bool;
@@ -91,6 +96,12 @@ class Renderer {
     auto recreateFrameResources() -> void;
     auto recreateSwapchain(GLFWwindow* window) -> void;
     auto cleanupSwapchain() -> void;
+    auto updateGlobalDescriptorSet() -> void;
+    auto createTileBuffers() -> void;
+    auto createLightCullPipeline() -> bool;
+    auto createSkyboxPipeline() -> void;
+    auto createSkyboxDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout;
+    auto dispatchLightCulling(VkCommandBuffer cmd) -> void;
 
     VkInstance m_instance = VK_NULL_HANDLE;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
@@ -114,21 +125,26 @@ class Renderer {
 
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkPipeline m_meshPipeline = VK_NULL_HANDLE;
+    VkPipeline m_meshPipelineAlpha = VK_NULL_HANDLE;
 
     VmaAllocatorWrapper m_vmaAllocator;
 
     DescriptorAllocator m_descriptorAllocator;
-    VkDescriptorSetLayout m_bindlessLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_globalDescLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_materialDescLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_materialSsboDescLayout = VK_NULL_HANDLE;
     VkDescriptorSet m_globalDescriptorSet = VK_NULL_HANDLE;
-    VkDescriptorPool m_globalDescriptorPool = VK_NULL_HANDLE;
+    VkDescriptorSet m_materialSsboDescriptorSet = VK_NULL_HANDLE;
 
     GpuBuffer m_cameraUBO{};
+    GpuBuffer m_lightSSBO{};
 
     BufferManager m_bufferManager;
     TextureManager m_textureManager;
     MaterialManager m_materialManager;
+    IblManager m_iblManager;
 
-    bool m_descriptorIndexingSupported = false;
+    std::vector<VkDescriptorSet> m_materialDescriptorSets;
 
     VkCommandPool m_commandPool = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> m_commandBuffers;
@@ -138,4 +154,19 @@ class Renderer {
     std::array<VkFence, MAX_FRAMES_IN_FLIGHT> m_inFlightFences{};
     std::vector<VkFence> m_imagesInFlight;
     uint32_t m_currentFrame = 0;
+
+    static constexpr uint32_t TILE_SIZE = 16;
+    static constexpr uint32_t MAX_LIGHTS_PER_TILE = 32;
+    GpuBuffer m_tileLightCount{};
+    GpuBuffer m_tileLightIndices{};
+
+    VkPipelineLayout m_lightCullPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline m_lightCullPipeline = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_lightCullDescLayout = VK_NULL_HANDLE;
+    VkDescriptorSet m_lightCullDescriptorSet = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout m_skyboxDescLayout = VK_NULL_HANDLE;
+    VkDescriptorSet m_skyboxDescSet = VK_NULL_HANDLE;
+    VkPipelineLayout m_skyboxPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline m_skyboxPipeline = VK_NULL_HANDLE;
 };

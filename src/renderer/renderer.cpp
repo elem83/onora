@@ -1,10 +1,14 @@
 #include "renderer.h"
 
+#include <cstddef>
 #include <cstring>
+
+#include "scene/scene.h"
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <fstream>
+#include <glm/gtc/matrix_transform.hpp>
 #include <print>
 #include <set>
 #include <volk.h>
@@ -155,42 +159,37 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
         return false;
     }
 
-    std::array<DescriptorAllocator::PoolSizeRatio, 4> poolRatios = {{
-        {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .ratio = 8.0f},
-        {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .ratio = 2.0f},
-        {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .ratio = 2.0f},
-        {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .ratio = 2.0f},
+    std::array<DescriptorAllocator::PoolSizeRatio, 3> poolRatios = {{
+        {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .ratio = 16.0f},
+        {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .ratio = 4.0f},
+        {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .ratio = 4.0f},
     }};
     m_descriptorAllocator.init(m_device, 1024, poolRatios);
 
-    m_bindlessLayout = createBindlessLayout(m_device, m_descriptorIndexingSupported);
-    m_globalDescriptorPool = createGlobalDescriptorPool(m_device, m_descriptorIndexingSupported);
-    m_globalDescriptorSet =
-        createGlobalDescriptorSet(m_device, m_bindlessLayout, m_globalDescriptorPool, m_descriptorIndexingSupported);
+    m_globalDescLayout = createGlobalDescriptorLayout(m_device);
+    m_materialDescLayout = createMaterialDescriptorLayout(m_device);
+    m_materialSsboDescLayout = createMaterialSsboDescriptorLayout(m_device);
 
     m_bufferManager.init(m_device, m_physicalDevice, m_vmaAllocator.get(), m_graphicsQueue);
     m_textureManager.init(m_device, m_physicalDevice, m_vmaAllocator.get());
     m_materialManager.init(m_device, m_bufferManager);
+    m_iblManager.init(m_device, m_physicalDevice, m_vmaAllocator.get());
 
     m_cameraUBO = m_bufferManager.createUniformBuffer(sizeof(CameraData));
+    m_lightSSBO = m_bufferManager.createStorageBuffer(sizeof(LightData));
+
+    m_globalDescriptorSet = m_descriptorAllocator.allocate(m_globalDescLayout);
+
+    createCommandPool();
 
     {
-        VkDescriptorBufferInfo bufInfo{};
-        bufInfo.buffer = m_cameraUBO.buffer;
-        bufInfo.offset = 0;
-        bufInfo.range = sizeof(CameraData);
-
-        VkWriteDescriptorSet write{};
-        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        write.dstSet = m_globalDescriptorSet;
-        write.dstBinding = 1;
-        write.dstArrayElement = 0;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        write.descriptorCount = 1;
-        write.pBufferInfo = &bufInfo;
-
-        vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+        VkCommandBuffer cmd = beginSingleTimeCommands();
+        m_textureManager.createDefaultTextures(cmd);
+        endSingleTimeCommands(cmd);
+        m_textureManager.freePendingStaging();
     }
+
+    updateGlobalDescriptorSet();
 
     if (!createSwapchain(window)) {
         return false;
@@ -198,16 +197,210 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     if (!createDepthResources()) {
         return false;
     }
+
+    createTileBuffers();
+    updateGlobalDescriptorSet();
+
     if (!createPipelines()) {
         return false;
     }
-    createCommandPool();
+    if (!createLightCullPipeline()) {
+        return false;
+    }
+    createSkyboxPipeline();
     createCommandBuffers();
     createSyncObjects();
     recreateFrameResources();
 
-    std::println("Onora: renderer initialized (Vulkan 1.3, dynamic rendering)");
+    std::println("Onora: renderer initialized (Vulkan 1.3, dynamic rendering, PBR)");
     return true;
+}
+
+auto Renderer::updateGlobalDescriptorSet() -> void {
+    VkDescriptorBufferInfo cameraInfo{};
+    cameraInfo.buffer = m_cameraUBO.buffer;
+    cameraInfo.offset = 0;
+    cameraInfo.range = sizeof(CameraData);
+
+    VkDescriptorBufferInfo lightInfo{};
+    lightInfo.buffer = m_lightSSBO.buffer;
+    lightInfo.offset = 0;
+    lightInfo.range = sizeof(LightData);
+
+    std::array<VkWriteDescriptorSet, 5> writes{};
+
+    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].dstSet = m_globalDescriptorSet;
+    writes[0].dstBinding = 0;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    writes[0].descriptorCount = 1;
+    writes[0].pBufferInfo = &cameraInfo;
+
+    writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[1].dstSet = m_globalDescriptorSet;
+    writes[1].dstBinding = 4;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[1].descriptorCount = 1;
+    writes[1].pBufferInfo = &lightInfo;
+
+    if (m_tileLightCount.buffer) {
+        VkDescriptorBufferInfo tileCountInfo{};
+        tileCountInfo.buffer = m_tileLightCount.buffer;
+        tileCountInfo.offset = 0;
+        tileCountInfo.range = m_tileLightCount.size;
+
+        writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[2].dstSet = m_globalDescriptorSet;
+        writes[2].dstBinding = 5;
+        writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[2].descriptorCount = 1;
+        writes[2].pBufferInfo = &tileCountInfo;
+
+        VkDescriptorBufferInfo tileIndicesInfo{};
+        tileIndicesInfo.buffer = m_tileLightIndices.buffer;
+        tileIndicesInfo.offset = 0;
+        tileIndicesInfo.range = m_tileLightIndices.size;
+
+        writes[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[3].dstSet = m_globalDescriptorSet;
+        writes[3].dstBinding = 6;
+        writes[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[3].descriptorCount = 1;
+        writes[3].pBufferInfo = &tileIndicesInfo;
+    }
+
+    uint32_t writeCount = m_tileLightCount.buffer ? 4 : 2;
+    vkUpdateDescriptorSets(m_device, writeCount, writes.data(), 0, nullptr);
+}
+
+auto Renderer::updateMaterialSsboDescriptor() -> void {
+    m_materialSsboDescriptorSet = m_descriptorAllocator.allocate(m_materialSsboDescLayout);
+
+    VkDescriptorBufferInfo ssboInfo = m_materialManager.getMaterialSsbo();
+
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = m_materialSsboDescriptorSet;
+    write.dstBinding = 0;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.descriptorCount = 1;
+    write.pBufferInfo = &ssboInfo;
+
+    vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+}
+
+auto Renderer::updateIBLDescriptors() -> void {
+    VkDescriptorImageInfo irradianceInfo{};
+    irradianceInfo.sampler = m_iblManager.getSampler();
+    irradianceInfo.imageView = m_iblManager.getIrradianceView();
+    irradianceInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    VkDescriptorImageInfo prefilteredInfo{};
+    prefilteredInfo.sampler = m_iblManager.getSampler();
+    prefilteredInfo.imageView = m_iblManager.getPrefilteredView();
+    prefilteredInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    VkDescriptorImageInfo brdfInfo{};
+    brdfInfo.sampler = m_iblManager.getSampler();
+    brdfInfo.imageView = m_iblManager.getBrdfLutView();
+    brdfInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    std::array<VkWriteDescriptorSet, 3> writes{};
+
+    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].dstSet = m_globalDescriptorSet;
+    writes[0].dstBinding = 1;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[0].descriptorCount = 1;
+    writes[0].pImageInfo = &irradianceInfo;
+
+    writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[1].dstSet = m_globalDescriptorSet;
+    writes[1].dstBinding = 2;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[1].descriptorCount = 1;
+    writes[1].pImageInfo = &prefilteredInfo;
+
+    writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[2].dstSet = m_globalDescriptorSet;
+    writes[2].dstBinding = 3;
+    writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[2].descriptorCount = 1;
+    writes[2].pImageInfo = &brdfInfo;
+
+    vkUpdateDescriptorSets(m_device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+}
+
+auto Renderer::updateSkyboxDescriptor() -> void {
+    auto equirectView = m_iblManager.getEquirectView();
+    if (!equirectView || !m_skyboxDescLayout) {
+        return;
+    }
+
+    m_skyboxDescSet = m_descriptorAllocator.allocate(m_skyboxDescLayout);
+
+    VkDescriptorImageInfo envInfo{};
+    envInfo.sampler = m_iblManager.getSampler();
+    envInfo.imageView = equirectView;
+    envInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = m_skyboxDescSet;
+    write.dstBinding = 0;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.descriptorCount = 1;
+    write.pImageInfo = &envInfo;
+
+    vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+}
+
+auto Renderer::createMaterialDescriptorSet(MaterialHandle material) -> VkDescriptorSet {
+    VkDescriptorSet descSet = m_descriptorAllocator.allocate(m_materialDescLayout);
+
+    const auto& texManager = m_textureManager;
+    const auto& mat = m_materialManager.getMaterial(material);
+
+    auto writeTex = [&](uint32_t binding, uint32_t texIdx) -> void {
+        VkDescriptorImageInfo info{};
+        info.sampler = texManager.getSampler();
+        if (texIdx != INVALID_TEXTURE_INDEX && texIdx < texManager.getTextureCount()) {
+            info.imageView = texManager.getTexture(texIdx).view;
+        } else {
+            if (binding == 0) {
+                info.imageView = texManager.getTexture(texManager.getWhiteTexture()).view;
+            } else if (binding == 1) {
+                info.imageView = texManager.getTexture(texManager.getNeutralMRTexture()).view;
+            } else if (binding == 2) {
+                info.imageView = texManager.getTexture(texManager.getFlatNormalTexture()).view;
+            } else {
+                info.imageView = texManager.getTexture(texManager.getWhiteTexture()).view;
+            }
+        }
+        info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = descSet;
+        write.dstBinding = binding;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.descriptorCount = 1;
+        write.pImageInfo = &info;
+        vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+    };
+
+    writeTex(0, mat.albedoTexture);
+    writeTex(1, mat.metallicRoughnessTexture);
+    writeTex(2, mat.normalTexture);
+    writeTex(3, mat.occlusionTexture);
+    writeTex(4, mat.emissiveTexture);
+
+    if (material >= m_materialDescriptorSets.size()) {
+        m_materialDescriptorSets.resize(material + 1, VK_NULL_HANDLE);
+    }
+    m_materialDescriptorSets[material] = descSet;
+
+    return descSet;
 }
 
 auto Renderer::createInstance() -> bool {
@@ -284,16 +477,14 @@ auto Renderer::pickPhysicalDevice() -> bool {
 }
 
 auto Renderer::createLogicalDevice() -> bool {
-    VkPhysicalDeviceDynamicRenderingFeatures dynRenderCheck{};
-    dynRenderCheck.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
-    VkPhysicalDeviceFeatures2 deviceFeatures2{};
-    deviceFeatures2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    deviceFeatures2.pNext = &dynRenderCheck;
-    vkGetPhysicalDeviceFeatures2(m_physicalDevice, &deviceFeatures2);
+    VkPhysicalDeviceShaderDrawParametersFeatures drawParamsFeatures{};
+    drawParamsFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES;
+    drawParamsFeatures.shaderDrawParameters = VK_TRUE;
 
     VkPhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeatures{};
     dynamicRenderingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
     dynamicRenderingFeatures.dynamicRendering = VK_TRUE;
+    dynamicRenderingFeatures.pNext = &drawParamsFeatures;
 
     std::set<uint32_t> queueFamilies = {m_graphicsQueueFamily, m_presentQueueFamily};
 
@@ -308,9 +499,11 @@ auto Renderer::createLogicalDevice() -> bool {
         queueInfos.push_back(info);
     }
 
-    const char* deviceExtensions[] = {
-        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-    };
+    const char* deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+
+    VkPhysicalDeviceFeatures2 deviceFeatures2{};
+    deviceFeatures2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    vkGetPhysicalDeviceFeatures2(m_physicalDevice, &deviceFeatures2);
 
     VkPhysicalDeviceFeatures features{};
     features.samplerAnisotropy = deviceFeatures2.features.samplerAnisotropy;
@@ -330,7 +523,6 @@ auto Renderer::createLogicalDevice() -> bool {
     vkGetDeviceQueue(m_device, m_graphicsQueueFamily, 0, &m_graphicsQueue);
     vkGetDeviceQueue(m_device, m_presentQueueFamily, 0, &m_presentQueue);
 
-    m_descriptorIndexingSupported = false;
     std::println("Onora: device created (dynamic rendering=yes)");
     return true;
 }
@@ -511,6 +703,318 @@ auto Renderer::createPipelines() -> bool {
     multisampling.sampleShadingEnable = VK_FALSE;
     multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
+    VkPipelineDepthStencilStateCreateInfo depthStencil{};
+    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depthStencil.depthTestEnable = VK_TRUE;
+    depthStencil.depthWriteEnable = VK_TRUE;
+    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+    depthStencil.depthBoundsTestEnable = VK_FALSE;
+    depthStencil.stencilTestEnable = VK_FALSE;
+
+    std::array<VkDescriptorSetLayout, 3> layouts = {m_globalDescLayout, m_materialDescLayout, m_materialSsboDescLayout};
+
+    VkPushConstantRange pushRange{};
+    pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    pushRange.offset = 0;
+    pushRange.size = sizeof(PushConstants);
+
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = static_cast<uint32_t>(layouts.size());
+    layoutInfo.pSetLayouts = layouts.data();
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &pushRange;
+
+    VK_CHECK(vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_pipelineLayout));
+
+    std::array<VkDynamicState, 2> dynamicStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamicState{};
+    dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
+    dynamicState.pDynamicStates = dynamicStates.data();
+
+    VkPipelineRenderingCreateInfo renderingInfo{};
+    renderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    renderingInfo.colorAttachmentCount = 1;
+    renderingInfo.pColorAttachmentFormats = &m_swapchainFormat;
+    renderingInfo.depthAttachmentFormat = m_depthFormat;
+    renderingInfo.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
+
+    auto createPipeline = [&](VkPipeline* outPipeline, VkPipelineColorBlendAttachmentState colorBlendAttachment,
+                              VkPipelineDepthStencilStateCreateInfo* pDepthStencil) -> bool {
+        VkPipelineColorBlendStateCreateInfo colorBlending{};
+        colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        colorBlending.logicOpEnable = VK_FALSE;
+        colorBlending.attachmentCount = 1;
+        colorBlending.pAttachments = &colorBlendAttachment;
+
+        VkGraphicsPipelineCreateInfo pipelineInfo{};
+        pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        pipelineInfo.pNext = &renderingInfo;
+        pipelineInfo.stageCount = 2;
+        pipelineInfo.pStages = stages;
+        pipelineInfo.pVertexInputState = &vertexInput;
+        pipelineInfo.pInputAssemblyState = &inputAssembly;
+        pipelineInfo.pViewportState = &viewportState;
+        pipelineInfo.pRasterizationState = &rasterizer;
+        pipelineInfo.pMultisampleState = &multisampling;
+        pipelineInfo.pDepthStencilState = pDepthStencil;
+        pipelineInfo.pColorBlendState = &colorBlending;
+        pipelineInfo.pDynamicState = &dynamicState;
+        pipelineInfo.layout = m_pipelineLayout;
+
+        VkResult result = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, outPipeline);
+        if (result != VK_SUCCESS) {
+            std::println(stderr, "Onora: failed to create pipeline: {}", static_cast<int>(result));
+            return false;
+        }
+        return true;
+    };
+
+    // Opaque pipeline
+    {
+        VkPipelineColorBlendAttachmentState opaqueBlend{};
+        opaqueBlend.colorWriteMask =
+            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        opaqueBlend.blendEnable = VK_FALSE;
+
+        if (!createPipeline(&m_meshPipeline, opaqueBlend, &depthStencil)) {
+            return false;
+        }
+    }
+
+    // Alpha blending pipeline
+    {
+        VkPipelineColorBlendAttachmentState alphaBlend{};
+        alphaBlend.colorWriteMask =
+            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        alphaBlend.blendEnable = VK_TRUE;
+        alphaBlend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        alphaBlend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        alphaBlend.colorBlendOp = VK_BLEND_OP_ADD;
+        alphaBlend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        alphaBlend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        alphaBlend.alphaBlendOp = VK_BLEND_OP_ADD;
+
+        VkPipelineDepthStencilStateCreateInfo alphaDepthStencil{};
+        alphaDepthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        alphaDepthStencil.depthTestEnable = VK_TRUE;
+        alphaDepthStencil.depthWriteEnable = VK_FALSE;
+        alphaDepthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+        alphaDepthStencil.depthBoundsTestEnable = VK_FALSE;
+        alphaDepthStencil.stencilTestEnable = VK_FALSE;
+
+        if (!createPipeline(&m_meshPipelineAlpha, alphaBlend, &alphaDepthStencil)) {
+            return false;
+        }
+    }
+
+    vkDestroyShaderModule(m_device, vertModule, nullptr);
+    vkDestroyShaderModule(m_device, fragModule, nullptr);
+    return true;
+}
+
+auto Renderer::createTileBuffers() -> void {
+    uint32_t tilesX = (m_swapchainExtent.width + TILE_SIZE - 1) / TILE_SIZE;
+    uint32_t tilesY = (m_swapchainExtent.height + TILE_SIZE - 1) / TILE_SIZE;
+    uint32_t totalTiles = tilesX * tilesY;
+
+    m_tileLightCount = m_bufferManager.createStorageBuffer(totalTiles * sizeof(uint32_t));
+    m_tileLightIndices = m_bufferManager.createStorageBuffer(static_cast<__ssize_t>(totalTiles * MAX_LIGHTS_PER_TILE) *
+                                                             sizeof(uint32_t));
+}
+
+auto Renderer::createLightCullPipeline() -> bool {
+    auto cullCode = loadSpv(SHADER_DIR "/light_cull.spv");
+    if (cullCode.empty()) {
+        return false;
+    }
+
+    VkShaderModule cullModule = VK_NULL_HANDLE;
+    VkShaderModuleCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    info.codeSize = cullCode.size() * sizeof(uint32_t);
+    info.pCode = cullCode.data();
+    if (vkCreateShaderModule(m_device, &info, nullptr, &cullModule) != VK_SUCCESS) {
+        std::println(stderr, "Onora: failed to create light cull shader module");
+        return false;
+    }
+
+    VkPipelineShaderStageCreateInfo cullStage{};
+    cullStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    cullStage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    cullStage.module = cullModule;
+    cullStage.pName = "main";
+
+    std::array<VkDescriptorSetLayout, 1> layouts = {m_globalDescLayout};
+
+    struct CullPushConstants {
+        float invViewProj[16];
+        uint32_t screenDims[2];
+        uint32_t tileCount[2];
+    };
+
+    VkPushConstantRange cullPushRange{};
+    cullPushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    cullPushRange.offset = 0;
+    cullPushRange.size = sizeof(CullPushConstants);
+
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = static_cast<uint32_t>(layouts.size());
+    layoutInfo.pSetLayouts = layouts.data();
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &cullPushRange;
+
+    VK_CHECK(vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_lightCullPipelineLayout));
+
+    VkComputePipelineCreateInfo pipelineInfo{};
+    pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    pipelineInfo.stage = cullStage;
+    pipelineInfo.layout = m_lightCullPipelineLayout;
+
+    VkResult result =
+        vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_lightCullPipeline);
+    if (result != VK_SUCCESS) {
+        std::println(stderr, "Onora: failed to create light cull pipeline: {}", static_cast<int>(result));
+        return false;
+    }
+
+    vkDestroyShaderModule(m_device, cullModule, nullptr);
+    return true;
+}
+
+auto Renderer::dispatchLightCulling(VkCommandBuffer cmd) -> void {
+    if (!m_lightCullPipeline || !m_tileLightCount.buffer) {
+        return;
+    }
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_lightCullPipeline);
+
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_lightCullPipelineLayout, 0, 1,
+                            &m_globalDescriptorSet, 0, nullptr);
+
+    uint32_t tilesX = (m_swapchainExtent.width + TILE_SIZE - 1) / TILE_SIZE;
+    uint32_t tilesY = (m_swapchainExtent.height + TILE_SIZE - 1) / TILE_SIZE;
+
+    struct CullPush {
+        float invViewProj[16];
+        uint32_t screenDims[2];
+        uint32_t tileCount[2];
+    };
+
+    CullPush cullPush{};
+    CameraData cam{};
+    void* mapped = nullptr;
+    vmaMapMemory(m_vmaAllocator.get(), m_cameraUBO.allocation, &mapped);
+    memcpy(&cam, mapped, sizeof(CameraData));
+    vmaUnmapMemory(m_vmaAllocator.get(), m_cameraUBO.allocation);
+
+    glm::mat4 invViewProj = glm::inverse(cam.projection) * glm::inverse(cam.view);
+    memcpy(cullPush.invViewProj, &invViewProj, sizeof(float) * 16);
+    cullPush.screenDims[0] = m_swapchainExtent.width;
+    cullPush.screenDims[1] = m_swapchainExtent.height;
+    cullPush.tileCount[0] = tilesX;
+    cullPush.tileCount[1] = tilesY;
+
+    vkCmdPushConstants(cmd, m_lightCullPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(CullPush), &cullPush);
+
+    vkCmdDispatch(cmd, tilesX, tilesY, 1);
+
+    VkBufferMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = m_tileLightCount.buffer;
+    barrier.offset = 0;
+    barrier.size = VK_WHOLE_SIZE;
+
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                         nullptr, 1, &barrier, 0, nullptr);
+
+    barrier.buffer = m_tileLightIndices.buffer;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                         nullptr, 1, &barrier, 0, nullptr);
+}
+
+auto Renderer::createSkyboxPipeline() -> void {
+    auto vertCode = loadSpv(SHADER_DIR "/skybox_vert.spv");
+    auto fragCode = loadSpv(SHADER_DIR "/skybox_frag.spv");
+    if (vertCode.empty() || fragCode.empty()) {
+        return;
+    }
+
+    auto createShaderModule = [&](const uint32_t* code, size_t size, VkShaderModule* out) -> bool {
+        VkShaderModuleCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        info.codeSize = size;
+        info.pCode = code;
+        return vkCreateShaderModule(m_device, &info, nullptr, out) == VK_SUCCESS;
+    };
+
+    VkShaderModule vertModule = VK_NULL_HANDLE;
+    VkShaderModule fragModule = VK_NULL_HANDLE;
+    if (!createShaderModule(vertCode.data(), vertCode.size() * sizeof(uint32_t), &vertModule)) {
+        return;
+    }
+    if (!createShaderModule(fragCode.data(), fragCode.size() * sizeof(uint32_t), &fragModule)) {
+        vkDestroyShaderModule(m_device, vertModule, nullptr);
+        return;
+    }
+
+    VkPipelineShaderStageCreateInfo vertStage{};
+    vertStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    vertStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+    vertStage.module = vertModule;
+    vertStage.pName = "main";
+
+    VkPipelineShaderStageCreateInfo fragStage{};
+    fragStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    fragStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    fragStage.module = fragModule;
+    fragStage.pName = "main";
+
+    VkPipelineShaderStageCreateInfo stages[] = {vertStage, fragStage};
+
+    VkPipelineVertexInputStateCreateInfo vertexInput{};
+    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInput.vertexBindingDescriptionCount = 0;
+    vertexInput.vertexAttributeDescriptionCount = 0;
+
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    inputAssembly.primitiveRestartEnable = VK_FALSE;
+
+    VkPipelineViewportStateCreateInfo viewportState{};
+    viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewportState.viewportCount = 1;
+    viewportState.scissorCount = 1;
+
+    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rasterizer.depthClampEnable = VK_FALSE;
+    rasterizer.rasterizerDiscardEnable = VK_FALSE;
+    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+    rasterizer.lineWidth = 1.0f;
+    rasterizer.cullMode = VK_CULL_MODE_NONE;
+    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+
+    VkPipelineMultisampleStateCreateInfo multisampling{};
+    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisampling.sampleShadingEnable = VK_FALSE;
+    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineDepthStencilStateCreateInfo depthStencil{};
+    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depthStencil.depthTestEnable = VK_TRUE;
+    depthStencil.depthWriteEnable = VK_FALSE;
+    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    depthStencil.depthBoundsTestEnable = VK_FALSE;
+    depthStencil.stencilTestEnable = VK_FALSE;
+
     VkPipelineColorBlendAttachmentState colorBlendAttachment{};
     colorBlendAttachment.colorWriteMask =
         VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -522,33 +1026,31 @@ auto Renderer::createPipelines() -> bool {
     colorBlending.attachmentCount = 1;
     colorBlending.pAttachments = &colorBlendAttachment;
 
-    VkPipelineDepthStencilStateCreateInfo depthStencil{};
-    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depthStencil.depthTestEnable = VK_TRUE;
-    depthStencil.depthWriteEnable = VK_TRUE;
-    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
-    depthStencil.depthBoundsTestEnable = VK_FALSE;
-    depthStencil.stencilTestEnable = VK_FALSE;
-
-    VkPushConstantRange pushRange{};
-    pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-    pushRange.offset = 0;
-    pushRange.size = sizeof(PushConstants);
-
-    VkPipelineLayoutCreateInfo layoutInfo{};
-    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layoutInfo.setLayoutCount = 1;
-    layoutInfo.pSetLayouts = &m_bindlessLayout;
-    layoutInfo.pushConstantRangeCount = 1;
-    layoutInfo.pPushConstantRanges = &pushRange;
-
-    VK_CHECK(vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_pipelineLayout));
-
     std::array<VkDynamicState, 2> dynamicStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamicState{};
     dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
     dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
     dynamicState.pDynamicStates = dynamicStates.data();
+
+    m_skyboxDescLayout = createSkyboxDescriptorLayout(m_device);
+
+    VkDescriptorSetLayout descLayout = m_skyboxDescLayout;
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = 1;
+    layoutInfo.pSetLayouts = &descLayout;
+
+    VkPushConstantRange pushRange{};
+    pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    pushRange.offset = 0;
+    pushRange.size = sizeof(float) * 16 * 2;
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &pushRange;
+
+    if (vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_skyboxPipelineLayout) != VK_SUCCESS) {
+        std::println(stderr, "Onora: failed to create skybox pipeline layout");
+        return;
+    }
 
     VkPipelineRenderingCreateInfo renderingInfo{};
     renderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
@@ -570,17 +1072,32 @@ auto Renderer::createPipelines() -> bool {
     pipelineInfo.pDepthStencilState = &depthStencil;
     pipelineInfo.pColorBlendState = &colorBlending;
     pipelineInfo.pDynamicState = &dynamicState;
-    pipelineInfo.layout = m_pipelineLayout;
+    pipelineInfo.layout = m_skyboxPipelineLayout;
 
-    VkResult result = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_meshPipeline);
+    VkResult result = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_skyboxPipeline);
     if (result != VK_SUCCESS) {
-        std::println(stderr, "Onora: failed to create mesh pipeline: {}", static_cast<int>(result));
-        return false;
+        std::println(stderr, "Onora: failed to create skybox pipeline: {}", static_cast<int>(result));
     }
 
     vkDestroyShaderModule(m_device, vertModule, nullptr);
     vkDestroyShaderModule(m_device, fragModule, nullptr);
-    return true;
+}
+
+auto Renderer::createSkyboxDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout {
+    VkDescriptorSetLayoutBinding binding{};
+    binding.binding = 0;
+    binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    binding.descriptorCount = 1;
+    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layoutInfo.bindingCount = 1;
+    layoutInfo.pBindings = &binding;
+
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout);
+    return layout;
 }
 
 auto Renderer::createCommandPool() -> bool {
@@ -665,8 +1182,8 @@ auto Renderer::endSingleTimeCommands(VkCommandBuffer cmd) -> void {
     vkFreeCommandBuffers(m_device, m_commandPool, 1, &cmd);
 }
 
-auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& objects, const CameraData& camera)
-    -> void {
+auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& objects, const CameraData& camera,
+                         const LightData& lightData) -> void {
     vkWaitForFences(m_device, 1, &m_inFlightFences[m_currentFrame], VK_TRUE, UINT64_MAX);
 
     uint32_t imageIndex = 0;
@@ -689,6 +1206,11 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     vmaMapMemory(m_vmaAllocator.get(), m_cameraUBO.allocation, &mapped);
     memcpy(mapped, &camera, sizeof(CameraData));
     vmaUnmapMemory(m_vmaAllocator.get(), m_cameraUBO.allocation);
+
+    void* lightMapped = nullptr;
+    vmaMapMemory(m_vmaAllocator.get(), m_lightSSBO.allocation, &lightMapped);
+    memcpy(lightMapped, &lightData, sizeof(LightData));
+    vmaUnmapMemory(m_vmaAllocator.get(), m_lightSSBO.allocation);
 
     auto& cmd = m_commandBuffers[imageIndex];
     vkResetCommandBuffer(cmd, 0);
@@ -733,7 +1255,9 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0,
                          0, nullptr, 0, nullptr, 1, &depthBarrier);
 
-    VkClearValue clearColor = {{{0.1f, 0.1f, 0.12f, 1.0f}}};
+    dispatchLightCulling(cmd);
+
+    VkClearValue clearColor = {{{0.05f, 0.05f, 0.05f, 1.0f}}};
     VkRenderingAttachmentInfo colorAttachment{};
     colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     colorAttachment.imageView = m_swapchainImageViews[imageIndex];
@@ -776,14 +1300,70 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     scissor.extent = m_swapchainExtent;
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
+    if (m_skyboxPipeline && m_skyboxDescSet) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_skyboxPipeline);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_skyboxPipelineLayout, 0, 1, &m_skyboxDescSet, 0,
+                                nullptr);
+
+        CameraData cam{};
+        void* mapped = nullptr;
+        vmaMapMemory(m_vmaAllocator.get(), m_cameraUBO.allocation, &mapped);
+        memcpy(&cam, mapped, sizeof(CameraData));
+        vmaUnmapMemory(m_vmaAllocator.get(), m_cameraUBO.allocation);
+
+        struct {
+            float invProjection[16];
+            float invView[16];
+        } skyboxPush{};
+        glm::mat4 invProj = glm::inverse(cam.projection);
+        glm::mat4 invView = glm::inverse(cam.view);
+        memcpy(skyboxPush.invProjection, &invProj, sizeof(float) * 16);
+        memcpy(skyboxPush.invView, &invView, sizeof(float) * 16);
+        vkCmdPushConstants(cmd, m_skyboxPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(skyboxPush), &skyboxPush);
+
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
+
+    std::vector<RenderObject> sortedObjects = objects;
+    std::stable_sort(sortedObjects.begin(), sortedObjects.end(),
+                     [&](const RenderObject& a, const RenderObject& b) -> bool {
+                         bool aAlpha = m_materialManager.getAlphaMode(a.material) == AlphaMode::BLEND;
+                         bool bAlpha = m_materialManager.getAlphaMode(b.material) == AlphaMode::BLEND;
+                         return static_cast<int>(aAlpha) < static_cast<int>(bAlpha);
+                     });
+
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshPipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1, &m_globalDescriptorSet, 0,
                             nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 2, 1, &m_materialSsboDescriptorSet,
+                            0, nullptr);
 
-    for (const auto& obj : objects) {
+    MaterialHandle currentMaterial = UINT32_MAX;
+    bool currentAlpha = false;
+    for (const auto& obj : sortedObjects) {
+        bool isAlpha = m_materialManager.getAlphaMode(obj.material) == AlphaMode::BLEND;
+        if (isAlpha != currentAlpha) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, isAlpha ? m_meshPipelineAlpha : m_meshPipeline);
+            currentAlpha = isAlpha;
+            currentMaterial = UINT32_MAX;
+        }
+
+        if (obj.material != currentMaterial) {
+            if (obj.material >= m_materialDescriptorSets.size()) {
+                continue;
+            }
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 1, 1,
+                                    &m_materialDescriptorSets[obj.material], 0, nullptr);
+            currentMaterial = obj.material;
+        }
+
         PushConstants push{};
         push.model = obj.transform;
-        vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(PushConstants), &push);
+        push.materialIndex = obj.material;
+        push.screenWidth = static_cast<float>(m_swapchainExtent.width);
+        push.screenHeight = static_cast<float>(m_swapchainExtent.height);
+        vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           sizeof(PushConstants), &push);
 
         VkBuffer vb = obj.mesh->vertexBuffer.buffer;
         VkBuffer ib = obj.mesh->indexBuffer.buffer;
@@ -857,6 +1437,13 @@ auto Renderer::recreateSwapchain(GLFWwindow* window) -> void {
     createSwapchain(window);
     createDepthResources();
 
+    if (m_tileLightCount.buffer) {
+        vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightCount.buffer, m_tileLightCount.allocation);
+        vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightIndices.buffer, m_tileLightIndices.allocation);
+    }
+    createTileBuffers();
+    updateGlobalDescriptorSet();
+
     VkSemaphoreCreateInfo semInfo{};
     semInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
     m_renderFinishedSemaphores.resize(m_swapchainImages.size());
@@ -898,23 +1485,55 @@ auto Renderer::shutdown() -> void {
 
     cleanupSwapchain();
 
+    m_iblManager.destroy();
     m_textureManager.destroy();
     m_materialManager.shutdown();
 
     if (m_cameraUBO.buffer) {
         vmaDestroyBuffer(m_vmaAllocator.get(), m_cameraUBO.buffer, m_cameraUBO.allocation);
     }
+    if (m_lightSSBO.buffer) {
+        vmaDestroyBuffer(m_vmaAllocator.get(), m_lightSSBO.buffer, m_lightSSBO.allocation);
+    }
 
     m_bufferManager.destroy();
 
     vkDestroyPipeline(m_device, m_meshPipeline, nullptr);
+    vkDestroyPipeline(m_device, m_meshPipelineAlpha, nullptr);
     vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
 
-    if (m_globalDescriptorPool) {
-        vkDestroyDescriptorPool(m_device, m_globalDescriptorPool, nullptr);
+    if (m_lightCullPipeline) {
+        vkDestroyPipeline(m_device, m_lightCullPipeline, nullptr);
     }
-    if (m_bindlessLayout) {
-        vkDestroyDescriptorSetLayout(m_device, m_bindlessLayout, nullptr);
+    if (m_lightCullPipelineLayout) {
+        vkDestroyPipelineLayout(m_device, m_lightCullPipelineLayout, nullptr);
+    }
+
+    if (m_skyboxPipeline) {
+        vkDestroyPipeline(m_device, m_skyboxPipeline, nullptr);
+    }
+    if (m_skyboxPipelineLayout) {
+        vkDestroyPipelineLayout(m_device, m_skyboxPipelineLayout, nullptr);
+    }
+    if (m_skyboxDescLayout) {
+        vkDestroyDescriptorSetLayout(m_device, m_skyboxDescLayout, nullptr);
+    }
+
+    if (m_tileLightCount.buffer) {
+        vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightCount.buffer, m_tileLightCount.allocation);
+    }
+    if (m_tileLightIndices.buffer) {
+        vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightIndices.buffer, m_tileLightIndices.allocation);
+    }
+
+    if (m_globalDescLayout) {
+        vkDestroyDescriptorSetLayout(m_device, m_globalDescLayout, nullptr);
+    }
+    if (m_materialDescLayout) {
+        vkDestroyDescriptorSetLayout(m_device, m_materialDescLayout, nullptr);
+    }
+    if (m_materialSsboDescLayout) {
+        vkDestroyDescriptorSetLayout(m_device, m_materialSsboDescLayout, nullptr);
     }
     m_descriptorAllocator.destroy();
 

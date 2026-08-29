@@ -1,6 +1,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "texture_manager.h"
 
+#include <cmath>
 #include <cstring>
 
 #include <print>
@@ -26,10 +27,26 @@ auto TextureManager::init(VkDevice device, VkPhysicalDevice physicalDevice, VmaA
     samplerInfo.unnormalizedCoordinates = VK_FALSE;
     samplerInfo.compareEnable = VK_FALSE;
     samplerInfo.minLod = 0.0f;
-    samplerInfo.maxLod = 16.0f;
     samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
 
     vkCreateSampler(m_device, &samplerInfo, nullptr, &m_sampler);
+
+    VkSamplerCreateInfo clampSamplerInfo{};
+    clampSamplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    clampSamplerInfo.magFilter = VK_FILTER_LINEAR;
+    clampSamplerInfo.minFilter = VK_FILTER_LINEAR;
+    clampSamplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    clampSamplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    clampSamplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    clampSamplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    clampSamplerInfo.anisotropyEnable = VK_FALSE;
+    clampSamplerInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
+    clampSamplerInfo.unnormalizedCoordinates = VK_FALSE;
+    clampSamplerInfo.compareEnable = VK_FALSE;
+    clampSamplerInfo.minLod = 0.0f;
+    clampSamplerInfo.maxLod = VK_LOD_CLAMP_NONE;
+
+    vkCreateSampler(m_device, &clampSamplerInfo, nullptr, &m_clampSampler);
 }
 
 auto TextureManager::destroy() -> void {
@@ -45,12 +62,21 @@ auto TextureManager::destroy() -> void {
     if (m_sampler) {
         vkDestroySampler(m_device, m_sampler, nullptr);
     }
-    if (m_stagingBuffer) {
-        vmaDestroyBuffer(m_allocator, m_stagingBuffer, m_stagingAllocation);
+    if (m_clampSampler) {
+        vkDestroySampler(m_device, m_clampSampler, nullptr);
     }
+    freePendingStaging();
 }
 
-auto TextureManager::loadFromFile(const std::string& path, VkCommandBuffer cmd) -> std::optional<uint32_t> {
+auto TextureManager::freePendingStaging() -> void {
+    for (auto& [buf, alloc] : m_pendingStaging) {
+        vmaDestroyBuffer(m_allocator, buf, alloc);
+    }
+    m_pendingStaging.clear();
+}
+
+auto TextureManager::loadFromFile(const std::string& path, VkCommandBuffer cmd, bool isSRGB)
+    -> std::optional<uint32_t> {
     int w, h, channels;
     stbi_uc* pixels = stbi_load(path.c_str(), &w, &h, &channels, STBI_rgb_alpha);
     if (!pixels) {
@@ -58,14 +84,27 @@ auto TextureManager::loadFromFile(const std::string& path, VkCommandBuffer cmd) 
         return std::nullopt;
     }
 
-    uint32_t index = loadFromPixels(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), 4, cmd);
+    uint32_t index = loadFromPixels(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), 4, cmd, isSRGB);
+    stbi_image_free(pixels);
+    return index;
+}
+
+auto TextureManager::loadFromHDR(const std::string& path, VkCommandBuffer cmd) -> std::optional<uint32_t> {
+    int w, h, channels;
+    float* pixels = stbi_loadf(path.c_str(), &w, &h, &channels, STBI_rgb_alpha);
+    if (!pixels) {
+        std::println(stderr, "Onora: failed to load HDR texture: {}", path);
+        return std::nullopt;
+    }
+
+    uint32_t index = loadFromFloatPixels(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), 4, cmd);
     stbi_image_free(pixels);
     return index;
 }
 
 auto TextureManager::loadFromPixels(const void* pixels, uint32_t width, uint32_t height, uint32_t channels,
-                                    VkCommandBuffer cmd) -> uint32_t {
-    VkFormat format = (channels == 4) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+                                    VkCommandBuffer cmd, bool isSRGB) -> uint32_t {
+    VkFormat format = isSRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
     uint32_t mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(width, height)))) + 1;
 
     VkImage image = VK_NULL_HANDLE;
@@ -75,11 +114,10 @@ auto TextureManager::loadFromPixels(const void* pixels, uint32_t width, uint32_t
                 VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE, &image, &allocation);
 
     auto imageSize = static_cast<VkDeviceSize>(width * height * 4);
-    if (m_stagingBuffer == VK_NULL_HANDLE || m_stagingSize < imageSize) {
-        if (m_stagingBuffer) {
-            vmaDestroyBuffer(m_allocator, m_stagingBuffer, m_stagingAllocation);
-        }
-        m_stagingSize = static_cast<uint32_t>(imageSize);
+
+    VkBuffer stagingBuf;
+    VmaAllocation stagingAlloc;
+    {
         VkBufferCreateInfo bufInfo{};
         bufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bufInfo.size = imageSize;
@@ -89,20 +127,22 @@ auto TextureManager::loadFromPixels(const void* pixels, uint32_t width, uint32_t
         vmaInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
         vmaInfo.usage = VMA_MEMORY_USAGE_CPU_ONLY;
 
-        vmaCreateBuffer(m_allocator, &bufInfo, &vmaInfo, &m_stagingBuffer, &m_stagingAllocation, nullptr);
+        vmaCreateBuffer(m_allocator, &bufInfo, &vmaInfo, &stagingBuf, &stagingAlloc, nullptr);
     }
 
     void* mapped = nullptr;
-    vmaMapMemory(m_allocator, m_stagingAllocation, &mapped);
+    vmaMapMemory(m_allocator, stagingAlloc, &mapped);
     memcpy(mapped, pixels, imageSize);
-    vmaUnmapMemory(m_allocator, m_stagingAllocation);
+    vmaUnmapMemory(m_allocator, stagingAlloc);
 
     if (cmd) {
         transitionLayout(image, format, mipLevels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                          cmd);
-        copyBufferToImage(m_stagingBuffer, image, width, height, cmd);
-        generateMipmaps(image, width, height, mipLevels, cmd);
+        copyBufferToImage(stagingBuf, image, width, height, cmd);
+        generateMipmaps(image, width, height, mipLevels, cmd, format);
     }
+
+    m_pendingStaging.emplace_back(stagingBuf, stagingAlloc);
 
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -131,8 +171,93 @@ auto TextureManager::loadFromPixels(const void* pixels, uint32_t width, uint32_t
     return index;
 }
 
+auto TextureManager::loadFromFloatPixels(const float* pixels, uint32_t width, uint32_t height, uint32_t channels,
+                                         VkCommandBuffer cmd) -> uint32_t {
+    VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+    uint32_t mipLevels = 1;
+
+    VkImage image = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    createImage(width, height, mipLevels, format, VK_IMAGE_TILING_OPTIMAL,
+                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+                &image, &allocation);
+
+    auto imageSize = static_cast<VkDeviceSize>(static_cast<__ssize_t>(width * height * channels) * sizeof(float));
+
+    VkBuffer stagingBuf;
+    VmaAllocation stagingAlloc;
+    {
+        VkBufferCreateInfo bufInfo{};
+        bufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bufInfo.size = imageSize;
+        bufInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+
+        VmaAllocationCreateInfo vmaInfo{};
+        vmaInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+        vmaInfo.usage = VMA_MEMORY_USAGE_CPU_ONLY;
+
+        vmaCreateBuffer(m_allocator, &bufInfo, &vmaInfo, &stagingBuf, &stagingAlloc, nullptr);
+    }
+
+    void* mapped = nullptr;
+    vmaMapMemory(m_allocator, stagingAlloc, &mapped);
+    memcpy(mapped, pixels, imageSize);
+    vmaUnmapMemory(m_allocator, stagingAlloc);
+
+    if (cmd) {
+        transitionLayout(image, format, mipLevels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         cmd);
+        copyBufferToImage(stagingBuf, image, width, height, cmd);
+        transitionLayout(image, format, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, cmd);
+    }
+
+    m_pendingStaging.emplace_back(stagingBuf, stagingAlloc);
+
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image = image;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = format;
+    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    viewInfo.subresourceRange.baseMipLevel = 0;
+    viewInfo.subresourceRange.levelCount = mipLevels;
+    viewInfo.subresourceRange.baseArrayLayer = 0;
+    viewInfo.subresourceRange.layerCount = 1;
+
+    VkImageView view = VK_NULL_HANDLE;
+    vkCreateImageView(m_device, &viewInfo, nullptr, &view);
+
+    uint32_t index = m_nextIndex++;
+    Texture tex{};
+    tex.image = image;
+    tex.view = view;
+    tex.allocation = allocation;
+    tex.bindlessIndex = index;
+    tex.extent = {.width = width, .height = height};
+    tex.format = format;
+    m_textures.push_back(tex);
+
+    return index;
+}
+
+auto TextureManager::createDefaultTextures(VkCommandBuffer cmd) -> void {
+    {
+        uint8_t white[4] = {255, 255, 255, 255};
+        m_whiteTextureIndex = loadFromPixels(white, 1, 1, 4, cmd, true);
+    }
+    {
+        uint8_t neutralMR[4] = {128, 128, 255, 255};
+        m_neutralMRTextureIndex = loadFromPixels(neutralMR, 1, 1, 4, cmd, false);
+    }
+    {
+        uint8_t flatNormal[4] = {128, 128, 255, 255};
+        m_flatNormalTextureIndex = loadFromPixels(flatNormal, 1, 1, 4, cmd, false);
+    }
+}
+
 auto TextureManager::generateMipmaps(VkImage image, uint32_t width, uint32_t height, uint32_t mipLevels,
-                                     VkCommandBuffer cmd) -> void {
+                                     VkCommandBuffer cmd, VkFormat format) -> void {
     if (cmd == VK_NULL_HANDLE) {
         return;
     }
@@ -141,8 +266,8 @@ auto TextureManager::generateMipmaps(VkImage image, uint32_t width, uint32_t hei
     auto mipHeight = static_cast<int32_t>(height);
 
     for (uint32_t i = 1; i < mipLevels; i++) {
-        transitionLayout(image, VK_FORMAT_R8G8B8A8_SRGB, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cmd);
+        transitionLayout(image, format, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         cmd, i - 1);
 
         VkImageBlit blit{};
         blit.srcOffsets[0] = {.x = 0, .y = 0, .z = 0};
@@ -161,8 +286,8 @@ auto TextureManager::generateMipmaps(VkImage image, uint32_t width, uint32_t hei
         vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                        &blit, VK_FILTER_LINEAR);
 
-        transitionLayout(image, VK_FORMAT_R8G8B8A8_SRGB, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, cmd);
+        transitionLayout(image, format, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, cmd, i - 1);
 
         if (mipWidth > 1) {
             mipWidth /= 2;
@@ -172,12 +297,12 @@ auto TextureManager::generateMipmaps(VkImage image, uint32_t width, uint32_t hei
         }
     }
 
-    transitionLayout(image, VK_FORMAT_R8G8B8A8_SRGB, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, cmd);
+    transitionLayout(image, format, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                     cmd, mipLevels - 1);
 }
 
 auto TextureManager::transitionLayout(VkImage image, VkFormat format, uint32_t mipLevels, VkImageLayout oldLayout,
-                                      VkImageLayout newLayout, VkCommandBuffer cmd) -> void {
+                                      VkImageLayout newLayout, VkCommandBuffer cmd, uint32_t baseMipLevel) -> void {
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.oldLayout = oldLayout;
@@ -186,7 +311,7 @@ auto TextureManager::transitionLayout(VkImage image, VkFormat format, uint32_t m
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
     barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    barrier.subresourceRange.baseMipLevel = 0;
+    barrier.subresourceRange.baseMipLevel = baseMipLevel;
     barrier.subresourceRange.levelCount = mipLevels;
     barrier.subresourceRange.baseArrayLayer = 0;
     barrier.subresourceRange.layerCount = 1;

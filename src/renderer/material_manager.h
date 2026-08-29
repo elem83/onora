@@ -19,6 +19,7 @@ class MaterialManager {
     [[nodiscard]] auto getMaterialCount() const -> uint32_t {
         return static_cast<uint32_t>(m_materials.size());
     }
+    [[nodiscard]] auto getAlphaMode(MaterialHandle handle) const -> AlphaMode;
 
     auto uploadToGpu() -> void;
     auto uploadSingle(MaterialHandle handle) -> void;

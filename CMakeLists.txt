@@ -74,6 +74,13 @@ file(MAKE_DIRECTORY ${SHADER_OUT_DIR})
 set(SHADER_DEFS
     mesh.slang vertex meshVertex mesh_vert
     mesh.slang fragment meshFragment mesh_frag
+    skybox.slang vertex skyboxVertex skybox_vert
+    skybox.slang fragment skyboxFragment skybox_frag
+    light_cull.slang compute cullLights light_cull
+    equirect_to_cubemap.slang compute equiretToCubemap equirect_to_cubemap
+    irradiance_convolution.slang compute irradianceConv irradiance_convolution
+    prefilter_env.slang compute prefilterEnv prefilter_env
+    brdf_lut.slang compute brdfLutGen brdf_lut
 )
 
 set(SPV_OUTPUTS "")
@@ -117,6 +124,8 @@ add_executable(onora
     src/renderer/texture_manager.cpp
     src/renderer/mesh_loader.cpp
     src/renderer/material_manager.cpp
+    src/renderer/ibl.cpp
+    src/scene/scene.cpp
 )
 
 target_include_directories(onora PRIVATE

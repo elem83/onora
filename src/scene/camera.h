@@ -13,7 +13,7 @@ struct Camera {
     float nearPlane = 0.1f;
     float farPlane = 100.0f;
 
-    auto getViewMatrix() const -> glm::mat4 {
+    [[nodiscard]] auto getViewMatrix() const -> glm::mat4 {
         glm::vec3 front;
         front.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
         front.y = sin(glm::radians(pitch));
@@ -21,13 +21,13 @@ struct Camera {
         return glm::lookAt(position, position + glm::normalize(front), glm::vec3(0.0f, 1.0f, 0.0f));
     }
 
-    auto getProjectionMatrix(float aspect) const -> glm::mat4 {
+    [[nodiscard]] auto getProjectionMatrix(float aspect) const -> glm::mat4 {
         auto proj = glm::perspective(glm::radians(fov), aspect, nearPlane, farPlane);
         proj[1][1] *= -1.0f;
         return proj;
     }
 
-    auto getFront() const -> glm::vec3 {
+    [[nodiscard]] auto getFront() const -> glm::vec3 {
         glm::vec3 front;
         front.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
         front.y = sin(glm::radians(pitch));
@@ -35,7 +35,7 @@ struct Camera {
         return glm::normalize(front);
     }
 
-    auto getRight() const -> glm::vec3 {
+    [[nodiscard]] auto getRight() const -> glm::vec3 {
         return glm::normalize(glm::cross(getFront(), glm::vec3(0.0f, 1.0f, 0.0f)));
     }
 
@@ -53,9 +53,11 @@ struct Camera {
     auto processMouse(float xOffset, float yOffset) -> void {
         yaw += xOffset * sensitivity;
         pitch += yOffset * sensitivity;
-        if (pitch > 89.0f)
+        if (pitch > 89.0f) {
             pitch = 89.0f;
-        if (pitch < -89.0f)
+        }
+        if (pitch < -89.0f) {
             pitch = -89.0f;
+        }
     }
 };

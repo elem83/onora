@@ -26,7 +26,6 @@ class DescriptorAllocator {
     std::vector<PoolSizeRatio> m_poolRatios;
 };
 
-auto createBindlessLayout(VkDevice device, bool descriptorIndexingSupported) -> VkDescriptorSetLayout;
-auto createGlobalDescriptorPool(VkDevice device, bool descriptorIndexingSupported) -> VkDescriptorPool;
-auto createGlobalDescriptorSet(VkDevice device, VkDescriptorSetLayout layout, VkDescriptorPool pool,
-                               bool descriptorIndexingSupported) -> VkDescriptorSet;
+auto createGlobalDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout;
+auto createMaterialDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout;
+auto createMaterialSsboDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout;
