@@ -39,38 +39,45 @@ struct Frustum {
 };
 
 float4 extractPlane(float3 a, float3 b, float3 c) {
-    float3 n = normalize(cross(b - a, c - a));
-    float d = -dot(n, a);
-    return float4(n, d);
+    float3 n = cross(b - a, c - a);
+    n *= rsqrt(dot(n, n));
+    return float4(n, -dot(n, a));
 }
 
-Frustum computeTileFrustum(float2 tileMin, float2 tileMax, float2 screenDims, float4x4 invViewProj) {
-    float2 ndcMin = tileMin / screenDims * 2.0 - 1.0;
-    float2 ndcMax = tileMax / screenDims * 2.0 - 1.0;
-
-    float3 corners[8];
-    corners[0] = float3(ndcMin.x, ndcMin.y, 0.0);
-    corners[1] = float3(ndcMax.x, ndcMin.y, 0.0);
-    corners[2] = float3(ndcMax.x, ndcMax.y, 0.0);
-    corners[3] = float3(ndcMin.x, ndcMax.y, 0.0);
-    corners[4] = float3(ndcMin.x, ndcMin.y, 1.0);
-    corners[5] = float3(ndcMax.x, ndcMin.y, 1.0);
-    corners[6] = float3(ndcMax.x, ndcMax.y, 1.0);
-    corners[7] = float3(ndcMin.x, ndcMax.y, 1.0);
-
-    float3 worldCorners[8];
-    for (uint i = 0; i < 8; i++) {
-        float4 w = mul(invViewProj, float4(corners[i], 1.0));
-        worldCorners[i] = w.xyz / w.w;
-    }
-
+Frustum computeTileFrustum(float2 tileMin, float2 tileMax, float2 rcpScreenDims, float4x4 invViewProj) {
+    float2 ndcMin = tileMin * rcpScreenDims * 2.0 - 1.0;
+    float2 ndcMax = tileMax * rcpScreenDims * 2.0 - 1.0;
+    float3 c0 = float3(ndcMin.x, ndcMin.y, 0.0);
+    float3 c1 = float3(ndcMax.x, ndcMin.y, 0.0);
+    float3 c2 = float3(ndcMax.x, ndcMax.y, 0.0);
+    float3 c3 = float3(ndcMin.x, ndcMax.y, 0.0);
+    float3 c4 = float3(ndcMin.x, ndcMin.y, 1.0);
+    float3 c5 = float3(ndcMax.x, ndcMin.y, 1.0);
+    float3 c6 = float3(ndcMax.x, ndcMax.y, 1.0);
+    float3 c7 = float3(ndcMin.x, ndcMax.y, 1.0);
+    float4 w0 = mul(invViewProj, float4(c0, 1.0));
+    float4 w1 = mul(invViewProj, float4(c1, 1.0));
+    float4 w2 = mul(invViewProj, float4(c2, 1.0));
+    float4 w3 = mul(invViewProj, float4(c3, 1.0));
+    float4 w4 = mul(invViewProj, float4(c4, 1.0));
+    float4 w5 = mul(invViewProj, float4(c5, 1.0));
+    float4 w6 = mul(invViewProj, float4(c6, 1.0));
+    float4 w7 = mul(invViewProj, float4(c7, 1.0));
+    float3 p0 = w0.xyz / w0.w;
+    float3 p1 = w1.xyz / w1.w;
+    float3 p2 = w2.xyz / w2.w;
+    float3 p3 = w3.xyz / w3.w;
+    float3 p4 = w4.xyz / w4.w;
+    float3 p5 = w5.xyz / w5.w;
+    float3 p6 = w6.xyz / w6.w;
+    float3 p7 = w7.xyz / w7.w;
     Frustum f;
-    f.planes[0] = extractPlane(worldCorners[0], worldCorners[4], worldCorners[3]);
-    f.planes[1] = extractPlane(worldCorners[1], worldCorners[2], worldCorners[5]);
-    f.planes[2] = extractPlane(worldCorners[3], worldCorners[7], worldCorners[2]);
-    f.planes[3] = extractPlane(worldCorners[0], worldCorners[1], worldCorners[4]);
-    f.planes[4] = extractPlane(worldCorners[4], worldCorners[5], worldCorners[7]);
-    f.planes[5] = extractPlane(worldCorners[0], worldCorners[2], worldCorners[1]);
+    f.planes[0] = extractPlane(p0, p4, p3);
+    f.planes[1] = extractPlane(p1, p2, p5);
+    f.planes[2] = extractPlane(p3, p7, p2);
+    f.planes[3] = extractPlane(p0, p1, p4);
+    f.planes[4] = extractPlane(p4, p5, p7);
+    f.planes[5] = extractPlane(p0, p2, p1);
     return f;
 }
 
@@ -85,18 +92,21 @@ void cullLights(
     uint3 groupID : SV_GroupID
 ) {
     uint2 tileIdx = groupID.xy;
+    if (tileIdx.x >= pc.tileCount.x || tileIdx.y >= pc.tileCount.y)
+        return;
+    LightData ld = lightBuffer.Load(0);
+    uint lightCount = min(ld.lightCount, 64u);
+    if (lightCount == 0) {
+        tileLightCount[tileIdx.y * pc.tileCount.x + tileIdx.x] = 0;
+        return;
+    }
     uint tileIndex = tileIdx.y * pc.tileCount.x + tileIdx.x;
-    uint lightCount = min(lightBuffer.Load(0).lightCount, 64u);
-
     float2 tileMin = float2(tileIdx) * TILE_SIZE;
     float2 tileMax = tileMin + TILE_SIZE;
-
-    Frustum frustum = computeTileFrustum(tileMin, tileMax, float2(pc.screenDims), pc.invViewProj);
-
+    float2 rcpDims = 1.0 / float2(pc.screenDims);
+    Frustum frustum = computeTileFrustum(tileMin, tileMax, rcpDims, pc.invViewProj);
     uint visibleCount = 0;
     uint visibleIndices[MAX_LIGHTS_PER_TILE];
-
-    LightData ld = lightBuffer.Load(0);
 
     for (uint i = 0u; i < lightCount; i++) {
         LightGpu light = ld.lights[i];
