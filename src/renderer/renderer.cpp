@@ -1030,21 +1030,6 @@ auto Renderer::dispatchLightCulling(VkCommandBuffer cmd) -> void {
     vkCmdPushConstants(cmd, m_lightCullPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(CullPush), &cullPush);
 
     vkCmdDispatch(cmd, tilesX, tilesY, 1);
-
-    VkBufferMemoryBarrier barriers[2]{};
-    barriers[0].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-    barriers[0].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    barriers[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    barriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barriers[0].buffer = m_tileLightCount.buffer;
-    barriers[0].offset = 0;
-    barriers[0].size = m_tileLightCount.size;
-    barriers[1] = barriers[0];
-    barriers[1].buffer = m_tileLightIndices.buffer;
-    barriers[1].size = m_tileLightIndices.size;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
-                         nullptr, 2, barriers, 0, nullptr);
 }
 
 auto Renderer::createSkyboxPipeline() -> void {
@@ -1385,6 +1370,23 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                          0, nullptr, 0, nullptr, 1, &depthBarrier);
 
     dispatchLightCulling(cmd);
+
+    {
+        VkBufferMemoryBarrier barriers[2]{};
+        barriers[0].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        barriers[0].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        barriers[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barriers[0].buffer = m_tileLightCount.buffer;
+        barriers[0].offset = 0;
+        barriers[0].size = m_tileLightCount.size;
+        barriers[1] = barriers[0];
+        barriers[1].buffer = m_tileLightIndices.buffer;
+        barriers[1].size = m_tileLightIndices.size;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                             nullptr, 2, barriers, 0, nullptr);
+    }
 
     VkClearValue clearColor = {{{0.05f, 0.05f, 0.05f, 1.0f}}};
     VkRenderingAttachmentInfo colorAttachment{};
