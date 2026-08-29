@@ -194,7 +194,12 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     if (!createSwapchain(window)) {
         return false;
     }
+    m_msaaSamples = getMaxUsableSampleCount(m_msaaSamples);
+    std::println("Onora: MSAA {}x", static_cast<int>(m_msaaSamples));
     if (!createDepthResources()) {
+        return false;
+    }
+    if (!createMsaaResources()) {
         return false;
     }
 
@@ -588,6 +593,112 @@ auto Renderer::createSwapchain(GLFWwindow* window) -> bool {
     return true;
 }
 
+auto Renderer::getMaxUsableSampleCount(VkSampleCountFlagBits requested) -> VkSampleCountFlagBits {
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(m_physicalDevice, &props);
+    VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
+    if ((counts & requested) != 0) {
+        return requested;
+    }
+    VkSampleCountFlagBits fallback[] = {VK_SAMPLE_COUNT_8_BIT, VK_SAMPLE_COUNT_4_BIT, VK_SAMPLE_COUNT_2_BIT,
+                                        VK_SAMPLE_COUNT_1_BIT};
+    for (auto f : fallback) {
+        if ((counts & f) && f < requested) {
+            return f;
+        }
+    }
+    for (auto f : fallback) {
+        if (counts & f) {
+            return f;
+        }
+    }
+    return VK_SAMPLE_COUNT_1_BIT;
+}
+
+auto Renderer::setMsaaSamples(VkSampleCountFlagBits samples) -> void {
+    VkSampleCountFlagBits clamped = getMaxUsableSampleCount(samples);
+    if (clamped == m_msaaSamples) {
+        return;
+    }
+    if (m_device == VK_NULL_HANDLE) {
+        m_msaaSamples = clamped;
+        return;
+    }
+    vkDeviceWaitIdle(m_device);
+    vkDestroyPipeline(m_device, m_meshPipeline, nullptr);
+    vkDestroyPipeline(m_device, m_meshPipelineAlpha, nullptr);
+    vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
+    vkDestroyPipeline(m_device, m_skyboxPipeline, nullptr);
+    vkDestroyPipelineLayout(m_device, m_skyboxPipelineLayout, nullptr);
+    m_meshPipeline = VK_NULL_HANDLE;
+    m_meshPipelineAlpha = VK_NULL_HANDLE;
+    m_pipelineLayout = VK_NULL_HANDLE;
+    m_skyboxPipeline = VK_NULL_HANDLE;
+    m_skyboxPipelineLayout = VK_NULL_HANDLE;
+    destroyMsaaResources();
+    if (m_depthImageView) {
+        vkDestroyImageView(m_device, m_depthImageView, nullptr);
+        m_depthImageView = VK_NULL_HANDLE;
+    }
+    if (m_depthImage) {
+        vmaDestroyImage(m_vmaAllocator.get(), m_depthImage, m_depthAllocation);
+        m_depthImage = VK_NULL_HANDLE;
+    }
+    m_msaaSamples = clamped;
+    createDepthResources();
+    createMsaaResources();
+    createPipelines();
+    createSkyboxPipeline();
+    std::println("Onora: MSAA changed to {}x", static_cast<int>(m_msaaSamples));
+}
+
+auto Renderer::createMsaaResources() -> bool {
+    if (m_msaaSamples == VK_SAMPLE_COUNT_1_BIT) {
+        return true;
+    }
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.extent.width = m_swapchainExtent.width;
+    imageInfo.extent.height = m_swapchainExtent.height;
+    imageInfo.extent.depth = 1;
+    imageInfo.mipLevels = 1;
+    imageInfo.arrayLayers = 1;
+    imageInfo.format = m_swapchainFormat;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    imageInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    imageInfo.samples = m_msaaSamples;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VmaAllocationCreateInfo vmaInfo{};
+    vmaInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    VK_CHECK(vmaCreateImage(m_vmaAllocator.get(), &imageInfo, &vmaInfo, &m_msaaColorImage, &m_msaaColorAllocation, nullptr));
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image = m_msaaColorImage;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = m_swapchainFormat;
+    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    viewInfo.subresourceRange.baseMipLevel = 0;
+    viewInfo.subresourceRange.levelCount = 1;
+    viewInfo.subresourceRange.baseArrayLayer = 0;
+    viewInfo.subresourceRange.layerCount = 1;
+    VK_CHECK(vkCreateImageView(m_device, &viewInfo, nullptr, &m_msaaColorView));
+    return true;
+}
+
+auto Renderer::destroyMsaaResources() -> void {
+    if (m_msaaColorView) {
+        vkDestroyImageView(m_device, m_msaaColorView, nullptr);
+        m_msaaColorView = VK_NULL_HANDLE;
+    }
+    if (m_msaaColorImage) {
+        vmaDestroyImage(m_vmaAllocator.get(), m_msaaColorImage, m_msaaColorAllocation);
+        m_msaaColorImage = VK_NULL_HANDLE;
+        m_msaaColorAllocation = VK_NULL_HANDLE;
+    }
+}
+
 auto Renderer::createDepthResources() -> bool {
     m_depthFormat = chooseDepthFormat(m_physicalDevice);
 
@@ -603,7 +714,7 @@ auto Renderer::createDepthResources() -> bool {
     imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.samples = m_msaaSamples;
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
     VmaAllocationCreateInfo vmaInfo{};
@@ -700,7 +811,7 @@ auto Renderer::createPipelines() -> bool {
     VkPipelineMultisampleStateCreateInfo multisampling{};
     multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisampling.sampleShadingEnable = VK_FALSE;
-    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    multisampling.rasterizationSamples = m_msaaSamples;
 
     VkPipelineDepthStencilStateCreateInfo depthStencil{};
     depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
@@ -1004,7 +1115,7 @@ auto Renderer::createSkyboxPipeline() -> void {
     VkPipelineMultisampleStateCreateInfo multisampling{};
     multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisampling.sampleShadingEnable = VK_FALSE;
-    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    multisampling.rasterizationSamples = m_msaaSamples;
 
     VkPipelineDepthStencilStateCreateInfo depthStencil{};
     depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
@@ -1218,6 +1329,8 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     vkBeginCommandBuffer(cmd, &beginInfo);
 
+    bool useMsaa = m_msaaSamples != VK_SAMPLE_COUNT_1_BIT;
+
     VkImageMemoryBarrier swapchainBarrier{};
     swapchainBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     swapchainBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -1235,6 +1348,25 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
 
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
                          nullptr, 0, nullptr, 1, &swapchainBarrier);
+
+    if (useMsaa) {
+        VkImageMemoryBarrier msaaBarrier{};
+        msaaBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        msaaBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        msaaBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        msaaBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        msaaBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        msaaBarrier.image = m_msaaColorImage;
+        msaaBarrier.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                        .baseMipLevel = 0,
+                                        .levelCount = 1,
+                                        .baseArrayLayer = 0,
+                                        .layerCount = 1};
+        msaaBarrier.srcAccessMask = 0;
+        msaaBarrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &msaaBarrier);
+    }
 
     VkImageMemoryBarrier depthBarrier{};
     depthBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1259,10 +1391,13 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     VkClearValue clearColor = {{{0.05f, 0.05f, 0.05f, 1.0f}}};
     VkRenderingAttachmentInfo colorAttachment{};
     colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    colorAttachment.imageView = m_swapchainImageViews[imageIndex];
+    colorAttachment.imageView = useMsaa ? m_msaaColorView : m_swapchainImageViews[imageIndex];
     colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    colorAttachment.resolveMode = useMsaa ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_NONE;
+    colorAttachment.resolveImageView = useMsaa ? m_swapchainImageViews[imageIndex] : VK_NULL_HANDLE;
+    colorAttachment.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    colorAttachment.storeOp = useMsaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
     colorAttachment.clearValue = clearColor;
 
     VkClearValue depthClear{};
@@ -1435,6 +1570,7 @@ auto Renderer::recreateSwapchain(GLFWwindow* window) -> void {
     cleanupSwapchain();
     createSwapchain(window);
     createDepthResources();
+    createMsaaResources();
 
     if (m_tileLightCount.buffer) {
         vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightCount.buffer, m_tileLightCount.allocation);
@@ -1453,6 +1589,7 @@ auto Renderer::recreateSwapchain(GLFWwindow* window) -> void {
 }
 
 auto Renderer::cleanupSwapchain() -> void {
+    destroyMsaaResources();
     if (m_depthImageView) {
         vkDestroyImageView(m_device, m_depthImageView, nullptr);
         m_depthImageView = VK_NULL_HANDLE;

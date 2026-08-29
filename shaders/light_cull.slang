@@ -78,7 +78,7 @@ bool sphereInsidePlane(float3 center, float radius, float4 plane) {
     return dot(plane.xyz, center) + plane.w > -radius;
 }
 
-[numthreads(TILE_SIZE, TILE_SIZE, 1)]
+[numthreads(1, 1, 1)]
 void cullLights(
     uint3 dispatchThreadID : SV_DispatchThreadID,
     uint3 groupThreadID : SV_GroupThreadID,

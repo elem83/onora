@@ -61,6 +61,10 @@ class Renderer {
     [[nodiscard]] auto getSwapchainExtent() const -> VkExtent2D {
         return m_swapchainExtent;
     }
+    [[nodiscard]] auto getMsaaSamples() const -> VkSampleCountFlagBits {
+        return m_msaaSamples;
+    }
+    auto setMsaaSamples(VkSampleCountFlagBits samples) -> void;
     auto getBufferManager() -> BufferManager& {
         return m_bufferManager;
     }
@@ -89,6 +93,9 @@ class Renderer {
     auto createLogicalDevice() -> bool;
     auto createSwapchain(GLFWwindow* window) -> bool;
     auto createDepthResources() -> bool;
+    auto createMsaaResources() -> bool;
+    auto destroyMsaaResources() -> void;
+    auto getMaxUsableSampleCount(VkSampleCountFlagBits requested) -> VkSampleCountFlagBits;
     auto createPipelines() -> bool;
     auto createCommandPool() -> bool;
     auto createCommandBuffers() -> void;
@@ -117,6 +124,11 @@ class Renderer {
     VkExtent2D m_swapchainExtent = {};
     std::vector<VkImage> m_swapchainImages;
     std::vector<VkImageView> m_swapchainImageViews;
+
+    VkSampleCountFlagBits m_msaaSamples = VK_SAMPLE_COUNT_4_BIT;
+    VkImage m_msaaColorImage = VK_NULL_HANDLE;
+    VkImageView m_msaaColorView = VK_NULL_HANDLE;
+    VmaAllocation m_msaaColorAllocation = VK_NULL_HANDLE;
 
     VkImage m_depthImage = VK_NULL_HANDLE;
     VkImageView m_depthImageView = VK_NULL_HANDLE;
