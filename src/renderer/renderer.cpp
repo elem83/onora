@@ -198,12 +198,19 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     if (!createSwapchain(window)) {
         return false;
     }
-    m_msaaSamples = getMaxUsableSampleCount(m_msaaSamples);
-    std::println("Onora: MSAA {}x", static_cast<int>(m_msaaSamples));
+    m_msaaSamples = VK_SAMPLE_COUNT_1_BIT;
+    std::println("Onora: MSAA {}x (FFX 1x — 2x MSAA before resolve unsupported on BDW GT2: R16 2x SAMPLED fails)",
+                 static_cast<int>(m_msaaSamples));
     if (!createDepthResources()) {
         return false;
     }
     if (!createMsaaResources()) {
+        return false;
+    }
+    if (!createHdrResources()) {
+        return false;
+    }
+    if (!createPostProcessImages()) {
         return false;
     }
 
@@ -217,6 +224,11 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
         return false;
     }
     createSkyboxPipeline();
+    if (!m_postProcess.init(m_device, m_physicalDevice, m_vmaAllocator.get())) {
+        std::println(stderr, "Onora: FFX postprocess init failed");
+    } else {
+        std::println("Onora: FFX CAS/FSR1/LPM ready");
+    }
     createCommandBuffers();
     createSyncObjects();
     recreateFrameResources();
@@ -225,7 +237,7 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     initImgui(window);
     m_lastFpsTime = std::chrono::steady_clock::now();
 
-    std::println("Onora: renderer initialized (Vulkan 1.3, dynamic rendering, PBR)");
+    std::println("Onora: renderer initialized (Vulkan 1.3, dynamic rendering, PBR + FFX)");
     return true;
 }
 
@@ -568,7 +580,7 @@ auto Renderer::createSwapchain(GLFWwindow* window) -> bool {
     createInfo.imageColorSpace = surfaceFormat.colorSpace;
     createInfo.imageExtent = extent;
     createInfo.imageArrayLayers = 1;
-    createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     createInfo.preTransform = support.capabilities.currentTransform;
     createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     createInfo.presentMode = presentMode;
@@ -665,6 +677,10 @@ auto Renderer::setMsaaSamples(VkSampleCountFlagBits samples) -> void {
     m_msaaSamples = clamped;
     createDepthResources();
     createMsaaResources();
+    destroyHdrResources();
+    destroyPostProcessImages();
+    createHdrResources();
+    createPostProcessImages();
     createPipelines();
     createSkyboxPipeline();
     std::println("Onora: MSAA changed to {}x", static_cast<int>(m_msaaSamples));
@@ -716,6 +732,144 @@ auto Renderer::destroyMsaaResources() -> void {
         m_msaaColorImage = VK_NULL_HANDLE;
         m_msaaColorAllocation = VK_NULL_HANDLE;
     }
+}
+
+auto Renderer::createHdrResources() -> bool {
+    if (m_msaaSamples != VK_SAMPLE_COUNT_1_BIT) {
+        VkImageFormatProperties fp{};
+        VkResult rr = vkGetPhysicalDeviceImageFormatProperties(m_physicalDevice, m_hdrFormat, VK_IMAGE_TYPE_2D,
+                                                               VK_IMAGE_TILING_OPTIMAL,
+                                                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, 0, &fp);
+        if (rr != VK_SUCCESS || !(fp.sampleCounts & m_msaaSamples)) {
+            VkImageFormatProperties fp2{};
+            VkResult rr2 = vkGetPhysicalDeviceImageFormatProperties(m_physicalDevice, m_swapchainFormat,
+                                                                    VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                                                                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, 0, &fp2);
+            if (rr2 == VK_SUCCESS && (fp2.sampleCounts & m_msaaSamples)) {
+                std::println("Onora: HDR {} unsupported @{}x, using {} for MSAA", (int)m_hdrFormat, (int)m_msaaSamples,
+                             (int)m_swapchainFormat);
+                m_hdrFormat = m_swapchainFormat;
+            } else {
+                std::println("Onora: MSAA {}x not supported, disabling", (int)m_msaaSamples);
+                m_msaaSamples = VK_SAMPLE_COUNT_1_BIT;
+            }
+        }
+    }
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.extent.width = m_swapchainExtent.width;
+    imageInfo.extent.height = m_swapchainExtent.height;
+    imageInfo.extent.depth = 1;
+    imageInfo.mipLevels = 1;
+    imageInfo.arrayLayers = 1;
+    imageInfo.format = m_hdrFormat;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    imageInfo.usage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VmaAllocationCreateInfo vmaInfo{};
+    vmaInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    VK_CHECK(vmaCreateImage(m_vmaAllocator.get(), &imageInfo, &vmaInfo, &m_hdrImage, &m_hdrAlloc, nullptr));
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image = m_hdrImage;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = m_hdrFormat;
+    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    viewInfo.subresourceRange.baseMipLevel = 0;
+    viewInfo.subresourceRange.levelCount = 1;
+    viewInfo.subresourceRange.baseArrayLayer = 0;
+    viewInfo.subresourceRange.layerCount = 1;
+    VK_CHECK(vkCreateImageView(m_device, &viewInfo, nullptr, &m_hdrView));
+    if (m_msaaSamples != VK_SAMPLE_COUNT_1_BIT) {
+        imageInfo.samples = m_msaaSamples;
+        imageInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        VK_CHECK(vmaCreateImage(m_vmaAllocator.get(), &imageInfo, &vmaInfo, &m_hdrMsaaImage, &m_hdrMsaaAlloc, nullptr));
+        viewInfo.image = m_hdrMsaaImage;
+        VK_CHECK(vkCreateImageView(m_device, &viewInfo, nullptr, &m_hdrMsaaView));
+    }
+    return true;
+}
+
+auto Renderer::destroyHdrResources() -> void {
+    if (m_hdrView) {
+        vkDestroyImageView(m_device, m_hdrView, nullptr);
+        m_hdrView = VK_NULL_HANDLE;
+    }
+    if (m_hdrImage) {
+        vmaDestroyImage(m_vmaAllocator.get(), m_hdrImage, m_hdrAlloc);
+        m_hdrImage = VK_NULL_HANDLE;
+        m_hdrAlloc = VK_NULL_HANDLE;
+    }
+    if (m_hdrMsaaView) {
+        vkDestroyImageView(m_device, m_hdrMsaaView, nullptr);
+        m_hdrMsaaView = VK_NULL_HANDLE;
+    }
+    if (m_hdrMsaaImage) {
+        vmaDestroyImage(m_vmaAllocator.get(), m_hdrMsaaImage, m_hdrMsaaAlloc);
+        m_hdrMsaaImage = VK_NULL_HANDLE;
+        m_hdrMsaaAlloc = VK_NULL_HANDLE;
+    }
+}
+
+auto Renderer::createPostProcessImages() -> bool {
+    VkFormat ppFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    VkImageCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.extent.width = m_swapchainExtent.width;
+    info.extent.height = m_swapchainExtent.height;
+    info.extent.depth = 1;
+    info.mipLevels = 1;
+    info.arrayLayers = 1;
+    info.format = ppFormat;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                 VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VmaAllocationCreateInfo vma{};
+    vma.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    VK_CHECK(vmaCreateImage(m_vmaAllocator.get(), &info, &vma, &m_postPingImage, &m_postPingAlloc, nullptr));
+    VK_CHECK(vmaCreateImage(m_vmaAllocator.get(), &info, &vma, &m_postPongImage, &m_postPongAlloc, nullptr));
+    VK_CHECK(
+        vmaCreateImage(m_vmaAllocator.get(), &info, &vma, &m_fsrIntermediateImage, &m_fsrIntermediateAlloc, nullptr));
+    VkImageViewCreateInfo vi{};
+    vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = ppFormat;
+    vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    vi.subresourceRange.levelCount = 1;
+    vi.subresourceRange.layerCount = 1;
+    vi.image = m_postPingImage;
+    VK_CHECK(vkCreateImageView(m_device, &vi, nullptr, &m_postPingView));
+    vi.image = m_postPongImage;
+    VK_CHECK(vkCreateImageView(m_device, &vi, nullptr, &m_postPongView));
+    vi.image = m_fsrIntermediateImage;
+    VK_CHECK(vkCreateImageView(m_device, &vi, nullptr, &m_fsrIntermediateView));
+    return true;
+}
+
+auto Renderer::destroyPostProcessImages() -> void {
+    if (m_postPingView)
+        vkDestroyImageView(m_device, m_postPingView, nullptr);
+    if (m_postPongView)
+        vkDestroyImageView(m_device, m_postPongView, nullptr);
+    if (m_fsrIntermediateView)
+        vkDestroyImageView(m_device, m_fsrIntermediateView, nullptr);
+    m_postPingView = m_postPongView = m_fsrIntermediateView = VK_NULL_HANDLE;
+    if (m_postPingImage)
+        vmaDestroyImage(m_vmaAllocator.get(), m_postPingImage, m_postPingAlloc);
+    if (m_postPongImage)
+        vmaDestroyImage(m_vmaAllocator.get(), m_postPongImage, m_postPongAlloc);
+    if (m_fsrIntermediateImage)
+        vmaDestroyImage(m_vmaAllocator.get(), m_fsrIntermediateImage, m_fsrIntermediateAlloc);
+    m_postPingImage = m_postPongImage = m_fsrIntermediateImage = VK_NULL_HANDLE;
+    m_postPingAlloc = m_postPongAlloc = m_fsrIntermediateAlloc = VK_NULL_HANDLE;
 }
 
 auto Renderer::createDepthResources() -> bool {
@@ -865,7 +1019,7 @@ auto Renderer::createPipelines() -> bool {
     VkPipelineRenderingCreateInfo renderingInfo{};
     renderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     renderingInfo.colorAttachmentCount = 1;
-    renderingInfo.pColorAttachmentFormats = &m_swapchainFormat;
+    renderingInfo.pColorAttachmentFormats = &m_hdrFormat;
     renderingInfo.depthAttachmentFormat = m_depthFormat;
     renderingInfo.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
 
@@ -1241,7 +1395,7 @@ auto Renderer::createSkyboxPipeline() -> void {
     VkPipelineRenderingCreateInfo renderingInfo{};
     renderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     renderingInfo.colorAttachmentCount = 1;
-    renderingInfo.pColorAttachmentFormats = &m_swapchainFormat;
+    renderingInfo.pColorAttachmentFormats = &m_hdrFormat;
     renderingInfo.depthAttachmentFormat = m_depthFormat;
     renderingInfo.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
 
@@ -1371,6 +1525,7 @@ auto Renderer::endSingleTimeCommands(VkCommandBuffer cmd) -> void {
 auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& objects, const CameraData& camera,
                          const LightData& lightData) -> void {
     vkWaitForFences(m_device, 1, &m_inFlightFences[m_currentFrame], VK_TRUE, UINT64_MAX);
+    m_postProcess.resetPool(m_currentFrame);
 
     uint32_t imageIndex = 0;
     VkResult result = vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX,
@@ -1433,25 +1588,30 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_queryPool, 0);
     }
 
+    VkExtent2D renderExtent = m_swapchainExtent;
+    if (m_ppSettings.enableFSR) {
+        float scale = m_ppSettings.fsrScale > 0.1f ? m_ppSettings.fsrScale : 1.5f;
+        renderExtent.width = std::max(1u, uint32_t(float(m_swapchainExtent.width) / scale));
+        renderExtent.height = std::max(1u, uint32_t(float(m_swapchainExtent.height) / scale));
+    }
     bool useMsaa = m_msaaSamples != VK_SAMPLE_COUNT_1_BIT;
 
-    VkImageMemoryBarrier swapchainBarrier{};
-    swapchainBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    swapchainBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    swapchainBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    swapchainBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    swapchainBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    swapchainBarrier.image = m_swapchainImages[imageIndex];
-    swapchainBarrier.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                         .baseMipLevel = 0,
-                                         .levelCount = 1,
-                                         .baseArrayLayer = 0,
-                                         .layerCount = 1};
-    swapchainBarrier.srcAccessMask = 0;
-    swapchainBarrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-
+    VkImageMemoryBarrier hdrBarrier{};
+    hdrBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    hdrBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    hdrBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    hdrBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hdrBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hdrBarrier.image = m_hdrImage;
+    hdrBarrier.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                   .baseMipLevel = 0,
+                                   .levelCount = 1,
+                                   .baseArrayLayer = 0,
+                                   .layerCount = 1};
+    hdrBarrier.srcAccessMask = 0;
+    hdrBarrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
-                         nullptr, 0, nullptr, 1, &swapchainBarrier);
+                         nullptr, 0, nullptr, 1, &hdrBarrier);
 
     if (useMsaa) {
         VkImageMemoryBarrier msaaBarrier{};
@@ -1460,7 +1620,7 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
         msaaBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         msaaBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         msaaBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        msaaBarrier.image = m_msaaColorImage;
+        msaaBarrier.image = m_hdrMsaaImage;
         msaaBarrier.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
                                         .baseMipLevel = 0,
                                         .levelCount = 1,
@@ -1486,7 +1646,6 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                                      .layerCount = 1};
     depthBarrier.srcAccessMask = 0;
     depthBarrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0,
                          0, nullptr, 0, nullptr, 1, &depthBarrier);
 
@@ -1512,10 +1671,10 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     VkClearValue clearColor = {{{0.05f, 0.05f, 0.05f, 1.0f}}};
     VkRenderingAttachmentInfo colorAttachment{};
     colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    colorAttachment.imageView = useMsaa ? m_msaaColorView : m_swapchainImageViews[imageIndex];
+    colorAttachment.imageView = useMsaa ? m_hdrMsaaView : m_hdrView;
     colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     colorAttachment.resolveMode = useMsaa ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_NONE;
-    colorAttachment.resolveImageView = useMsaa ? m_swapchainImageViews[imageIndex] : VK_NULL_HANDLE;
+    colorAttachment.resolveImageView = useMsaa ? m_hdrView : VK_NULL_HANDLE;
     colorAttachment.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     colorAttachment.storeOp = useMsaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
@@ -1544,28 +1703,26 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     VkViewport viewport{};
     viewport.x = 0.0f;
     viewport.y = 0.0f;
-    viewport.width = static_cast<float>(m_swapchainExtent.width);
-    viewport.height = static_cast<float>(m_swapchainExtent.height);
+    viewport.width = static_cast<float>(renderExtent.width);
+    viewport.height = static_cast<float>(renderExtent.height);
     viewport.minDepth = 0.0f;
     viewport.maxDepth = 1.0f;
     vkCmdSetViewport(cmd, 0, 1, &viewport);
 
     VkRect2D scissor{};
     scissor.offset = {.x = 0, .y = 0};
-    scissor.extent = m_swapchainExtent;
+    scissor.extent = renderExtent;
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
     if (m_skyboxPipeline && m_skyboxDescSet) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_skyboxPipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_skyboxPipelineLayout, 0, 1, &m_skyboxDescSet, 0,
                                 nullptr);
-
         CameraData cam{};
         void* mapped = nullptr;
         vmaMapMemory(m_vmaAllocator.get(), m_cameraUBO.allocation, &mapped);
         memcpy(&cam, mapped, sizeof(CameraData));
         vmaUnmapMemory(m_vmaAllocator.get(), m_cameraUBO.allocation);
-
         struct {
             float invProjection[16];
             float invView[16];
@@ -1575,7 +1732,6 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
         memcpy(skyboxPush.invProjection, &invProj, sizeof(float) * 16);
         memcpy(skyboxPush.invView, &invView, sizeof(float) * 16);
         vkCmdPushConstants(cmd, m_skyboxPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(skyboxPush), &skyboxPush);
-
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
 
@@ -1592,7 +1748,6 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                             nullptr);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 2, 1, &m_materialSsboDescriptorSet,
                             0, nullptr);
-
     MaterialHandle currentMaterial = UINT32_MAX;
     bool currentAlpha = false;
     for (const auto& obj : sortedObjects) {
@@ -1602,60 +1757,253 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
             currentAlpha = isAlpha;
             currentMaterial = UINT32_MAX;
         }
-
         if (obj.material != currentMaterial) {
-            if (obj.material >= m_materialDescriptorSets.size()) {
+            if (obj.material >= m_materialDescriptorSets.size())
                 continue;
-            }
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 1, 1,
                                     &m_materialDescriptorSets[obj.material], 0, nullptr);
             currentMaterial = obj.material;
         }
-
         PushConstants push{};
         push.model = obj.transform;
         push.materialIndex = obj.material;
-        push.screenWidth = static_cast<float>(m_swapchainExtent.width);
-        push.screenHeight = static_cast<float>(m_swapchainExtent.height);
+        push.screenWidth = float(renderExtent.width);
+        push.screenHeight = float(renderExtent.height);
         vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(PushConstants), &push);
-
         VkBuffer vb = obj.mesh->vertexBuffer.buffer;
         VkBuffer ib = obj.mesh->indexBuffer.buffer;
-        VkDeviceSize offset = 0;
-        vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &offset);
+        VkDeviceSize off = 0;
+        vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
         vkCmdBindIndexBuffer(cmd, ib, 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(cmd, obj.mesh->indexCount, 1, 0, 0, 0);
     }
 
-    if (m_queryPool) {
-        ImGui_ImplVulkan_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
-        ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_Always);
-        ImGui::SetNextWindowBgAlpha(0.35f);
-        ImGui::Begin("HUD", nullptr,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize |
-                         ImGuiWindowFlags_NoMove);
-        ImGui::Text("FPS %.0f | %.2f ms | %u tris", m_fps, m_gpuMs, m_frameTriCount);
-        ImGui::End();
-        ImGui::Render();
-        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+    vkCmdEndRendering(cmd);
+
+    auto barrierImg = [&](VkImage img, VkImageLayout oldL, VkImageLayout newL, VkAccessFlags src, VkAccessFlags dst,
+                          VkPipelineStageFlags srcS, VkPipelineStageFlags dstS) {
+        VkImageMemoryBarrier b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.oldLayout = oldL;
+        b.newLayout = newL;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = img;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        b.srcAccessMask = src;
+        b.dstAccessMask = dst;
+        vkCmdPipelineBarrier(cmd, srcS, dstS, 0, 0, nullptr, 0, nullptr, 1, &b);
+    };
+
+    barrierImg(m_hdrImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+
+    VkImage postImages[3] = {m_postPingImage, m_postPongImage, m_fsrIntermediateImage};
+    for (auto img : postImages) {
+        VkImageMemoryBarrier b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = img;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        b.srcAccessMask = 0;
+        b.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &b);
+    }
+
+    VkImageView curView = m_hdrView;
+    VkImage curImage = m_hdrImage;
+    bool hasPP = m_ppSettings.enableLPM || m_ppSettings.enableFSR || m_ppSettings.enableCAS;
+    if (hasPP) {
+        if (m_ppSettings.enableLPM) {
+            m_postProcess.dispatchLPM(cmd, m_currentFrame, curView, m_postPingView, m_swapchainExtent);
+            VkMemoryBarrier mb{};
+            mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+                                 &mb, 0, nullptr, 0, nullptr);
+            curView = m_postPingView;
+            curImage = m_postPingImage;
+        }
+        if (m_ppSettings.enableFSR) {
+            m_postProcess.dispatchFSR_EASU(cmd, m_currentFrame, curView, m_fsrIntermediateView, renderExtent,
+                                           m_swapchainExtent);
+            {
+                VkMemoryBarrier mb{};
+                mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+                mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                                     1, &mb, 0, nullptr, 0, nullptr);
+            }
+            if (m_ppSettings.fsrSharpen) {
+                m_postProcess.dispatchFSR_RCAS(cmd, m_currentFrame, m_fsrIntermediateView, m_postPongView,
+                                               m_swapchainExtent, m_ppSettings.fsrSharpness);
+                VkMemoryBarrier mb{};
+                mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+                mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                                     1, &mb, 0, nullptr, 0, nullptr);
+                curView = m_postPongView;
+                curImage = m_postPongImage;
+            } else {
+                curView = m_fsrIntermediateView;
+                curImage = m_fsrIntermediateImage;
+            }
+        } else if (m_ppSettings.enableCAS) {
+            m_postProcess.dispatchCAS(cmd, m_currentFrame, curView, m_postPongView, m_swapchainExtent,
+                                      m_swapchainExtent, m_ppSettings.casSharpness);
+            VkMemoryBarrier mb{};
+            mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+                                 &mb, 0, nullptr, 0, nullptr);
+            curView = m_postPongView;
+            curImage = m_postPongImage;
+        }
+        (void)curView;
+    }
+
+    VkImage finalSrc = hasPP ? curImage : m_hdrImage;
+    {
+        VkImageMemoryBarrier b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        b.image = finalSrc;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
+                             0, nullptr, 1, &b);
+    }
+    VkImageMemoryBarrier swapToDst{};
+    swapToDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    swapToDst.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    swapToDst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    swapToDst.image = m_swapchainImages[imageIndex];
+    swapToDst.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    swapToDst.srcAccessMask = 0;
+    swapToDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                         nullptr, 1, &swapToDst);
+
+    VkImageBlit blit{};
+    blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.srcOffsets[0] = {0, 0, 0};
+    blit.srcOffsets[1] = {int32_t(m_swapchainExtent.width), int32_t(m_swapchainExtent.height), 1};
+    blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.dstOffsets[0] = {0, 0, 0};
+    blit.dstOffsets[1] = {int32_t(m_swapchainExtent.width), int32_t(m_swapchainExtent.height), 1};
+    vkCmdBlitImage(cmd, finalSrc, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_swapchainImages[imageIndex],
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+
+    VkImageMemoryBarrier swapToColor{};
+    swapToColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    swapToColor.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    swapToColor.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    swapToColor.image = m_swapchainImages[imageIndex];
+    swapToColor.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    swapToColor.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    swapToColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
+                         nullptr, 0, nullptr, 1, &swapToColor);
+
+    {
+        VkImageMemoryBarrier b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.image = finalSrc;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        b.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
+                             0, nullptr, 1, &b);
+    }
+
+    {
+        VkClearValue clearColor2 = {{{0.0f, 0.0f, 0.0f, 0.0f}}};
+        VkRenderingAttachmentInfo col{};
+        col.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        col.imageView = m_swapchainImageViews[imageIndex];
+        col.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        col.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        col.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        col.clearValue = clearColor2;
+        VkRenderingInfo ri{};
+        ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        ri.renderArea = {.offset = {0, 0}, .extent = m_swapchainExtent};
+        ri.layerCount = 1;
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachments = &col;
+        vkCmdBeginRendering(cmd, &ri);
+        if (m_queryPool) {
+            ImGui_ImplVulkan_NewFrame();
+            ImGui_ImplGlfw_NewFrame();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_Always);
+            ImGui::SetNextWindowBgAlpha(0.35f);
+            ImGui::Begin("HUD", nullptr,
+                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize |
+                             ImGuiWindowFlags_NoMove);
+            ImGui::Text("FPS %.0f | %.2f ms | %u tris", m_fps, m_gpuMs, m_frameTriCount);
+            ImGui::Separator();
+            ImGui::Checkbox("CAS", &m_ppSettings.enableCAS);
+            if (m_ppSettings.enableCAS) {
+                ImGui::SliderFloat("CAS Sharp", &m_ppSettings.casSharpness, 0.0f, 1.0f);
+            }
+            ImGui::Checkbox("FSR1", &m_ppSettings.enableFSR);
+            if (m_ppSettings.enableFSR) {
+                ImGui::SliderFloat("Scale", &m_ppSettings.fsrScale, 1.1f, 3.0f);
+                ImGui::SliderFloat("FSR Sharp", &m_ppSettings.fsrSharpness, 0.0f, 2.0f);
+                ImGui::Checkbox("FSR RCAS", &m_ppSettings.fsrSharpen);
+                if (m_ppSettings.enableCAS)
+                    m_ppSettings.enableCAS = false;
+                ImGui::Text("Render %ux%u", renderExtent.width, renderExtent.height);
+            }
+            ImGui::Checkbox("LPM", &m_ppSettings.enableLPM);
+            const char* msaaLabels[] = {"1x", "2x", "4x", "8x"};
+            int curMsaa = 0;
+            VkSampleCountFlagBits bits[] = {VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_2_BIT, VK_SAMPLE_COUNT_4_BIT,
+                                            VK_SAMPLE_COUNT_8_BIT};
+            for (int i = 0; i < 4; i++)
+                if (bits[i] == m_msaaSamples)
+                    curMsaa = i;
+            if (ImGui::Combo("MSAA", &curMsaa, msaaLabels, 4)) {
+                setMsaaSamples(bits[curMsaa]);
+            }
+            ImGui::End();
+            ImGui::Render();
+            ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+        }
+        vkCmdEndRendering(cmd);
     }
 
     if (m_queryPool) {
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_queryPool, 1);
     }
 
-    vkCmdEndRendering(cmd);
-
-    swapchainBarrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    swapchainBarrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    swapchainBarrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    swapchainBarrier.dstAccessMask = 0;
-
+    VkImageMemoryBarrier presentBarrier{};
+    presentBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    presentBarrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    presentBarrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    presentBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    presentBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    presentBarrier.image = m_swapchainImages[imageIndex];
+    presentBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    presentBarrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    presentBarrier.dstAccessMask = 0;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
-                         nullptr, 0, nullptr, 1, &swapchainBarrier);
+                         nullptr, 0, nullptr, 1, &presentBarrier);
 
     vkEndCommandBuffer(cmd);
 
@@ -1711,6 +2059,8 @@ auto Renderer::recreateSwapchain(GLFWwindow* window) -> void {
     createSwapchain(window);
     createDepthResources();
     createMsaaResources();
+    createHdrResources();
+    createPostProcessImages();
 
     if (m_tileLightCount.buffer) {
         vmaDestroyBuffer(m_vmaAllocator.get(), m_tileLightCount.buffer, m_tileLightCount.allocation);
@@ -1733,6 +2083,8 @@ auto Renderer::recreateSwapchain(GLFWwindow* window) -> void {
 }
 
 auto Renderer::cleanupSwapchain() -> void {
+    destroyPostProcessImages();
+    destroyHdrResources();
     destroyMsaaResources();
     if (m_depthImageView) {
         vkDestroyImageView(m_device, m_depthImageView, nullptr);
@@ -1799,6 +2151,7 @@ auto Renderer::shutdown() -> void {
         vkDestroyDescriptorSetLayout(m_device, m_skyboxDescLayout, nullptr);
     }
 
+    m_postProcess.destroy();
     shutdownImgui();
     if (m_queryPool) {
         vkDestroyQueryPool(m_device, m_queryPool, nullptr);

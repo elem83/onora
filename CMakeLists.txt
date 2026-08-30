@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_program(SLANGC slangc REQUIRED)
+find_program(GLSLC glslc)
 
 include(FetchContent)
 
@@ -80,6 +81,18 @@ FetchContent_Declare(
     GIT_TAG        v1.91.5
 )
 FetchContent_MakeAvailable(imgui)
+
+FetchContent_Declare(
+    fidelityfx
+    GIT_REPOSITORY https://github.com/DethRaid/FidelityFX-SDK-Linux.git
+    GIT_TAG        linux
+)
+FetchContent_GetProperties(fidelityfx)
+if(NOT fidelityfx_POPULATED)
+    FetchContent_Populate(fidelityfx)
+endif()
+set(FFX_GPU_PATH ${fidelityfx_SOURCE_DIR}/sdk/include/FidelityFX/gpu)
+set(FFX_INCLUDE ${fidelityfx_SOURCE_DIR}/sdk/include)
 add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_demo.cpp
@@ -96,6 +109,7 @@ target_compile_definitions(imgui PUBLIC VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PR
 set(SHADER_DIR ${CMAKE_SOURCE_DIR}/shaders)
 set(SHADER_OUT_DIR ${CMAKE_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_OUT_DIR})
+file(MAKE_DIRECTORY ${SHADER_OUT_DIR}/ffx)
 
 set(SHADER_DEFS
     mesh.slang vertex meshVertex mesh_vert
@@ -107,6 +121,13 @@ set(SHADER_DEFS
     irradiance_convolution.slang compute irradianceConv irradiance_convolution
     prefilter_env.slang compute prefilterEnv prefilter_env
     brdf_lut.slang compute brdfLutGen brdf_lut
+)
+
+set(FFX_GLSL_SHADERS
+    ffx_cas
+    ffx_fsr_easu
+    ffx_fsr_rcas
+    ffx_lpm
 )
 
 set(SPV_OUTPUTS "")
@@ -137,6 +158,23 @@ while(I LESS SHADER_DEFS_LEN)
     list(APPEND SPV_OUTPUTS ${SPV_FILE})
 endwhile()
 
+if(GLSLC)
+    foreach(FFX_SHADER ${FFX_GLSL_SHADERS})
+        set(GLSL_SRC ${CMAKE_SOURCE_DIR}/shaders/ffx/${FFX_SHADER}.glsl)
+        set(GLSL_SPV ${SHADER_OUT_DIR}/ffx/${FFX_SHADER}.spv)
+        add_custom_command(
+            OUTPUT ${GLSL_SPV}
+            COMMAND ${GLSLC} -I ${FFX_GPU_PATH} -DFFX_GPU=1 -DFFX_GLSL=1 --target-env=vulkan1.3 -fshader-stage=compute ${GLSL_SRC} -o ${GLSL_SPV}
+            DEPENDS ${GLSL_SRC}
+            COMMENT "Compiling FFX ${FFX_SHADER}.glsl -> ffx/${FFX_SHADER}.spv"
+            VERBATIM
+        )
+        list(APPEND SPV_OUTPUTS ${GLSL_SPV})
+    endforeach()
+else()
+    message(WARNING "glslc not found - FFX shaders will not be built. Install shaderc for FSR1/CAS/LPM support")
+endif()
+
 add_custom_target(shaders DEPENDS ${SPV_OUTPUTS})
 
 add_executable(onora
@@ -151,6 +189,7 @@ add_executable(onora
     src/renderer/mesh_loader.cpp
     src/renderer/material_manager.cpp
     src/renderer/ibl.cpp
+    src/renderer/postprocess.cpp
     src/scene/scene.cpp
 )
 
@@ -158,6 +197,7 @@ target_include_directories(onora PRIVATE
     src
     ${cgltf_SOURCE_DIR}
     ${stb_SOURCE_DIR}
+    ${FFX_INCLUDE}
 )
 target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"")
 target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui)

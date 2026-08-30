@@ -44,7 +44,7 @@ auto main() -> int {
     {
         VkCommandBuffer cmd = renderer.beginSingleTimeCommands();
 
-        if (!scene.loadGLB("assets/helmet.glb", renderer.getBufferManager(), renderer.getTextureManager(),
+        if (!scene.loadGLB("assets/refrigerator.glb", renderer.getBufferManager(), renderer.getTextureManager(),
                            renderer.getMaterialManager(), cmd)) {
             std::println(stderr, "Failed to load scene");
             renderer.shutdown();
@@ -103,12 +103,19 @@ auto main() -> int {
     double lastTime = glfwGetTime();
     bool firstFrame = true;
 
+    bool mouseCaptured = true;
     glfwSetInputMode(window.getNativeHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
     while (!window.shouldClose() && gRunning.load()) {
         window.pollEvents();
         input.update();
 
+        if (input.isJustPressed(GLFW_KEY_TAB)) {
+            mouseCaptured = !mouseCaptured;
+            glfwSetInputMode(window.getNativeHandle(), GLFW_CURSOR,
+                             mouseCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+            std::println("Onora: mouse {}", mouseCaptured ? "captured" : "released");
+        }
         if (input.isJustPressed(GLFW_KEY_ESCAPE)) {
             break;
         }
@@ -146,7 +153,7 @@ auto main() -> int {
 
         double mx, my;
         input.getMouseDelta(mx, my);
-        if (mx != 0.0 || my != 0.0) {
+        if (mouseCaptured && (mx != 0.0 || my != 0.0)) {
             camera.processMouse(static_cast<float>(mx), static_cast<float>(-my));
         }
 

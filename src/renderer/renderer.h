@@ -5,6 +5,7 @@
 #include "ibl.h"
 #include "light.h"
 #include "material_manager.h"
+#include "postprocess.h"
 #include "texture_manager.h"
 #include "vma_allocator.h"
 
@@ -115,6 +116,10 @@ class Renderer {
     auto createImguiPool() -> bool;
     auto initImgui(GLFWwindow* window) -> bool;
     auto shutdownImgui() -> void;
+    auto createHdrResources() -> bool;
+    auto destroyHdrResources() -> void;
+    auto createPostProcessImages() -> bool;
+    auto destroyPostProcessImages() -> void;
 
     VkInstance m_instance = VK_NULL_HANDLE;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
@@ -195,4 +200,24 @@ class Renderer {
     uint32_t m_frameTriCount = 0;
     std::chrono::steady_clock::time_point m_lastFpsTime{};
     uint32_t m_fpsFrameCount = 0;
+
+    VkFormat m_hdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    VkImage m_hdrImage = VK_NULL_HANDLE;
+    VkImageView m_hdrView = VK_NULL_HANDLE;
+    VmaAllocation m_hdrAlloc = VK_NULL_HANDLE;
+    VkImage m_hdrMsaaImage = VK_NULL_HANDLE;
+    VkImageView m_hdrMsaaView = VK_NULL_HANDLE;
+    VmaAllocation m_hdrMsaaAlloc = VK_NULL_HANDLE;
+    VkImage m_postPingImage = VK_NULL_HANDLE;
+    VkImageView m_postPingView = VK_NULL_HANDLE;
+    VmaAllocation m_postPingAlloc = VK_NULL_HANDLE;
+    VkImage m_postPongImage = VK_NULL_HANDLE;
+    VkImageView m_postPongView = VK_NULL_HANDLE;
+    VmaAllocation m_postPongAlloc = VK_NULL_HANDLE;
+    VkImage m_fsrIntermediateImage = VK_NULL_HANDLE;
+    VkImageView m_fsrIntermediateView = VK_NULL_HANDLE;
+    VmaAllocation m_fsrIntermediateAlloc = VK_NULL_HANDLE;
+
+    PostProcess m_postProcess;
+    PostProcessSettings m_ppSettings{};
 };
