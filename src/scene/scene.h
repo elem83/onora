@@ -39,6 +39,9 @@ class Scene {
     [[nodiscard]] auto getNodes() const -> const std::vector<SceneNode>& {
         return m_nodes;
     }
+    [[nodiscard]] auto getNodesMutable() -> std::vector<SceneNode>& {
+        return m_nodes;
+    }
     [[nodiscard]] auto getMeshes() const -> const std::vector<MeshData>& {
         return m_meshes;
     }
@@ -46,8 +49,11 @@ class Scene {
         return m_rootNodes;
     }
 
+    auto instantiate(const std::vector<uint32_t>& protoRoots, const glm::mat4& transform) -> void;
+
    private:
     auto traverseNode(uint32_t nodeIndex, const glm::mat4& parentTransform) -> void;
+    auto cloneNodeRecursive(uint32_t srcIdx, uint32_t newParent, const glm::mat4* rootTransform) -> uint32_t;
 
     std::vector<SceneNode> m_nodes;
     std::vector<MeshData> m_meshes;
