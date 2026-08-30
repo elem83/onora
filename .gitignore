@@ -2,3 +2,4 @@
 build/
 build_o3/
 *.spv
+imgui.ini
