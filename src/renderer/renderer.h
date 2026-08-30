@@ -100,6 +100,8 @@ class Renderer {
     auto destroyMsaaResources() -> void;
     auto getMaxUsableSampleCount(VkSampleCountFlagBits requested) -> VkSampleCountFlagBits;
     auto createPipelines() -> bool;
+    auto createDepthPrepassPipeline() -> bool;
+    auto destroyPipelines() -> void;
     auto createCommandPool() -> bool;
     auto createCommandBuffers() -> void;
     auto createSyncObjects() -> void;
@@ -149,6 +151,10 @@ class Renderer {
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkPipeline m_meshPipeline = VK_NULL_HANDLE;
     VkPipeline m_meshPipelineAlpha = VK_NULL_HANDLE;
+    VkPipeline m_depthPrepassPipeline = VK_NULL_HANDLE;
+    VkPipeline m_meshPipelineNoWrite = VK_NULL_HANDLE;
+    bool m_enableDepthPrepass = false;
+    bool m_enableFrustumCulling = true;
 
     VmaAllocatorWrapper m_vmaAllocator;
 
@@ -198,6 +204,8 @@ class Renderer {
     double m_gpuMs = 0.0;
     double m_fps = 0.0;
     uint32_t m_frameTriCount = 0;
+    uint32_t m_culledCount = 0;
+    uint32_t m_drawnCount = 0;
     std::chrono::steady_clock::time_point m_lastFpsTime{};
     uint32_t m_fpsFrameCount = 0;
 

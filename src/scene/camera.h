@@ -10,7 +10,7 @@ struct Camera {
     float speed = 3.0f;
     float sensitivity = 0.1f;
     float fov = 60.0f;
-    float nearPlane = 0.1f;
+    float nearPlane = 0.3f;
     float farPlane = 100.0f;
 
     [[nodiscard]] auto getViewMatrix() const -> glm::mat4 {

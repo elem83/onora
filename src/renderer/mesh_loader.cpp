@@ -183,6 +183,16 @@ auto MeshLoader::loadGLB(const std::string& path) -> std::optional<MeshData> {
             meshPrim.vertexBuffer = m_buffers->createVertexBuffer(vertices);
             meshPrim.materialIndex =
                 primitive.material ? static_cast<uint32_t>(primitive.material - data->materials) : 0;
+            {
+                glm::vec3 bmin{FLT_MAX}, bmax{-FLT_MAX};
+                for (auto& v : vertices) {
+                    bmin = glm::min(bmin, v.position);
+                    bmax = glm::max(bmax, v.position);
+                }
+                meshPrim.aabbMin = bmin;
+                meshPrim.aabbMax = bmax;
+                meshPrim.hasBounds = true;
+            }
 
             if (!indices.empty()) {
                 meshPrim.indexCount = indexCount;

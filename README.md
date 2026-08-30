@@ -15,3 +15,6 @@ and a lot more.
 - Assimp for asset importing.
 - Miniaudio for audio stuff.
 - Volk, VMA and Vulkan-Hpp. and bindless textures?
+
+TODO:
+- figure out how to deal with z prepass issues when MSAA is turned off

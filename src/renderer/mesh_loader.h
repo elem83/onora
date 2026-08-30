@@ -2,6 +2,8 @@
 
 #include "buffer_manager.h"
 
+#include <cfloat>
+
 #include "resources/material.h"
 
 #include <optional>
@@ -13,6 +15,9 @@ struct MeshPrimitive {
     GpuBuffer indexBuffer;
     uint32_t indexCount = 0;
     MaterialHandle materialIndex = 0;
+    glm::vec3 aabbMin{FLT_MAX, FLT_MAX, FLT_MAX};
+    glm::vec3 aabbMax{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    bool hasBounds = false;
 };
 
 struct MeshData {

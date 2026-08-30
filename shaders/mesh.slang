@@ -118,14 +118,14 @@ struct MeshVertexOutput {
     float2 uv : TEXCOORD2;
     [[vk::location(3)]]
     float4 worldTangent : TEXCOORD3;
-    float4 position : SV_Position;
+    precise float4 position : SV_Position;
 };
 
 [shader("vertex")]
 MeshVertexOutput meshVertex(MeshVertexInput input) {
     MeshVertexOutput output;
 
-    float4 worldPosition = mul(pushConstants.model, float4(input.position, 1.0));
+    precise float4 worldPosition = mul(pushConstants.model, float4(input.position, 1.0));
     output.worldPosition = worldPosition.xyz;
 
     float3x3 normalMatrix = float3x3(
@@ -138,7 +138,8 @@ MeshVertexOutput meshVertex(MeshVertexInput input) {
     output.worldTangent = float4(normalize(mul(normalMatrix, input.tangent.xyz)), input.tangent.w);
     output.uv = input.uv;
 
-    output.position = mul(camera.projection, mul(camera.view, worldPosition));
+    precise float4 clipPos = mul(camera.projection, mul(camera.view, worldPosition));
+    output.position = clipPos;
 
     return output;
 }

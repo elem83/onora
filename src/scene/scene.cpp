@@ -281,6 +281,16 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
             MeshPrimitive meshPrim{};
             meshPrim.vertexBuffer = bufferManager.createVertexBuffer(vertices);
             meshPrim.materialIndex = prim.material ? (static_cast<uint32_t>(prim.material - data->materials) + 1) : 0;
+            {
+                glm::vec3 bmin{FLT_MAX}, bmax{-FLT_MAX};
+                for (auto& v : vertices) {
+                    bmin = glm::min(bmin, v.position);
+                    bmax = glm::max(bmax, v.position);
+                }
+                meshPrim.aabbMin = bmin;
+                meshPrim.aabbMax = bmax;
+                meshPrim.hasBounds = true;
+            }
 
             if (prim.indices) {
                 const auto* indexAccessor = prim.indices;
