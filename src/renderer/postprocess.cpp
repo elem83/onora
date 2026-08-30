@@ -1,15 +1,18 @@
 #include "postprocess.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 
 #include <fstream>
 #include <print>
 #include <vector>
 #include <volk.h>
+// clang-format off
+#include <cstdint>
 #define FFX_CPU
-#include <FidelityFX/gpu/cas/ffx_cas.h>
 #include <FidelityFX/gpu/ffx_core.h>
+#include <FidelityFX/gpu/cas/ffx_cas.h>
 #include <FidelityFX/gpu/fsr1/ffx_fsr1.h>
 static float _ffx_fs2S;
 static float _ffx_hdr10S;
@@ -19,6 +22,7 @@ static void LpmSetupOut(uint32_t i, uint32_t* v) {
         _ffx_lpmCtl[i * 4 + j] = v[j];
 }
 #include <FidelityFX/gpu/lpm/ffx_lpm.h>
+// clang-format on
 
 static std::vector<uint32_t> loadSpvFile(const char* path) {
     std::ifstream f(path, std::ios::ate | std::ios::binary);
