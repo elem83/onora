@@ -75,20 +75,6 @@ auto TextureManager::freePendingStaging() -> void {
     m_pendingStaging.clear();
 }
 
-auto TextureManager::loadFromFile(const std::string& path, VkCommandBuffer cmd, bool isSRGB)
-    -> std::optional<uint32_t> {
-    int w, h, channels;
-    stbi_uc* pixels = stbi_load(path.c_str(), &w, &h, &channels, STBI_rgb_alpha);
-    if (!pixels) {
-        std::println(stderr, "Onora: failed to load texture: {}", path);
-        return std::nullopt;
-    }
-
-    uint32_t index = loadFromPixels(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), 4, cmd, isSRGB);
-    stbi_image_free(pixels);
-    return index;
-}
-
 auto TextureManager::loadFromHDR(const std::string& path, VkCommandBuffer cmd) -> std::optional<uint32_t> {
     int w, h, channels;
     float* pixels = stbi_loadf(path.c_str(), &w, &h, &channels, STBI_rgb_alpha);

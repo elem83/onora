@@ -51,20 +51,6 @@ struct Vertex {
             {.location = 3, .binding = 0, .format = VK_FORMAT_R16G16_SNORM, .offset = offsetof(Vertex, tangentOct)},
         }};
     }
-    static auto getBindingDescriptions() -> std::array<VkVertexInputBindingDescription, 2> {
-        return {{
-            {.binding = 0, .stride = 12, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX},
-            {.binding = 1, .stride = 12, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX},
-        }};
-    }
-    static auto getAttributeDescriptionsSplit() -> std::array<VkVertexInputAttributeDescription, 4> {
-        return {{
-            {.location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 0},
-            {.location = 1, .binding = 1, .format = VK_FORMAT_R16G16_SNORM, .offset = 0},
-            {.location = 2, .binding = 1, .format = VK_FORMAT_R16G16_SFLOAT, .offset = 4},
-            {.location = 3, .binding = 1, .format = VK_FORMAT_R16G16_SNORM, .offset = 8},
-        }};
-    }
 };
 static_assert(sizeof(Vertex) == 24);
 

@@ -12,9 +12,7 @@ void glfwErrorCallback(int error, const char* description) {
     std::println(stderr, "[GLFW Error] ({}): {}", error, description);
 }
 
-void keyCallback(GLFWwindow* handle, int key, int scancode, int action, int mods) {
-    (void)scancode;
-    (void)mods;
+void keyCallback(GLFWwindow* handle, int key, [[maybe_unused]] int scancode, int action, [[maybe_unused]] int mods) {
     if (key == GLFW_KEY_UNKNOWN) {
         return;
     }

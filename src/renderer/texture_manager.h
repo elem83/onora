@@ -22,7 +22,6 @@ class TextureManager {
     auto init(VkDevice device, VkPhysicalDevice physicalDevice, VmaAllocator allocator) -> void;
     auto destroy() -> void;
 
-    auto loadFromFile(const std::string& path, VkCommandBuffer cmd, bool isSRGB = true) -> std::optional<uint32_t>;
     auto loadFromHDR(const std::string& path, VkCommandBuffer cmd) -> std::optional<uint32_t>;
     auto loadFromPixels(const void* pixels, uint32_t width, uint32_t height, uint32_t channels, VkCommandBuffer cmd,
                         bool isSRGB = true) -> uint32_t;

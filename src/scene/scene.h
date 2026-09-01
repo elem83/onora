@@ -34,7 +34,7 @@ class Scene {
     auto loadGLB(const std::string& path, BufferManager& bufferManager, TextureManager& texManager,
                  MaterialManager& matManager, VkCommandBuffer cmd) -> bool;
     auto computeWorldTransforms() -> void;
-    [[nodiscard]] auto flattenToRenderObjects() const -> const std::vector<RenderObject>&;
+
     [[nodiscard]] auto getRenderObjects() const -> const std::vector<RenderObject>& {
         return m_renderObjects;
     }
@@ -64,7 +64,7 @@ class Scene {
     std::vector<MeshData> m_meshes;
     std::vector<uint32_t> m_rootNodes;
     std::vector<uint32_t> m_textureIndices;
-    std::vector<cgltf_data*> m_cgltfData;
+
     std::vector<RenderObject> m_renderObjects;
     const MaterialManager* m_materialManager = nullptr;
 };

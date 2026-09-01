@@ -566,10 +566,6 @@ auto Scene::updateRenderObjects(const MaterialManager* matManager) -> void {
               [](const RenderObject& a, const RenderObject& b) { return a.sortKey < b.sortKey; });
 }
 
-auto Scene::flattenToRenderObjects() const -> const std::vector<RenderObject>& {
-    return m_renderObjects;
-}
-
 auto Scene::destroy(BufferManager& bufferManager) -> void {
     for (auto& mesh : m_meshes) {
         for (auto& prim : mesh.primitives) {

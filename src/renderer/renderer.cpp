@@ -2823,7 +2823,6 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
         }
         if (m_queryPool)
             vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_queryPool, 11);
-        (void)curView;
     }
 
     VkImage finalSrc = hasPP ? curImage : m_hdrImage;
