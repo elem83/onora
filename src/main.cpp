@@ -44,45 +44,60 @@ auto main() -> int {
     {
         VkCommandBuffer cmd = renderer.beginSingleTimeCommands();
 
-        if (!scene.loadGLB("assets/refrigerator.glb", renderer.getBufferManager(), renderer.getTextureManager(),
+        if (!scene.loadGLB("assets/sponza.glb", renderer.getBufferManager(), renderer.getTextureManager(),
                            renderer.getMaterialManager(), cmd)) {
-            std::println(stderr, "Failed to load refrigerator");
+            std::println(stderr, "Failed to load sponza");
             renderer.shutdown();
             return 1;
-        }
-
-        size_t helmetRootBegin = scene.getRootNodes().size();
-        if (!scene.loadGLB("assets/helmet.glb", renderer.getBufferManager(), renderer.getTextureManager(),
-                           renderer.getMaterialManager(), cmd)) {
-            std::println(stderr, "Failed to load helmet");
-            renderer.shutdown();
-            return 1;
-        }
-        size_t helmetRootEnd = scene.getRootNodes().size();
-        std::vector<uint32_t> helmetProtoRoots(scene.getRootNodes().begin() + helmetRootBegin,
-                                               scene.getRootNodes().begin() + helmetRootEnd);
-
-        auto makeXf = [](int i) {
-            int col = i % 10;
-            int row = i / 10;
-            glm::vec3 pos = glm::vec3((col - 4.5f) * 1.8f, 0.0f, (row - 2.0f) * 1.8f - 3.0f);
-            float angle = static_cast<float>(i) * 17.0f;
-            return glm::translate(glm::mat4(1.0f), pos) *
-                   glm::rotate(glm::mat4(1.0f), glm::radians(angle), glm::vec3(0, 1, 0)) *
-                   glm::scale(glm::mat4(1.0f), glm::vec3(0.9f));
-        };
-
-        for (int i = 1; i < 50; ++i) {
-            scene.instantiate(helmetProtoRoots, makeXf(i));
-        }
-        {
-            glm::mat4 xf0 = makeXf(0);
-            auto& nodes = scene.getNodesMutable();
-            for (uint32_t r : helmetProtoRoots) {
-                nodes[r].localTransform = xf0 * nodes[r].localTransform;
-            }
         }
         scene.computeWorldTransforms();
+
+        // if (!scene.loadGLB("assets/refrigerator.glb", renderer.getBufferManager(), renderer.getTextureManager(),
+        //                    renderer.getMaterialManager(), cmd)) {
+        //     std::println(stderr, "Failed to load refrigerator");
+        //     renderer.shutdown();
+        //     return 1;
+        // }
+        //
+        // size_t helmetRootBegin = scene.getRootNodes().size();
+        // if (!scene.loadGLB("assets/helmet.glb", renderer.getBufferManager(), renderer.getTextureManager(),
+        //                    renderer.getMaterialManager(), cmd)) {
+        //     std::println(stderr, "Failed to load helmet");
+        //     renderer.shutdown();
+        //     return 1;
+        // }
+        //
+        // if (!scene.loadGLB("assets/helmet.glb", renderer.getBufferManager(), renderer.getTextureManager(),
+        //                    renderer.getMaterialManager(), cmd)) {
+        //     std::println(stderr, "Failed to load helmet");
+        //     renderer.shutdown();
+        //     return 1;
+        // }
+        // size_t helmetRootEnd = scene.getRootNodes().size();
+        // std::vector<uint32_t> helmetProtoRoots(scene.getRootNodes().begin() + helmetRootBegin,
+        //                                        scene.getRootNodes().begin() + helmetRootEnd);
+        //
+        // auto makeXf = [](int i) {
+        //     int col = i % 10;
+        //     int row = i / 10;
+        //     glm::vec3 pos = glm::vec3((col - 4.5f) * 1.8f, 0.0f, (row - 2.0f) * 1.8f - 3.0f);
+        //     float angle = static_cast<float>(i) * 17.0f;
+        //     return glm::translate(glm::mat4(1.0f), pos) *
+        //            glm::rotate(glm::mat4(1.0f), glm::radians(angle), glm::vec3(0, 1, 0)) *
+        //            glm::scale(glm::mat4(1.0f), glm::vec3(0.9f));
+        // };
+        //
+        // for (int i = 1; i < 50; ++i) {
+        //     scene.instantiate(helmetProtoRoots, makeXf(i));
+        // }
+        // {
+        //     glm::mat4 xf0 = makeXf(0);
+        //     auto& nodes = scene.getNodesMutable();
+        //     for (uint32_t r : helmetProtoRoots) {
+        //         nodes[r].localTransform = xf0 * nodes[r].localTransform;
+        //     }
+        // }
+        // scene.computeWorldTransforms();
 
         renderer.endSingleTimeCommands(cmd);
         renderer.getTextureManager().freePendingStaging();
