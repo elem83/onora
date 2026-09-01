@@ -6,10 +6,13 @@
 #include "light.h"
 #include "material_manager.h"
 #include "postprocess.h"
+#include "profiler.h"
 #include "texture_manager.h"
 #include "vma_allocator.h"
 
 #include <chrono>
+
+#include "../thread_pool.h"
 
 #include <array>
 #include <glm/mat4x4.hpp>
@@ -88,6 +91,18 @@ class Renderer {
     auto updateMaterialSsboDescriptor() -> void;
     auto updateIBLDescriptors() -> void;
     auto updateSkyboxDescriptor() -> void;
+    auto setShadowDirty() -> void {
+        m_shadowDirty = true;
+    }
+    [[nodiscard]] auto isShadowDirty() const -> bool {
+        return m_shadowDirty;
+    }
+    auto getProfiler() -> FrameProfiler& {
+        return m_profiler;
+    }
+    [[nodiscard]] auto getProfiler() const -> const FrameProfiler& {
+        return m_profiler;
+    }
 
    private:
     auto createInstance() -> bool;
@@ -133,8 +148,14 @@ class Renderer {
     VkDevice m_device = VK_NULL_HANDLE;
     uint32_t m_graphicsQueueFamily = 0;
     uint32_t m_presentQueueFamily = 0;
+    uint32_t m_computeQueueFamily = UINT32_MAX;
     VkQueue m_graphicsQueue = VK_NULL_HANDLE;
     VkQueue m_presentQueue = VK_NULL_HANDLE;
+    VkQueue m_computeQueue = VK_NULL_HANDLE;
+    VkCommandPool m_computePool = VK_NULL_HANDLE;
+    VkCommandBuffer m_computeCmd = VK_NULL_HANDLE;
+    VkFence m_computeFence = VK_NULL_HANDLE;
+    VkSemaphore m_computeSemaphore = VK_NULL_HANDLE;
 
     VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
     VkFormat m_swapchainFormat = VK_FORMAT_UNDEFINED;
@@ -167,10 +188,17 @@ class Renderer {
     VkDescriptorSetLayout m_materialDescLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_materialSsboDescLayout = VK_NULL_HANDLE;
     VkDescriptorSet m_globalDescriptorSet = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_globalDescriptorSets{};
     VkDescriptorSet m_materialSsboDescriptorSet = VK_NULL_HANDLE;
 
+    std::array<GpuBuffer, MAX_FRAMES_IN_FLIGHT> m_cameraUBOs{};
+    std::array<GpuBuffer, MAX_FRAMES_IN_FLIGHT> m_lightSSBOs{};
+    std::array<void*, MAX_FRAMES_IN_FLIGHT> m_cameraMapped{};
+    std::array<void*, MAX_FRAMES_IN_FLIGHT> m_lightMapped{};
     GpuBuffer m_cameraUBO{};
     GpuBuffer m_lightSSBO{};
+    void* m_cameraMappedLegacy = nullptr;
+    void* m_lightMappedLegacy = nullptr;
 
     BufferManager m_bufferManager;
     TextureManager m_textureManager;
@@ -233,7 +261,7 @@ class Renderer {
     PostProcess m_postProcess;
     PostProcessSettings m_ppSettings{};
 
-    static constexpr uint32_t SHADOW_MAP_SIZE = 2048;
+    static constexpr uint32_t SHADOW_MAP_SIZE = 1024;
     VkImage m_shadowImage = VK_NULL_HANDLE;
     VkImageView m_shadowView = VK_NULL_HANDLE;
     VmaAllocation m_shadowAlloc = VK_NULL_HANDLE;
@@ -242,6 +270,36 @@ class Renderer {
     VkImageLayout m_shadowLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkPipelineLayout m_shadowPipelineLayout = VK_NULL_HANDLE;
     VkPipeline m_shadowPipeline = VK_NULL_HANDLE;
+    std::vector<RenderObject> m_visibleObjects;
+    std::vector<RenderObject> m_shadowVisibleObjects;
+    std::array<std::vector<VkCommandPool>, MAX_FRAMES_IN_FLIGHT> m_secondaryPools{};
+    std::array<std::vector<VkCommandBuffer>, MAX_FRAMES_IN_FLIGHT> m_secondaryCmds{};
+    bool m_enableSecondary = false;
+    ThreadPool m_cullPool{std::max(2u, std::thread::hardware_concurrency())};
+    mutable std::vector<std::vector<RenderObject>> m_cullLocals;
+    mutable std::vector<std::future<void>> m_cullFuts;
+    std::vector<VkCommandBuffer> m_execCmdsTmp;
+    std::vector<std::future<void>> m_secondaryFutsTmp;
+
     bool m_enableShadows = true;
-    float m_shadowBias = 0.001f;
+    bool m_cacheShadows = true;
+    bool m_shadowDirty = true;
+    float m_shadowBias = 0.0025f;
+    glm::mat4 m_prevLightViewProj{0.0f};
+    glm::vec4 m_prevLightDir{0.0f};
+    uint32_t m_prevShadowObjectsCount = 0;
+
+    VkPipelineLayout m_objectCullLayout = VK_NULL_HANDLE;
+    VkPipeline m_objectCullPipeline = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_objectCullDescLayout = VK_NULL_HANDLE;
+    VkDescriptorSet m_objectCullDescSet = VK_NULL_HANDLE;
+    GpuBuffer m_objectDataBuffer{};
+    GpuBuffer m_visibleCountBuffer{};
+    GpuBuffer m_visibleIndicesBuffer{};
+    GpuBuffer m_indirectBuffer{};
+    bool m_gpuCullingEnabled = false;
+    auto createObjectCullPipeline() -> bool;
+    auto dispatchObjectCulling(VkCommandBuffer cmd, const glm::mat4& viewProj, uint32_t count) -> void;
+
+    FrameProfiler m_profiler;
 };

@@ -1,5 +1,6 @@
 static const uint TILE_SIZE = 16;
 static const uint MAX_LIGHTS_PER_TILE = 32;
+static const uint THREADS_PER_GROUP = 32;
 
 struct LightGpu {
     float4 positionAndType;
@@ -85,30 +86,46 @@ bool sphereInsidePlane(float3 center, float radius, float4 plane) {
     return dot(plane.xyz, center) + plane.w > -radius;
 }
 
-[numthreads(1, 1, 1)]
+groupshared uint g_visibleCount;
+groupshared uint g_visibleIndices[MAX_LIGHTS_PER_TILE];
+
+[numthreads(32, 1, 1)]
 void cullLights(
     uint3 dispatchThreadID : SV_DispatchThreadID,
     uint3 groupThreadID : SV_GroupThreadID,
     uint3 groupID : SV_GroupID
 ) {
+    uint localIndex = groupThreadID.x;
     uint2 tileIdx = groupID.xy;
-    if (tileIdx.x >= pc.tileCount.x || tileIdx.y >= pc.tileCount.y)
-        return;
-    LightData ld = lightBuffer.Load(0);
-    uint lightCount = min(ld.lightCount, 64u);
-    if (lightCount == 0) {
-        tileLightCount[tileIdx.y * pc.tileCount.x + tileIdx.x] = 0;
+
+    if (localIndex == 0) {
+        g_visibleCount = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (tileIdx.x >= pc.tileCount.x || tileIdx.y >= pc.tileCount.y) {
         return;
     }
+
+    LightData ld = lightBuffer.Load(0);
+    uint lightCount = min(ld.lightCount, 64u);
+
+    if (lightCount == 0) {
+        GroupMemoryBarrierWithGroupSync();
+        if (localIndex == 0) {
+            tileLightCount[tileIdx.y * pc.tileCount.x + tileIdx.x] = 0;
+        }
+        return;
+    }
+
     uint tileIndex = tileIdx.y * pc.tileCount.x + tileIdx.x;
+
     float2 tileMin = float2(tileIdx) * TILE_SIZE;
     float2 tileMax = tileMin + TILE_SIZE;
     float2 rcpDims = 1.0 / float2(pc.screenDims);
     Frustum frustum = computeTileFrustum(tileMin, tileMax, rcpDims, pc.invViewProj);
-    uint visibleCount = 0;
-    uint visibleIndices[MAX_LIGHTS_PER_TILE];
 
-    for (uint i = 0u; i < lightCount; i++) {
+    for (uint i = localIndex; i < lightCount; i += THREADS_PER_GROUP) {
         LightGpu light = ld.lights[i];
         float3 lightPos = light.positionAndType.xyz;
         float lightType = light.positionAndType.w;
@@ -127,15 +144,25 @@ void cullLights(
             visible = insideAllPlanes;
         }
 
-        if (visible && visibleCount < MAX_LIGHTS_PER_TILE) {
-            visibleIndices[visibleCount] = i;
-            visibleCount++;
+        if (visible) {
+            uint idx;
+            InterlockedAdd(g_visibleCount, 1, idx);
+            if (idx < MAX_LIGHTS_PER_TILE) {
+                g_visibleIndices[idx] = i;
+            }
         }
     }
 
+    GroupMemoryBarrierWithGroupSync();
+
     uint baseIndex = tileIndex * MAX_LIGHTS_PER_TILE;
-    tileLightCount[tileIndex] = visibleCount;
-    for (uint j = 0; j < visibleCount; j++) {
-        tileLightIndices[baseIndex + j] = visibleIndices[j];
+    uint count = min(g_visibleCount, MAX_LIGHTS_PER_TILE);
+
+    for (uint j = localIndex; j < count; j += THREADS_PER_GROUP) {
+        tileLightIndices[baseIndex + j] = g_visibleIndices[j];
+    }
+
+    if (localIndex == 0) {
+        tileLightCount[tileIndex] = count;
     }
 }

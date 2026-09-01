@@ -55,17 +55,13 @@ inline auto isVisibleAABB(const Frustum& f, const glm::vec3& bmin, const glm::ve
 
 inline auto worldAABB(const glm::vec3& lmin, const glm::vec3& lmax, const glm::mat4& m, glm::vec3& outMin,
                       glm::vec3& outMax) -> void {
-    glm::vec3 corners[8] = {
-        {lmin.x, lmin.y, lmin.z}, {lmax.x, lmin.y, lmin.z}, {lmin.x, lmax.y, lmin.z}, {lmax.x, lmax.y, lmin.z},
-        {lmin.x, lmin.y, lmax.z}, {lmax.x, lmin.y, lmax.z}, {lmin.x, lmax.y, lmax.z}, {lmax.x, lmax.y, lmax.z},
-    };
-    glm::vec3 wmin{FLT_MAX}, wmax{-FLT_MAX};
-    for (auto& c : corners) {
-        glm::vec4 wc = m * glm::vec4(c, 1.0f);
-        glm::vec3 w{wc.x, wc.y, wc.z};
-        wmin = glm::min(wmin, w);
-        wmax = glm::max(wmax, w);
-    }
-    outMin = wmin;
-    outMax = wmax;
+    glm::vec3 center = (lmin + lmax) * 0.5f;
+    glm::vec3 ext = (lmax - lmin) * 0.5f;
+    glm::vec3 wCenter = glm::vec3(m * glm::vec4(center, 1.0f));
+    glm::vec3 xAxis = glm::vec3(m[0]);
+    glm::vec3 yAxis = glm::vec3(m[1]);
+    glm::vec3 zAxis = glm::vec3(m[2]);
+    glm::vec3 wExt = glm::abs(xAxis) * ext.x + glm::abs(yAxis) * ext.y + glm::abs(zAxis) * ext.z;
+    outMin = wCenter - wExt;
+    outMax = wCenter + wExt;
 }

@@ -6,6 +6,7 @@ set(ONORA_VERSION_SUFFIX "-versionless")
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+find_package(Threads REQUIRED)
 
 find_program(SLANGC slangc REQUIRED)
 find_program(GLSLC glslc)
@@ -118,6 +119,7 @@ set(SHADER_DEFS
     skybox.slang vertex skyboxVertex skybox_vert
     skybox.slang fragment skyboxFragment skybox_frag
     light_cull.slang compute cullLights light_cull
+    cull_objects.slang compute cullObjects cull_objects
     equirect_to_cubemap.slang compute equiretToCubemap equirect_to_cubemap
     irradiance_convolution.slang compute irradianceConv irradiance_convolution
     prefilter_env.slang compute prefilterEnv prefilter_env
@@ -201,5 +203,5 @@ target_include_directories(onora PRIVATE
     ${FFX_INCLUDE}
 )
 target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"" GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui)
+target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui Threads::Threads)
 add_dependencies(onora shaders)

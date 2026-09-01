@@ -155,8 +155,11 @@ auto main() -> int {
     glfwSetInputMode(window.getNativeHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
     while (!window.shouldClose() && gRunning.load()) {
-        window.pollEvents();
-        input.update();
+        {
+            CpuScopeTimer timer(renderer.getProfiler().cpuInputPoll);
+            window.pollEvents();
+            input.update();
+        }
 
         if (input.isJustPressed(GLFW_KEY_TAB)) {
             mouseCaptured = !mouseCaptured;
@@ -176,33 +179,36 @@ auto main() -> int {
             firstFrame = false;
         }
 
-        int forward = 0;
-        int right = 0;
-        int up = 0;
-        if (input.isKeyDown(GLFW_KEY_W)) {
-            forward += 1;
-        }
-        if (input.isKeyDown(GLFW_KEY_S)) {
-            forward -= 1;
-        }
-        if (input.isKeyDown(GLFW_KEY_D)) {
-            right += 1;
-        }
-        if (input.isKeyDown(GLFW_KEY_A)) {
-            right -= 1;
-        }
-        if (input.isKeyDown(GLFW_KEY_SPACE)) {
-            up += 1;
-        }
-        if (input.isKeyDown(GLFW_KEY_LEFT_SHIFT)) {
-            up -= 1;
-        }
-        camera.processKeyboard(forward, right, up, deltaTime);
+        {
+            CpuScopeTimer timer(renderer.getProfiler().cpuCameraUpdate);
+            int forward = 0;
+            int right = 0;
+            int up = 0;
+            if (input.isKeyDown(GLFW_KEY_W)) {
+                forward += 1;
+            }
+            if (input.isKeyDown(GLFW_KEY_S)) {
+                forward -= 1;
+            }
+            if (input.isKeyDown(GLFW_KEY_D)) {
+                right += 1;
+            }
+            if (input.isKeyDown(GLFW_KEY_A)) {
+                right -= 1;
+            }
+            if (input.isKeyDown(GLFW_KEY_SPACE)) {
+                up += 1;
+            }
+            if (input.isKeyDown(GLFW_KEY_LEFT_SHIFT)) {
+                up -= 1;
+            }
+            camera.processKeyboard(forward, right, up, deltaTime);
 
-        double mx, my;
-        input.getMouseDelta(mx, my);
-        if (mouseCaptured && (mx != 0.0 || my != 0.0)) {
-            camera.processMouse(static_cast<float>(mx), static_cast<float>(-my));
+            double mx, my;
+            input.getMouseDelta(mx, my);
+            if (mouseCaptured && (mx != 0.0 || my != 0.0)) {
+                camera.processMouse(static_cast<float>(mx), static_cast<float>(-my));
+            }
         }
 
         float aspect = static_cast<float>(renderer.getSwapchainExtent().width) /
@@ -212,12 +218,13 @@ auto main() -> int {
         cameraUBO.projection = camera.getProjectionMatrix(aspect);
         cameraUBO.position = glm::vec4(camera.position, 1.0f);
 
-        auto renderObjects = scene.flattenToRenderObjects();
-
+        const auto& renderObjects = scene.getRenderObjects();
         renderer.drawFrame(window.getNativeHandle(), renderObjects, cameraUBO, lightData);
     }
 
     vkDeviceWaitIdle(renderer.getDevice());
+
+    renderer.getProfiler().printSummaryReport();
 
     scene.destroy(renderer.getBufferManager());
     renderer.shutdown();

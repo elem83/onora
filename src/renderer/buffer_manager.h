@@ -2,8 +2,11 @@
 
 #include "vma_allocator.h"
 
+#include <cmath>
+
 #include <array>
 #include <glm/glm.hpp>
+#include <glm/packing.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -14,23 +17,56 @@ static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 
 struct Vertex {
     glm::vec3 position;
-    glm::vec3 normal;
-    glm::vec2 uv;
-    glm::vec4 tangent;
+    int16_t normalOct[2];
+    uint16_t uvHalf[2];
+    int16_t tangentOct[2];
+
+    static auto octEncode(glm::vec3 n) -> std::array<int16_t, 2> {
+        n = glm::normalize(n);
+        float denom = std::abs(n.x) + std::abs(n.y) + std::abs(n.z);
+        float x = n.x / denom;
+        float y = n.y / denom;
+        if (n.z < 0.0f) {
+            float ox = x, oy = y;
+            x = (1.0f - std::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+            y = (1.0f - std::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+        }
+        int16_t ix = static_cast<int16_t>(std::round(glm::clamp(x, -1.0f, 1.0f) * 32767.0f));
+        int16_t iy = static_cast<int16_t>(std::round(glm::clamp(y, -1.0f, 1.0f) * 32767.0f));
+        return {ix, iy};
+    }
+    static auto halfEncode(glm::vec2 v) -> std::array<uint16_t, 2> {
+        auto h = glm::packHalf2x16(v);
+        return {static_cast<uint16_t>(h & 0xFFFF), static_cast<uint16_t>((h >> 16) & 0xFFFF)};
+    }
 
     static auto getBindingDescription() -> VkVertexInputBindingDescription {
         return {.binding = 0, .stride = sizeof(Vertex), .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
     }
-
     static auto getAttributeDescriptions() -> std::array<VkVertexInputAttributeDescription, 4> {
         return {{
             {.location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(Vertex, position)},
-            {.location = 1, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(Vertex, normal)},
-            {.location = 2, .binding = 0, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(Vertex, uv)},
-            {.location = 3, .binding = 0, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = offsetof(Vertex, tangent)},
+            {.location = 1, .binding = 0, .format = VK_FORMAT_R16G16_SNORM, .offset = offsetof(Vertex, normalOct)},
+            {.location = 2, .binding = 0, .format = VK_FORMAT_R16G16_SFLOAT, .offset = offsetof(Vertex, uvHalf)},
+            {.location = 3, .binding = 0, .format = VK_FORMAT_R16G16_SNORM, .offset = offsetof(Vertex, tangentOct)},
+        }};
+    }
+    static auto getBindingDescriptions() -> std::array<VkVertexInputBindingDescription, 2> {
+        return {{
+            {.binding = 0, .stride = 12, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX},
+            {.binding = 1, .stride = 12, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX},
+        }};
+    }
+    static auto getAttributeDescriptionsSplit() -> std::array<VkVertexInputAttributeDescription, 4> {
+        return {{
+            {.location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 0},
+            {.location = 1, .binding = 1, .format = VK_FORMAT_R16G16_SNORM, .offset = 0},
+            {.location = 2, .binding = 1, .format = VK_FORMAT_R16G16_SFLOAT, .offset = 4},
+            {.location = 3, .binding = 1, .format = VK_FORMAT_R16G16_SNORM, .offset = 8},
         }};
     }
 };
+static_assert(sizeof(Vertex) == 24);
 
 struct GpuBuffer {
     VkBuffer buffer = VK_NULL_HANDLE;

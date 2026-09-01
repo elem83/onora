@@ -1,8 +1,13 @@
 #include "scene.h"
 
-#include <cgltf.h>
+#include "thread_pool.h"
 
+#include <cgltf.h>
+#include <cstdint>
+
+#include <algorithm>
 #include <glm/gtc/type_ptr.hpp>
+#include <meshoptimizer.h>
 #include <print>
 #include <stb_image.h>
 #include <unordered_set>
@@ -81,21 +86,43 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         }
     }
 
-    for (cgltf_size i = 0; i < data->textures_count; i++) {
-        const auto& tex = data->textures[i];
-        if (tex.image && tex.image->buffer_view) {
-            const auto* bv = tex.image->buffer_view;
-            const uint8_t* imgData = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
-
-            int w, h, channels;
-            stbi_uc* pixels =
-                stbi_load_from_memory(imgData, static_cast<int>(bv->size), &w, &h, &channels, STBI_rgb_alpha);
-            if (pixels) {
-                bool isSRGB = linearTextures.find(i) == linearTextures.end();
-                textureIndices[i] = texManager.loadFromPixels(pixels, static_cast<uint32_t>(w),
-                                                              static_cast<uint32_t>(h), 4, cmd, isSRGB);
-                stbi_image_free(pixels);
+    if (data->textures_count > 0) {
+        struct DecodedTex {
+            stbi_uc* pixels = nullptr;
+            int w = 0, h = 0;
+        };
+        std::vector<DecodedTex> decoded(data->textures_count);
+        {
+            ThreadPool pool;
+            std::vector<std::future<void>> futs;
+            futs.reserve(data->textures_count);
+            for (cgltf_size i = 0; i < data->textures_count; i++) {
+                const auto& tex = data->textures[i];
+                if (!tex.image || !tex.image->buffer_view)
+                    continue;
+                const auto* bv = tex.image->buffer_view;
+                const uint8_t* imgData = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
+                int dataSize = static_cast<int>(bv->size);
+                futs.emplace_back(pool.submit([&, i, imgData, dataSize] {
+                    int w, h, c;
+                    stbi_uc* px = stbi_load_from_memory(imgData, dataSize, &w, &h, &c, STBI_rgb_alpha);
+                    if (px) {
+                        decoded[i].pixels = px;
+                        decoded[i].w = w;
+                        decoded[i].h = h;
+                    }
+                }));
             }
+            for (auto& f : futs)
+                f.get();
+        }
+        for (cgltf_size i = 0; i < data->textures_count; i++) {
+            if (!decoded[i].pixels)
+                continue;
+            bool isSRGB = linearTextures.find(i) == linearTextures.end();
+            textureIndices[i] = texManager.loadFromPixels(decoded[i].pixels, static_cast<uint32_t>(decoded[i].w),
+                                                          static_cast<uint32_t>(decoded[i].h), 4, cmd, isSRGB);
+            stbi_image_free(decoded[i].pixels);
         }
     }
 
@@ -164,172 +191,246 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         matManager.addMaterial(pbrMat);
     }
 
-    MeshLoader meshLoader;
-    meshLoader.init(bufferManager);
+    struct PrimJob {
+        const cgltf_primitive* prim = nullptr;
+        uint32_t materialIndex = 0;
+    };
+    struct PrimResult {
+        std::vector<Vertex> vertices;
+        std::vector<uint32_t> indices;
+        glm::vec3 bmin{FLT_MAX}, bmax{-FLT_MAX};
+        uint32_t materialIndex = 0;
+        uint32_t indexCount = 0;
+        bool hasIndices = false;
+        bool valid = false;
+    };
 
+    std::vector<std::vector<PrimJob>> meshJobs(data->meshes_count);
+    std::vector<std::vector<PrimResult>> meshResults(data->meshes_count);
+    size_t totalPrims = 0;
     for (cgltf_size i = 0; i < data->meshes_count; i++) {
         const auto& gltfMesh = data->meshes[i];
-        MeshData meshData;
-
         for (cgltf_size j = 0; j < gltfMesh.primitives_count; j++) {
             const auto& prim = gltfMesh.primitives[j];
-
-            if (prim.type != cgltf_primitive_type_triangles) {
+            if (prim.type != cgltf_primitive_type_triangles)
                 continue;
-            }
+            uint32_t mi = prim.material ? (static_cast<uint32_t>(prim.material - data->materials) + baseMaterial) : 0;
+            meshJobs[i].push_back({&prim, mi});
+            totalPrims++;
+        }
+        meshResults[i].resize(meshJobs[i].size());
+    }
 
-            const uint8_t* posBase = nullptr;
-            cgltf_size posStride = 0;
-            const uint8_t* normBase = nullptr;
-            cgltf_size normStride = 0;
-            const uint8_t* uvBase = nullptr;
-            cgltf_size uvStride = 0;
-            const uint8_t* tanBase = nullptr;
-            cgltf_size tanStride = 0;
-            cgltf_size vertexCount = 0;
+    if (totalPrims > 0) {
+        ThreadPool pool;
+        std::vector<std::future<void>> futs;
+        futs.reserve(totalPrims);
+        for (cgltf_size i = 0; i < data->meshes_count; i++) {
+            for (size_t j = 0; j < meshJobs[i].size(); j++) {
+                futs.emplace_back(pool.submit([&, i, j] {
+                    const cgltf_primitive* prim = meshJobs[i][j].prim;
+                    PrimResult res;
+                    res.materialIndex = meshJobs[i][j].materialIndex;
 
-            for (cgltf_size k = 0; k < prim.attributes_count; k++) {
-                const auto& attr = prim.attributes[k];
-                const auto* accessor = attr.data;
-                const uint8_t* base = static_cast<const uint8_t*>(accessor->buffer_view->buffer->data) +
-                                      accessor->buffer_view->offset + accessor->offset;
+                    const uint8_t* posBase = nullptr;
+                    cgltf_size posStride = 0;
+                    const uint8_t* normBase = nullptr;
+                    cgltf_size normStride = 0;
+                    const uint8_t* uvBase = nullptr;
+                    cgltf_size uvStride = 0;
+                    const uint8_t* tanBase = nullptr;
+                    cgltf_size tanStride = 0;
+                    cgltf_size vertexCount = 0;
 
-                cgltf_size stride = accessor->stride;
-                if (stride == 0) {
-                    cgltf_size compSize = 4;
-                    switch (accessor->component_type) {
-                        case cgltf_component_type_r_8u:
-                        case cgltf_component_type_r_8:
-                            compSize = 1;
-                            break;
-                        case cgltf_component_type_r_16u:
-                        case cgltf_component_type_r_16:
-                            compSize = 2;
-                            break;
-                        default:
-                            compSize = 4;
-                            break;
-                    }
-                    cgltf_size compCount = 1;
-                    switch (accessor->type) {
-                        case cgltf_type_vec2:
-                            compCount = 2;
-                            break;
-                        case cgltf_type_vec3:
-                            compCount = 3;
-                            break;
-                        case cgltf_type_vec4:
-                            compCount = 4;
-                            break;
-                        default:
-                            compCount = 1;
-                            break;
-                    }
-                    stride = compSize * compCount;
-                }
-
-                switch (attr.type) {
-                    case cgltf_attribute_type_position:
-                        posBase = base;
-                        posStride = stride;
-                        vertexCount = accessor->count;
-                        break;
-                    case cgltf_attribute_type_normal:
-                        normBase = base;
-                        normStride = stride;
-                        break;
-                    case cgltf_attribute_type_texcoord:
-                        if (attr.index == 0) {
-                            uvBase = base;
-                            uvStride = stride;
+                    for (cgltf_size k = 0; k < prim->attributes_count; k++) {
+                        const auto& attr = prim->attributes[k];
+                        const auto* accessor = attr.data;
+                        const uint8_t* base = static_cast<const uint8_t*>(accessor->buffer_view->buffer->data) +
+                                              accessor->buffer_view->offset + accessor->offset;
+                        cgltf_size stride = accessor->stride;
+                        if (stride == 0) {
+                            cgltf_size compSize = 4;
+                            switch (accessor->component_type) {
+                                case cgltf_component_type_r_8u:
+                                case cgltf_component_type_r_8:
+                                    compSize = 1;
+                                    break;
+                                case cgltf_component_type_r_16u:
+                                case cgltf_component_type_r_16:
+                                    compSize = 2;
+                                    break;
+                                default:
+                                    compSize = 4;
+                                    break;
+                            }
+                            cgltf_size compCount = 1;
+                            switch (accessor->type) {
+                                case cgltf_type_vec2:
+                                    compCount = 2;
+                                    break;
+                                case cgltf_type_vec3:
+                                    compCount = 3;
+                                    break;
+                                case cgltf_type_vec4:
+                                    compCount = 4;
+                                    break;
+                                default:
+                                    compCount = 1;
+                                    break;
+                            }
+                            stride = compSize * compCount;
                         }
-                        break;
-                    case cgltf_attribute_type_tangent:
-                        tanBase = base;
-                        tanStride = stride;
-                        break;
-                    default:
-                        break;
-                }
-            }
-
-            if (!posBase || vertexCount == 0) {
-                continue;
-            }
-
-            std::vector<Vertex> vertices(vertexCount);
-            for (cgltf_size v = 0; v < vertexCount; v++) {
-                auto& vert = vertices[v];
-                const auto* pp = reinterpret_cast<const float*>(posBase + v * posStride);
-                vert.position = {pp[0], pp[1], pp[2]};
-                if (normBase) {
-                    const auto* np = reinterpret_cast<const float*>(normBase + v * normStride);
-                    vert.normal = {np[0], np[1], np[2]};
-                } else {
-                    vert.normal = {0.0f, 1.0f, 0.0f};
-                }
-                if (uvBase) {
-                    const auto* up = reinterpret_cast<const float*>(uvBase + v * uvStride);
-                    vert.uv = {up[0], up[1]};
-                } else {
-                    vert.uv = {0.0f, 0.0f};
-                }
-                if (tanBase) {
-                    const auto* tp = reinterpret_cast<const float*>(tanBase + v * tanStride);
-                    vert.tangent = {tp[0], tp[1], tp[2], tp[3]};
-                } else {
-                    vert.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
-                }
-            }
-
-            MeshPrimitive meshPrim{};
-            meshPrim.vertexBuffer = bufferManager.createVertexBuffer(vertices);
-            meshPrim.materialIndex =
-                prim.material ? (static_cast<uint32_t>(prim.material - data->materials) + baseMaterial) : 0;
-            {
-                glm::vec3 bmin{FLT_MAX}, bmax{-FLT_MAX};
-                for (auto& v : vertices) {
-                    bmin = glm::min(bmin, v.position);
-                    bmax = glm::max(bmax, v.position);
-                }
-                meshPrim.aabbMin = bmin;
-                meshPrim.aabbMax = bmax;
-                meshPrim.hasBounds = true;
-            }
-
-            if (prim.indices) {
-                const auto* indexAccessor = prim.indices;
-                meshPrim.indexCount = static_cast<uint32_t>(indexAccessor->count);
-
-                std::vector<uint32_t> indices(indexAccessor->count);
-                const uint8_t* indexData = static_cast<const uint8_t*>(indexAccessor->buffer_view->buffer->data) +
-                                           indexAccessor->buffer_view->offset + indexAccessor->offset;
-
-                for (cgltf_size idx = 0; idx < indexAccessor->count; idx++) {
-                    switch (indexAccessor->component_type) {
-                        case cgltf_component_type_r_16u:
-                            indices[idx] = reinterpret_cast<const uint16_t*>(indexData)[idx];
-                            break;
-                        case cgltf_component_type_r_32u:
-                            indices[idx] = reinterpret_cast<const uint32_t*>(indexData)[idx];
-                            break;
-                        case cgltf_component_type_r_8u:
-                            indices[idx] = indexData[idx];
-                            break;
-                        default:
-                            indices[idx] = static_cast<uint32_t>(idx);
-                            break;
+                        switch (attr.type) {
+                            case cgltf_attribute_type_position:
+                                posBase = base;
+                                posStride = stride;
+                                vertexCount = accessor->count;
+                                break;
+                            case cgltf_attribute_type_normal:
+                                normBase = base;
+                                normStride = stride;
+                                break;
+                            case cgltf_attribute_type_texcoord:
+                                if (attr.index == 0) {
+                                    uvBase = base;
+                                    uvStride = stride;
+                                }
+                                break;
+                            case cgltf_attribute_type_tangent:
+                                tanBase = base;
+                                tanStride = stride;
+                                break;
+                            default:
+                                break;
+                        }
                     }
-                }
-
-                meshPrim.indexBuffer = bufferManager.createIndexBuffer(indices);
-            } else {
-                meshPrim.indexCount = vertexCount;
+                    if (!posBase || vertexCount == 0) {
+                        meshResults[i][j] = std::move(res);
+                        return;
+                    }
+                    std::vector<Vertex> vertices(vertexCount);
+                    for (cgltf_size v = 0; v < vertexCount; v++) {
+                        Vertex vert{};
+                        const auto* pp = reinterpret_cast<const float*>(posBase + v * posStride);
+                        vert.position = {pp[0], pp[1], pp[2]};
+                        glm::vec3 n{0.0f, 1.0f, 0.0f};
+                        if (normBase) {
+                            const auto* np = reinterpret_cast<const float*>(normBase + v * normStride);
+                            n = {np[0], np[1], np[2]};
+                        }
+                        auto encN = Vertex::octEncode(n);
+                        vert.normalOct[0] = encN[0];
+                        vert.normalOct[1] = encN[1];
+                        glm::vec2 uv{0.0f, 0.0f};
+                        if (uvBase) {
+                            const auto* up = reinterpret_cast<const float*>(uvBase + v * uvStride);
+                            uv = {up[0], up[1]};
+                        }
+                        auto encUv = Vertex::halfEncode(uv);
+                        vert.uvHalf[0] = encUv[0];
+                        vert.uvHalf[1] = encUv[1];
+                        glm::vec3 tan{1.0f, 0.0f, 0.0f};
+                        if (tanBase) {
+                            const auto* tp = reinterpret_cast<const float*>(tanBase + v * tanStride);
+                            tan = {tp[0], tp[1], tp[2]};
+                        }
+                        auto encT = Vertex::octEncode(tan);
+                        vert.tangentOct[0] = encT[0];
+                        vert.tangentOct[1] = encT[1];
+                        vertices[v] = vert;
+                    }
+                    std::vector<uint32_t> indices;
+                    uint32_t indexCount = 0;
+                    bool hasIndices = false;
+                    if (prim->indices) {
+                        const auto* indexAccessor = prim->indices;
+                        indexCount = static_cast<uint32_t>(indexAccessor->count);
+                        indices.resize(indexAccessor->count);
+                        const uint8_t* indexData =
+                            static_cast<const uint8_t*>(indexAccessor->buffer_view->buffer->data) +
+                            indexAccessor->buffer_view->offset + indexAccessor->offset;
+                        for (cgltf_size idx = 0; idx < indexAccessor->count; idx++) {
+                            switch (indexAccessor->component_type) {
+                                case cgltf_component_type_r_16u:
+                                    indices[idx] = reinterpret_cast<const uint16_t*>(indexData)[idx];
+                                    break;
+                                case cgltf_component_type_r_32u:
+                                    indices[idx] = reinterpret_cast<const uint32_t*>(indexData)[idx];
+                                    break;
+                                case cgltf_component_type_r_8u:
+                                    indices[idx] = indexData[idx];
+                                    break;
+                                default:
+                                    indices[idx] = static_cast<uint32_t>(idx);
+                                    break;
+                            }
+                        }
+                        hasIndices = true;
+                    } else {
+                        indexCount = static_cast<uint32_t>(vertexCount);
+                    }
+                    glm::vec3 bmin{FLT_MAX}, bmax{-FLT_MAX};
+                    for (auto& vtx : vertices) {
+                        bmin = glm::min(bmin, vtx.position);
+                        bmax = glm::max(bmax, vtx.position);
+                    }
+                    if (!vertices.empty() && !indices.empty()) {
+                        size_t vertexCountOpt = vertices.size();
+                        size_t indexCountOpt = indices.size();
+                        std::vector<uint32_t> remapTable(vertexCountOpt);
+                        size_t uniqueVertices =
+                            meshopt_generateVertexRemap(remapTable.data(), indices.data(), indexCountOpt,
+                                                        vertices.data(), vertexCountOpt, sizeof(Vertex));
+                        std::vector<Vertex> optVertices(uniqueVertices);
+                        std::vector<uint32_t> optIndices(indexCountOpt);
+                        meshopt_remapVertexBuffer(optVertices.data(), vertices.data(), vertexCountOpt, sizeof(Vertex),
+                                                  remapTable.data());
+                        meshopt_remapIndexBuffer(optIndices.data(), indices.data(), indexCountOpt, remapTable.data());
+                        meshopt_optimizeVertexCache(optIndices.data(), optIndices.data(), indexCountOpt,
+                                                    optVertices.size());
+                        meshopt_optimizeOverdraw(optIndices.data(), optIndices.data(), indexCountOpt,
+                                                 reinterpret_cast<const float*>(&optVertices[0].position),
+                                                 optVertices.size(), sizeof(Vertex), 1.05f);
+                        meshopt_optimizeVertexFetch(optVertices.data(), optIndices.data(), indexCountOpt,
+                                                    optVertices.data(), optVertices.size(), sizeof(Vertex));
+                        vertices = std::move(optVertices);
+                        indices = std::move(optIndices);
+                    }
+                    res.vertices = std::move(vertices);
+                    res.indices = std::move(indices);
+                    res.bmin = bmin;
+                    res.bmax = bmax;
+                    res.indexCount = indexCount;
+                    res.hasIndices = hasIndices;
+                    res.valid = true;
+                    meshResults[i][j] = std::move(res);
+                }));
             }
+        }
+        for (auto& f : futs)
+            f.get();
+    }
 
+    for (cgltf_size i = 0; i < data->meshes_count; i++) {
+        MeshData meshData;
+        for (size_t j = 0; j < meshResults[i].size(); j++) {
+            auto& res = meshResults[i][j];
+            if (!res.valid)
+                continue;
+            MeshPrimitive meshPrim{};
+            meshPrim.vertexBuffer = bufferManager.createVertexBuffer(res.vertices);
+            meshPrim.materialIndex = res.materialIndex;
+            meshPrim.aabbMin = res.bmin;
+            meshPrim.aabbMax = res.bmax;
+            meshPrim.hasBounds = true;
+            if (res.hasIndices) {
+                meshPrim.indexCount = res.indexCount;
+                meshPrim.indexBuffer = bufferManager.createIndexBuffer(res.indices);
+            } else {
+                meshPrim.indexCount = res.indexCount;
+            }
             meshData.primitives.push_back(meshPrim);
         }
-
         m_meshes.push_back(std::move(meshData));
     }
 
@@ -370,9 +471,11 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         }
     }
 
+    m_materialManager = &matManager;
     for (uint32_t rootIdx : newRootNodes) {
         traverseNode(rootIdx, glm::mat4(1.0f));
     }
+    updateRenderObjects(&matManager);
 
     std::println("Onora: loaded scene from {} ({} nodes, {} meshes, {} materials)", path, m_nodes.size(),
                  m_meshes.size(), data->materials_count);
@@ -418,19 +521,24 @@ auto Scene::instantiate(const std::vector<uint32_t>& protoRoots, const glm::mat4
         m_rootNodes.push_back(newRoot);
         traverseNode(newRoot, glm::mat4(1.0f));
     }
+    updateRenderObjects(m_materialManager);
 }
 
 auto Scene::computeWorldTransforms() -> void {
     for (uint32_t rootIdx : m_rootNodes) {
         traverseNode(rootIdx, glm::mat4(1.0f));
     }
+    updateRenderObjects(m_materialManager);
 }
 
-auto Scene::flattenToRenderObjects() const -> std::vector<RenderObject> {
-    std::vector<RenderObject> objects;
+auto Scene::updateRenderObjects(const MaterialManager* matManager) -> void {
+    if (matManager) {
+        m_materialManager = matManager;
+    }
+    m_renderObjects.clear();
 
     for (const auto& node : m_nodes) {
-        if (node.meshIndex < 0) {
+        if (node.meshIndex < 0 || static_cast<size_t>(node.meshIndex) >= m_meshes.size()) {
             continue;
         }
 
@@ -440,11 +548,26 @@ auto Scene::flattenToRenderObjects() const -> std::vector<RenderObject> {
             obj.mesh = const_cast<MeshPrimitive*>(&prim);
             obj.transform = node.worldTransform;
             obj.material = prim.materialIndex;
-            objects.push_back(obj);
+
+            uint64_t isBlend = 0;
+            if (m_materialManager) {
+                isBlend = (m_materialManager->getAlphaMode(obj.material) == AlphaMode::BLEND) ? 1ULL : 0ULL;
+            }
+            uint64_t matKey = static_cast<uint64_t>(obj.material & 0x7FFFFFFF);
+            uint64_t meshKey =
+                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(obj.mesh->vertexBuffer.buffer) & 0xFFFFFFFF);
+            obj.sortKey = (isBlend << 63) | (matKey << 32) | meshKey;
+
+            m_renderObjects.push_back(obj);
         }
     }
 
-    return objects;
+    std::sort(m_renderObjects.begin(), m_renderObjects.end(),
+              [](const RenderObject& a, const RenderObject& b) { return a.sortKey < b.sortKey; });
+}
+
+auto Scene::flattenToRenderObjects() const -> const std::vector<RenderObject>& {
+    return m_renderObjects;
 }
 
 auto Scene::destroy(BufferManager& bufferManager) -> void {
@@ -457,5 +580,6 @@ auto Scene::destroy(BufferManager& bufferManager) -> void {
     m_nodes.clear();
     m_meshes.clear();
     m_rootNodes.clear();
-    m_textureIndices.clear();
+    m_renderObjects.clear();
+    m_materialManager = nullptr;
 }

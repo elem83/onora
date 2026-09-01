@@ -104,15 +104,24 @@ struct MaterialGpuData {
 [[vk::binding(0, 2)]]
 StructuredBuffer<MaterialGpuData> materialBuffer;
 
+float3 octDecode(float2 e) {
+    float3 v = float3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        v.xy = float2((1.0 - abs(v.y)) * (v.x >= 0.0 ? 1.0 : -1.0),
+                      (1.0 - abs(v.x)) * (v.y >= 0.0 ? 1.0 : -1.0));
+    }
+    return normalize(v);
+}
+
 struct MeshVertexInput {
     [[vk::location(0)]]
     float3 position : POSITION;
     [[vk::location(1)]]
-    float3 normal : NORMAL;
+    float2 normalOct : NORMAL;
     [[vk::location(2)]]
     float2 uv : TEXCOORD0;
     [[vk::location(3)]]
-    float4 tangent : TANGENT;
+    float2 tangentOct : TANGENT;
 };
 
 struct MeshVertexOutput {
@@ -126,14 +135,14 @@ struct MeshVertexOutput {
     float4 worldTangent : TEXCOORD3;
     [[vk::location(4)]]
     float4 shadowCoord : TEXCOORD4;
-    precise float4 position : SV_Position;
+    float4 position : SV_Position;
 };
 
 [shader("vertex")]
 MeshVertexOutput meshVertex(MeshVertexInput input) {
     MeshVertexOutput output;
 
-    precise float4 worldPosition = mul(pushConstants.model, float4(input.position, 1.0));
+    float4 worldPosition = mul(pushConstants.model, float4(input.position, 1.0));
     output.worldPosition = worldPosition.xyz;
 
     float3x3 normalMatrix = float3x3(
@@ -142,11 +151,13 @@ MeshVertexOutput meshVertex(MeshVertexInput input) {
         pushConstants.model[2].xyz
     );
 
-    output.worldNormal = normalize(mul(normalMatrix, input.normal));
-    output.worldTangent = float4(normalize(mul(normalMatrix, input.tangent.xyz)), input.tangent.w);
+    float3 decodedNormal = octDecode(input.normalOct);
+    float3 decodedTangent = octDecode(input.tangentOct);
+    output.worldNormal = normalize(mul(normalMatrix, decodedNormal));
+    output.worldTangent = float4(normalize(mul(normalMatrix, decodedTangent)), 1.0);
     output.uv = input.uv;
 
-    precise float4 clipPos = mul(camera.projection, mul(camera.view, worldPosition));
+    float4 clipPos = mul(camera.projection, mul(camera.view, worldPosition));
     output.position = clipPos;
     output.shadowCoord = mul(camera.lightViewProj, worldPosition);
 
@@ -208,38 +219,10 @@ float3 fresnelSchlickRoughness(float cosTheta, float3 F0, float roughness) {
                 pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
-float interleavedGradientNoise(float2 position) {
-    float3 magic = float3(0.06711056, 0.00583715, 52.9829189);
-    return fract(magic.z * fract(dot(position, magic.xy)));
-}
-
-float sampleShadowIGN(float2 uv, float ndcZ, float NdotL, float2 screenPos, float bias) {
+float sampleShadowFast(float2 uv, float ndcZ, float NdotL, float bias) {
     bias = max(bias * (1.0 - NdotL), bias * 0.1);
-    float2 texel = 1.0 / float2(2048.0, 2048.0);
-    float ign = interleavedGradientNoise(screenPos);
-    float angle = ign * 2.0 * PI;
-    float s = sin(angle);
-    float c_ = cos(angle);
-    float2x2 rot = float2x2(c_, -s, s, c_);
-    float filterRadius = 3.6;
-    float2 poisson[16] = {
-        float2(-0.94201624, -0.39906216), float2(0.94558609, -0.76878825),
-        float2(-0.09418410, -0.92938870), float2(0.34495938, 0.29387760),
-        float2(-0.91588548, 0.45771432), float2(-0.81544232, -0.87912464),
-        float2(-0.38277543, 0.27676845), float2(0.97484398, 0.75648379),
-        float2(0.44323325, -0.97511554), float2(0.53742981, -0.47373420),
-        float2(-0.26496911, -0.41893023), float2(0.79197514, 0.19090188),
-        float2(-0.24188840, 0.99706507), float2(-0.81409955, 0.91437590),
-        float2(0.19984126, 0.78641367), float2(0.14383161, -0.14100790)
-    };
-    float occ = 0.0;
-    for (int i = 0; i < 16; ++i) {
-        float2 off = mul(rot, poisson[i]) * texel * filterRadius;
-        float2 suv = uv + off;
-        float d = shadowMap.SampleLevel(suv, 0).r;
-        occ += (ndcZ - bias) <= d ? 1.0 : 0.0;
-    }
-    return occ / 16.0;
+    float ref = ndcZ - bias;
+    return shadowMap.SampleCmpLevelZero(uv, ref);
 }
 
 float3 ACESFilm(float3 x) {
@@ -265,10 +248,13 @@ MeshFragmentOutput meshFragment(MeshFragmentInput input) {
     roughness = clamp(roughness, c_MinRoughness, 1.0);
     metallic = clamp(metallic, 0.0, 1.0);
 
-    float transmissionTexSample = transmissionTex.Sample(input.uv).r;
-    float transmission = material.transmissionFactor * transmissionTexSample;
-    transmission *= lerp(1.0, 1.0 - roughness, step(0.01, material.transmissionFactor));
-    baseColor.a *= (1.0 - transmission);
+    float transmission = 0.0;
+    if (material.transmissionFactor > 0.01) {
+        float transmissionTexSample = transmissionTex.Sample(input.uv).r;
+        transmission = material.transmissionFactor * transmissionTexSample;
+        transmission *= lerp(1.0, 1.0 - roughness, 1.0);
+        baseColor.a *= (1.0 - transmission);
+    }
 
     float ao = occlusionTex.Sample(input.uv).r;
     ao = lerp(1.0, ao, material.pbrFactors.w);
@@ -304,9 +290,33 @@ MeshFragmentOutput meshFragment(MeshFragmentInput input) {
     uint tileCount = tileLightCount.Load(tileIndex);
 
     LightData ld = lightBuffer.Load(0);
+    bool useTiled = ld.lightCount > 8;
+    if (!useTiled) tileCount = min(ld.lightCount, 64u);
+
+    float cachedDirShadow = 1.0;
+    bool cachedDirShadowComputed = false;
+    float3 cachedLdir = float3(0,0,0);
+    float cachedNdotLdir = 0.0;
+    if (camera.shadowParams.x > 0.5) {
+        for (uint si = 0u; si < min(ld.lightCount, 64u); ++si) {
+            if (ld.lights[si].positionAndType.w == 0.0) { cachedLdir = normalize(-ld.lights[si].directionAndRange.xyz); break; }
+        }
+        if (length(cachedLdir) > 0.0) {
+            cachedNdotLdir = max(dot(N, cachedLdir), 0.0);
+            float4 sc = input.shadowCoord;
+            float3 ndc = sc.xyz / sc.w;
+            if (ndc.z >= 0.0 && ndc.z <= 1.0) {
+                float2 uv = ndc.xy * 0.5 + 0.5;
+                if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+                    cachedDirShadow = sampleShadowFast(uv, ndc.z, cachedNdotLdir, camera.shadowParams.y);
+                    cachedDirShadowComputed = true;
+                }
+            }
+        }
+    }
 
     for (uint i = 0u; i < tileCount; i++) {
-        uint lightIdx = tileLightIndices.Load(tileIndex * MAX_LIGHTS_PER_TILE + i);
+        uint lightIdx = useTiled ? tileLightIndices.Load(tileIndex * MAX_LIGHTS_PER_TILE + i) : i;
         LightGpu light = ld.lights[lightIdx];
         float3 L;
         float attenuation;
@@ -329,12 +339,16 @@ MeshFragmentOutput meshFragment(MeshFragmentInput input) {
         float NdotL = max(dot(N, L), 0.0);
         float shadow = 1.0;
         if (camera.shadowParams.x > 0.5 && light.positionAndType.w == 0.0 && NdotL > 0.0) {
-            float4 sc = input.shadowCoord;
-            float3 ndc = sc.xyz / sc.w;
-            if (ndc.z >= 0.0 && ndc.z <= 1.0) {
-                float2 uv = ndc.xy * 0.5 + 0.5;
-                if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
-                    shadow = sampleShadowIGN(uv, ndc.z, NdotL, input.position.xy, camera.shadowParams.y);
+            if (cachedDirShadowComputed) {
+                shadow = cachedDirShadow;
+            } else {
+                float4 sc = input.shadowCoord;
+                float3 ndc = sc.xyz / sc.w;
+                if (ndc.z >= 0.0 && ndc.z <= 1.0) {
+                    float2 uv = ndc.xy * 0.5 + 0.5;
+                    if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+                        shadow = sampleShadowFast(uv, ndc.z, NdotL, camera.shadowParams.y);
+                    }
                 }
             }
         }
@@ -367,26 +381,7 @@ MeshFragmentOutput meshFragment(MeshFragmentInput input) {
     float3 specularIBL = prefilteredColor * (specularColor * brdf.x + brdf.y);
 
     float3 ambient = diffuseIBL * ao + specularIBL;
-    float dirShadow = 1.0;
-    if (camera.shadowParams.x > 0.5) {
-        float3 Ldir = float3(0,0,0);
-        bool found = false;
-        for (uint si = 0u; si < min(ld.lightCount, 64u); ++si) {
-            if (ld.lights[si].positionAndType.w == 0.0) { Ldir = normalize(-ld.lights[si].directionAndRange.xyz); found = true; break; }
-        }
-        if (found) {
-            float NdotLdir = max(dot(N, Ldir), 0.0);
-            float4 sc = input.shadowCoord;
-            float3 ndc = sc.xyz / sc.w;
-            if (ndc.z >= 0.0 && ndc.z <= 1.0) {
-                float2 uv = ndc.xy * 0.5 + 0.5;
-                if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
-                    dirShadow = sampleShadowIGN(uv, ndc.z, NdotLdir, input.position.xy, camera.shadowParams.y);
-                }
-            }
-        }
-    }
-    ambient *= lerp(0.4, 1.0, dirShadow);
+    ambient *= lerp(0.4, 1.0, cachedDirShadow);
 
     float3 color = Lo + ambient + emissive;
 

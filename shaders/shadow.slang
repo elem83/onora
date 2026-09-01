@@ -29,11 +29,11 @@ struct ShadowVertexInput {
     [[vk::location(0)]]
     float3 position : POSITION;
     [[vk::location(1)]]
-    float3 normal : NORMAL;
+    float2 normalOct : NORMAL;
     [[vk::location(2)]]
     float2 uv : TEXCOORD0;
     [[vk::location(3)]]
-    float4 tangent : TANGENT;
+    float2 tangentOct : TANGENT;
 };
 
 struct ShadowVertexOutput {

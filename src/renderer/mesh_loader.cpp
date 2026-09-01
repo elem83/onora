@@ -121,27 +121,34 @@ auto MeshLoader::loadGLB(const std::string& path) -> std::optional<MeshData> {
 
             std::vector<Vertex> vertices(vertexCount);
             for (cgltf_size v = 0; v < vertexCount; v++) {
-                auto& vert = vertices[v];
+                Vertex vert{};
                 const auto* pp = reinterpret_cast<const float*>(posBase + v * posStride);
                 vert.position = {pp[0], pp[1], pp[2]};
+                glm::vec3 n{0.0f, 1.0f, 0.0f};
                 if (normBase) {
                     const auto* np = reinterpret_cast<const float*>(normBase + v * normStride);
-                    vert.normal = {np[0], np[1], np[2]};
-                } else {
-                    vert.normal = {0.0f, 1.0f, 0.0f};
+                    n = {np[0], np[1], np[2]};
                 }
+                auto encN = Vertex::octEncode(n);
+                vert.normalOct[0] = encN[0];
+                vert.normalOct[1] = encN[1];
+                glm::vec2 uv{0.0f, 0.0f};
                 if (uvBase) {
                     const auto* up = reinterpret_cast<const float*>(uvBase + v * uvStride);
-                    vert.uv = {up[0], up[1]};
-                } else {
-                    vert.uv = {0.0f, 0.0f};
+                    uv = {up[0], up[1]};
                 }
+                auto encUv = Vertex::halfEncode(uv);
+                vert.uvHalf[0] = encUv[0];
+                vert.uvHalf[1] = encUv[1];
+                glm::vec3 tan{1.0f, 0.0f, 0.0f};
                 if (tanBase) {
                     const auto* tp = reinterpret_cast<const float*>(tanBase + v * tanStride);
-                    vert.tangent = {tp[0], tp[1], tp[2], tp[3]};
-                } else {
-                    vert.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
+                    tan = {tp[0], tp[1], tp[2]};
                 }
+                auto encT = Vertex::octEncode(tan);
+                vert.tangentOct[0] = encT[0];
+                vert.tangentOct[1] = encT[1];
+                vertices[v] = vert;
             }
 
             std::vector<uint32_t> indices;

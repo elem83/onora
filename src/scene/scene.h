@@ -26,6 +26,7 @@ struct RenderObject {
     MeshPrimitive* mesh = nullptr;
     glm::mat4 transform = glm::mat4(1.0f);
     MaterialHandle material = 0;
+    uint64_t sortKey = 0;
 };
 
 class Scene {
@@ -33,7 +34,11 @@ class Scene {
     auto loadGLB(const std::string& path, BufferManager& bufferManager, TextureManager& texManager,
                  MaterialManager& matManager, VkCommandBuffer cmd) -> bool;
     auto computeWorldTransforms() -> void;
-    [[nodiscard]] auto flattenToRenderObjects() const -> std::vector<RenderObject>;
+    [[nodiscard]] auto flattenToRenderObjects() const -> const std::vector<RenderObject>&;
+    [[nodiscard]] auto getRenderObjects() const -> const std::vector<RenderObject>& {
+        return m_renderObjects;
+    }
+    auto updateRenderObjects(const MaterialManager* matManager = nullptr) -> void;
     auto destroy(BufferManager& bufferManager) -> void;
 
     [[nodiscard]] auto getNodes() const -> const std::vector<SceneNode>& {
@@ -60,4 +65,6 @@ class Scene {
     std::vector<uint32_t> m_rootNodes;
     std::vector<uint32_t> m_textureIndices;
     std::vector<cgltf_data*> m_cgltfData;
+    std::vector<RenderObject> m_renderObjects;
+    const MaterialManager* m_materialManager = nullptr;
 };
