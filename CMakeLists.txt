@@ -114,6 +114,7 @@ file(MAKE_DIRECTORY ${SHADER_OUT_DIR}/ffx)
 set(SHADER_DEFS
     mesh.slang vertex meshVertex mesh_vert
     mesh.slang fragment meshFragment mesh_frag
+    shadow.slang vertex shadowVertex shadow_vert
     skybox.slang vertex skyboxVertex skybox_vert
     skybox.slang fragment skyboxFragment skybox_frag
     light_cull.slang compute cullLights light_cull
@@ -199,6 +200,6 @@ target_include_directories(onora PRIVATE
     ${stb_SOURCE_DIR}
     ${FFX_INCLUDE}
 )
-target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"")
+target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"" GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui)
 add_dependencies(onora shaders)

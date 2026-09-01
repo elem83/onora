@@ -122,6 +122,10 @@ class Renderer {
     auto destroyHdrResources() -> void;
     auto createPostProcessImages() -> bool;
     auto destroyPostProcessImages() -> void;
+    auto createShadowResources() -> bool;
+    auto destroyShadowResources() -> void;
+    auto createShadowPipeline() -> bool;
+    auto renderShadowMap(VkCommandBuffer cmd, const std::vector<RenderObject>& objects) -> void;
 
     VkInstance m_instance = VK_NULL_HANDLE;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
@@ -228,4 +232,16 @@ class Renderer {
 
     PostProcess m_postProcess;
     PostProcessSettings m_ppSettings{};
+
+    static constexpr uint32_t SHADOW_MAP_SIZE = 2048;
+    VkImage m_shadowImage = VK_NULL_HANDLE;
+    VkImageView m_shadowView = VK_NULL_HANDLE;
+    VmaAllocation m_shadowAlloc = VK_NULL_HANDLE;
+    VkSampler m_shadowSampler = VK_NULL_HANDLE;
+    VkFormat m_shadowFormat = VK_FORMAT_D32_SFLOAT;
+    VkImageLayout m_shadowLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkPipelineLayout m_shadowPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline m_shadowPipeline = VK_NULL_HANDLE;
+    bool m_enableShadows = true;
+    float m_shadowBias = 0.001f;
 };

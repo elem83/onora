@@ -42,6 +42,9 @@ struct CameraData {
     glm::mat4 view;
     glm::mat4 projection;
     glm::vec4 position;
+    glm::mat4 lightViewProj = glm::mat4(1.0f);
+    glm::vec4 lightDir = glm::vec4(0.0f);
+    glm::vec4 shadowParams = glm::vec4(1.0f, 0.005f, 0.0f, 0.0f);
 };
 
 class BufferManager {
