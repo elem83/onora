@@ -174,7 +174,6 @@ set(SHADER_DEFS
     skybox.slang vertex skyboxVertex skybox_vert
     skybox.slang fragment skyboxFragment skybox_frag
     light_cull.slang compute cullLights light_cull
-    cull_objects.slang compute cullObjects cull_objects
     equirect_to_cubemap.slang compute equiretToCubemap equirect_to_cubemap
     irradiance_convolution.slang compute irradianceConv irradiance_convolution
     prefilter_env.slang compute prefilterEnv prefilter_env

@@ -289,17 +289,5 @@ class Renderer {
     glm::vec4 m_prevLightDir{0.0f};
     uint32_t m_prevShadowObjectsCount = 0;
 
-    VkPipelineLayout m_objectCullLayout = VK_NULL_HANDLE;
-    VkPipeline m_objectCullPipeline = VK_NULL_HANDLE;
-    VkDescriptorSetLayout m_objectCullDescLayout = VK_NULL_HANDLE;
-    VkDescriptorSet m_objectCullDescSet = VK_NULL_HANDLE;
-    GpuBuffer m_objectDataBuffer{};
-    GpuBuffer m_visibleCountBuffer{};
-    GpuBuffer m_visibleIndicesBuffer{};
-    GpuBuffer m_indirectBuffer{};
-    bool m_gpuCullingEnabled = false;
-    auto createObjectCullPipeline() -> bool;
-    auto dispatchObjectCulling(VkCommandBuffer cmd, const glm::mat4& viewProj, uint32_t count) -> void;
-
     FrameProfiler m_profiler;
 };

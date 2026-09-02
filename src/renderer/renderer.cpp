@@ -254,7 +254,6 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     if (!createLightCullPipeline()) {
         return false;
     }
-    createObjectCullPipeline();
     createSkyboxPipeline();
     if (!m_postProcess.init(m_device, m_physicalDevice, m_vmaAllocator.get())) {
         std::println(stderr, "Onora: FFX postprocess init failed");
@@ -1693,87 +1692,6 @@ auto Renderer::dispatchLightCulling(VkCommandBuffer cmd) -> void {
     vkCmdDispatch(cmd, tilesX, tilesY, 1);
 }
 
-auto Renderer::createObjectCullPipeline() -> bool {
-    auto code = loadSpv(SHADER_DIR "/cull_objects.spv");
-    if (code.empty()) {
-        std::println(stderr, "Onora: cull_objects spv missing, GPU culling disabled");
-        return false;
-    }
-    VkShaderModule mod = VK_NULL_HANDLE;
-    VkShaderModuleCreateInfo ci{};
-    ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    ci.codeSize = code.size() * sizeof(uint32_t);
-    ci.pCode = code.data();
-    if (vkCreateShaderModule(m_device, &ci, nullptr, &mod) != VK_SUCCESS)
-        return false;
-    VkDescriptorSetLayoutBinding bindings[3]{};
-    bindings[0].binding = 0;
-    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[0].descriptorCount = 1;
-    bindings[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    bindings[1].binding = 1;
-    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[1].descriptorCount = 1;
-    bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    bindings[2].binding = 2;
-    bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[2].descriptorCount = 1;
-    bindings[2].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    VkDescriptorSetLayoutCreateInfo li{};
-    li.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    li.bindingCount = 3;
-    li.pBindings = bindings;
-    vkCreateDescriptorSetLayout(m_device, &li, nullptr, &m_objectCullDescLayout);
-    VkPushConstantRange pc{};
-    pc.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    pc.offset = 0;
-    pc.size = 80;
-    VkPipelineLayoutCreateInfo pli{};
-    pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pli.setLayoutCount = 1;
-    pli.pSetLayouts = &m_objectCullDescLayout;
-    pli.pushConstantRangeCount = 1;
-    pli.pPushConstantRanges = &pc;
-    vkCreatePipelineLayout(m_device, &pli, nullptr, &m_objectCullLayout);
-    VkPipelineShaderStageCreateInfo stage{};
-    stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    stage.module = mod;
-    stage.pName = "main";
-    VkComputePipelineCreateInfo cpi{};
-    cpi.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-    cpi.stage = stage;
-    cpi.layout = m_objectCullLayout;
-    vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &cpi, nullptr, &m_objectCullPipeline);
-    vkDestroyShaderModule(m_device, mod, nullptr);
-    m_gpuCullingEnabled = m_objectCullPipeline != VK_NULL_HANDLE;
-    if (m_gpuCullingEnabled)
-        std::println("Onora: GPU object culling ready (indirect needs unified buffer)");
-    return m_gpuCullingEnabled;
-}
-auto Renderer::dispatchObjectCulling(VkCommandBuffer cmd, const glm::mat4& viewProj, uint32_t count) -> void {
-    if (!m_gpuCullingEnabled || !m_objectCullPipeline)
-        return;
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_objectCullPipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_objectCullLayout, 0, 1, &m_objectCullDescSet, 0,
-                            nullptr);
-    struct Push {
-        float viewProj[16];
-        uint32_t count;
-        uint32_t pad[3];
-    } push{};
-    memcpy(push.viewProj, &viewProj, 64);
-    push.count = count;
-    vkCmdPushConstants(cmd, m_objectCullLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-    vkCmdDispatch(cmd, (count + 63) / 64, 1, 1);
-    VkMemoryBarrier bar{};
-    bar.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    bar.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    bar.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                         VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, 0, 1, &bar, 0,
-                         nullptr, 0, nullptr);
-}
 auto Renderer::createQueryPool() -> void {
     VkQueryPoolCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
@@ -3128,12 +3046,6 @@ auto Renderer::shutdown() -> void {
     if (m_lightCullPipelineLayout) {
         vkDestroyPipelineLayout(m_device, m_lightCullPipelineLayout, nullptr);
     }
-    if (m_objectCullPipeline)
-        vkDestroyPipeline(m_device, m_objectCullPipeline, nullptr);
-    if (m_objectCullLayout)
-        vkDestroyPipelineLayout(m_device, m_objectCullLayout, nullptr);
-    if (m_objectCullDescLayout)
-        vkDestroyDescriptorSetLayout(m_device, m_objectCullDescLayout, nullptr);
     if (m_computeFence)
         vkDestroyFence(m_device, m_computeFence, nullptr);
     if (m_computeSemaphore)
