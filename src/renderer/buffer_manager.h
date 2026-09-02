@@ -31,8 +31,8 @@ struct Vertex {
             x = (1.0f - std::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
             y = (1.0f - std::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
         }
-        int16_t ix = static_cast<int16_t>(std::round(glm::clamp(x, -1.0f, 1.0f) * 32767.0f));
-        int16_t iy = static_cast<int16_t>(std::round(glm::clamp(y, -1.0f, 1.0f) * 32767.0f));
+        auto ix = static_cast<int16_t>(std::round(glm::clamp(x, -1.0f, 1.0f) * 32767.0f));
+        auto iy = static_cast<int16_t>(std::round(glm::clamp(y, -1.0f, 1.0f) * 32767.0f));
         return {ix, iy};
     }
     static auto halfEncode(glm::vec2 v) -> std::array<uint16_t, 2> {

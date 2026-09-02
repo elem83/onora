@@ -7,7 +7,7 @@
 
 static constexpr uint32_t MAX_LIGHTS = 64;
 
-enum class LightType : uint32_t { DIRECTIONAL = 0, POINT = 1 };
+enum class LightType : std::uint8_t { DIRECTIONAL = 0, POINT = 1 };
 
 struct alignas(16) LightGpu {
     glm::vec4 positionAndType;    // xyz = position (point) or direction (dir), w = type

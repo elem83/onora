@@ -16,8 +16,9 @@ struct StageTiming {
     uint64_t count = 0;
 
     void record(double ms) {
-        if (ms <= 0.0)
+        if (ms <= 0.0) {
             return;
+        }
         totalMs += ms;
         minMs = std::min(minMs, ms);
         maxMs = std::max(maxMs, ms);
@@ -46,7 +47,7 @@ class FrameProfiler {
    public:
     static constexpr uint32_t GPU_QUERY_COUNT = 12;
 
-    enum GpuStageIndex : uint32_t {
+    enum GpuStageIndex : std::uint8_t {
         GPU_STAGE_TOTAL = 0,
         GPU_STAGE_SHADOW = 1,
         GPU_STAGE_PREPASS = 2,
@@ -56,38 +57,37 @@ class FrameProfiler {
         GPU_STAGE_COUNT = 6
     };
 
-    StageTiming cpuFenceWait{"GPU Sync / Fence Wait"};
-    StageTiming cpuInputPoll{"Window Events & Input"};
-    StageTiming cpuCameraUpdate{"Camera Update"};
-    StageTiming cpuCulling{"Frustum Culling"};
-    StageTiming cpuBufferUpload{"UBO / SSBO Upload"};
-    StageTiming cpuShadowRecord{"Shadow Pass Record"};
-    StageTiming cpuPrepassRecord{"Depth Prepass Record"};
-    StageTiming cpuLightCullRecord{"Light Cull Record"};
-    StageTiming cpuForwardRecord{"Forward Pass Record"};
-    StageTiming cpuPostProcessRecord{"Post-Process Record"};
-    StageTiming cpuImguiRecord{"ImGui Record"};
-    StageTiming cpuQueueSubmit{"Queue Submit"};
-    StageTiming cpuPresent{"Swapchain Present"};
-    StageTiming cpuTotalFrame{"Total CPU Frame Time"};
+    StageTiming cpuFenceWait{.name = "GPU Sync / Fence Wait"};
+    StageTiming cpuInputPoll{.name = "Window Events & Input"};
+    StageTiming cpuCameraUpdate{.name = "Camera Update"};
+    StageTiming cpuCulling{.name = "Frustum Culling"};
+    StageTiming cpuBufferUpload{.name = "UBO / SSBO Upload"};
+    StageTiming cpuShadowRecord{.name = "Shadow Pass Record"};
+    StageTiming cpuPrepassRecord{.name = "Depth Prepass Record"};
+    StageTiming cpuLightCullRecord{.name = "Light Cull Record"};
+    StageTiming cpuForwardRecord{.name = "Forward Pass Record"};
+    StageTiming cpuPostProcessRecord{.name = "Post-Process Record"};
+    StageTiming cpuImguiRecord{.name = "ImGui Record"};
+    StageTiming cpuQueueSubmit{.name = "Queue Submit"};
+    StageTiming cpuPresent{.name = "Swapchain Present"};
+    StageTiming cpuTotalFrame{.name = "Total CPU Frame Time"};
 
-    StageTiming gpuShadowPass{"GPU Shadow Map Pass"};
-    StageTiming gpuDepthPrepass{"GPU Depth Prepass"};
-    StageTiming gpuLightCull{"GPU Light Culling"};
-    StageTiming gpuForwardPass{"GPU Main Forward Shading"};
-    StageTiming gpuPostProcess{"GPU Post-Processing"};
-    StageTiming gpuTotalFrame{"GPU Total Execution"};
+    StageTiming gpuShadowPass{.name = "GPU Shadow Map Pass"};
+    StageTiming gpuDepthPrepass{.name = "GPU Depth Prepass"};
+    StageTiming gpuLightCull{.name = "GPU Light Culling"};
+    StageTiming gpuForwardPass{.name = "GPU Main Forward Shading"};
+    StageTiming gpuPostProcess{.name = "GPU Post-Processing"};
+    StageTiming gpuTotalFrame{.name = "GPU Total Execution"};
 
     uint64_t totalFrames = 0;
     std::chrono::steady_clock::time_point sessionStartTime;
 
-    FrameProfiler() {
-        sessionStartTime = std::chrono::steady_clock::now();
-    }
+    FrameProfiler() = default;
 
     auto recordGpuStage(uint32_t stageIdx, double ms) -> void {
-        if (ms <= 0.0)
+        if (ms <= 0.0) {
             return;
+        }
         switch (stageIdx) {
             case GPU_STAGE_TOTAL:
                 gpuTotalFrame.record(ms);
@@ -133,9 +133,10 @@ class FrameProfiler {
         std::println("{:<32} {:>10} {:>10} {:>10} {:>10}", "Stage Name", "Avg (ms)", "Min (ms)", "Max (ms)", "Frame %");
         std::println("--------------------------------------------------------------------------------");
 
-        auto printCpuRow = [&](const StageTiming& st, bool indent = false) {
-            if (st.count == 0)
+        auto printCpuRow = [&](const StageTiming& st, bool indent = false) -> void {
+            if (st.count == 0) {
                 return;
+            }
             double avg = st.average();
             double pct = avgCpuTotal > 0.0 ? (avg / avgCpuTotal * 100.0) : 0.0;
             std::string label = indent ? ("  " + st.name) : st.name;
@@ -163,9 +164,10 @@ class FrameProfiler {
         std::println("{:<32} {:>10} {:>10} {:>10} {:>10}", "Stage Name", "Avg (ms)", "Min (ms)", "Max (ms)", "GPU %");
         std::println("--------------------------------------------------------------------------------");
 
-        auto printGpuRow = [&](const StageTiming& st) {
-            if (st.count == 0)
+        auto printGpuRow = [&](const StageTiming& st) -> void {
+            if (st.count == 0) {
                 return;
+            }
             double avg = st.average();
             double pct = avgGpuTotal > 0.0 ? (avg / avgGpuTotal * 100.0) : 0.0;
             std::println("{:<32} {:>10.3f} {:>10.3f} {:>10.3f} {:>9.1f}%", st.name, avg, st.minMs, st.maxMs, pct);

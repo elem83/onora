@@ -33,10 +33,10 @@ auto PhysicsWorld::init() -> bool {
     JPH_IF_ENABLE_ASSERTS(JPH::AssertFailed = joltAssert;)
     JPH::Factory::sInstance = new JPH::Factory();
     JPH::RegisterTypes();
-    m_tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(10 * 1024 * 1024);
+    m_tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(32 * 1024 * 1024);
     m_jobSystem = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
                                                              std::thread::hardware_concurrency() - 1);
-    m_system.Init(1024, 0, 4096, 1024, m_broadPhaseInterface, m_objectVsBroadPhaseFilter, m_objectLayerPairFilter);
+    m_system.Init(20000, 0, 65536, 20480, m_broadPhaseInterface, m_objectVsBroadPhaseFilter, m_objectLayerPairFilter);
     m_system.SetGravity(JPH::Vec3(0, -9.81f, 0));
     m_inited = true;
     std::println("PhysicsWorld: init ok");
@@ -84,6 +84,7 @@ auto PhysicsWorld::createBox(const glm::vec3& halfExtents, const glm::vec3& pos,
     bcs.mRestitution = restitution;
     bcs.mFriction = friction;
     bcs.mAllowSleeping = !isStatic;
+    bcs.mMotionQuality = JPH::EMotionQuality::Discrete;
     auto& bi = m_system.GetBodyInterface();
     JPH::Body* body = bi.CreateBody(bcs);
     bi.AddBody(body->GetID(), isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);

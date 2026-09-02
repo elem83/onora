@@ -31,10 +31,10 @@ static constexpr uint32_t NUM_LAYERS = 2;
 
 class BPLayerInterface final : public JPH::BroadPhaseLayerInterface {
    public:
-    auto GetNumBroadPhaseLayers() const -> uint32_t override {
+    [[nodiscard]] auto GetNumBroadPhaseLayers() const -> uint32_t override {
         return BroadPhaseLayers::NUM_LAYERS;
     }
-    auto GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const -> JPH::BroadPhaseLayer override {
+    [[nodiscard]] auto GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const -> JPH::BroadPhaseLayer override {
         return inLayer == Layers::NON_MOVING ? BroadPhaseLayers::NON_MOVING : BroadPhaseLayers::MOVING;
     }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
@@ -46,7 +46,7 @@ class BPLayerInterface final : public JPH::BroadPhaseLayerInterface {
 
 class ObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLayerFilter {
    public:
-    auto ShouldCollide(JPH::ObjectLayer inLayer1, JPH::BroadPhaseLayer inLayer2) const -> bool override {
+    [[nodiscard]] auto ShouldCollide(JPH::ObjectLayer inLayer1, JPH::BroadPhaseLayer inLayer2) const -> bool override {
         switch (inLayer1) {
             case Layers::NON_MOVING:
                 return inLayer2 == BroadPhaseLayers::MOVING;
@@ -60,7 +60,7 @@ class ObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLayerF
 
 class ObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter {
    public:
-    auto ShouldCollide(JPH::ObjectLayer inObject1, JPH::ObjectLayer inObject2) const -> bool override {
+    [[nodiscard]] auto ShouldCollide(JPH::ObjectLayer inObject1, JPH::ObjectLayer inObject2) const -> bool override {
         switch (inObject1) {
             case Layers::NON_MOVING:
                 return inObject2 == Layers::MOVING;
@@ -86,7 +86,7 @@ class PhysicsWorld {
     auto moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void;
     auto applyImpulse(JPH::BodyID id, const glm::vec3& impulse) -> void;
     auto rayCast(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> JPH::BodyID;
-    auto getBodyTransform(JPH::BodyID id) const -> glm::mat4;
+    [[nodiscard]] auto getBodyTransform(JPH::BodyID id) const -> glm::mat4;
 
     auto addSynced(JPH::BodyID id, glm::mat4* ptr) -> void;
 

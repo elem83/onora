@@ -663,7 +663,7 @@ auto buildPlane(const glm::vec2& he) -> std::pair<std::vector<Vertex>, std::vect
 
 auto Scene::addCube(BufferManager& bufferManager, MaterialManager& matManager, uint32_t textureIndex,
                     const glm::vec4& albedo, float metallic, float roughness, const glm::mat4& transform,
-                    const glm::vec3& halfExtents) -> uint32_t {
+                    const glm::vec3& halfExtents, bool update) -> uint32_t {
     auto [verts, idx] = buildCube(halfExtents);
     PbrMaterial mat{};
     mat.albedoTexture = textureIndex;
@@ -692,7 +692,50 @@ auto Scene::addCube(BufferManager& bufferManager, MaterialManager& matManager, u
     auto nodeIdx = static_cast<uint32_t>(m_nodes.size());
     m_nodes.push_back(std::move(node));
     m_rootNodes.push_back(nodeIdx);
-    updateRenderObjects(&matManager);
+    if (update) {
+        updateRenderObjects(&matManager);
+    }
+    return nodeIdx;
+}
+
+auto Scene::createSharedMaterial(MaterialManager& matManager, uint32_t textureIndex, const glm::vec4& albedo,
+                                 float metallic, float roughness) -> MaterialHandle {
+    PbrMaterial mat{};
+    mat.albedoTexture = textureIndex;
+    mat.albedoFactor = albedo;
+    mat.metallicFactor = metallic;
+    mat.roughnessFactor = roughness;
+    m_materialManager = &matManager;
+    return matManager.addMaterial(mat);
+}
+
+auto Scene::createSharedCubeMesh(BufferManager& bufferManager, MaterialHandle material, const glm::vec3& halfExtents)
+    -> uint32_t {
+    auto [verts, idx] = buildCube(halfExtents);
+    MeshData md;
+    MeshPrimitive prim{};
+    prim.vertexBuffer = bufferManager.createVertexBuffer(verts);
+    prim.indexBuffer = bufferManager.createIndexBuffer(idx);
+    prim.indexCount = static_cast<uint32_t>(idx.size());
+    prim.materialIndex = material;
+    prim.aabbMin = -halfExtents;
+    prim.aabbMax = halfExtents;
+    prim.hasBounds = true;
+    md.primitives.push_back(prim);
+    auto meshIdx = static_cast<uint32_t>(m_meshes.size());
+    m_meshes.push_back(std::move(md));
+    return meshIdx;
+}
+
+auto Scene::addCubeInstance(uint32_t meshIdx, const glm::mat4& transform) -> uint32_t {
+    SceneNode node{};
+    node.name = "cube";
+    node.localTransform = transform;
+    node.worldTransform = transform;
+    node.meshIndex = static_cast<int>(meshIdx);
+    auto nodeIdx = static_cast<uint32_t>(m_nodes.size());
+    m_nodes.push_back(std::move(node));
+    m_rootNodes.push_back(nodeIdx);
     return nodeIdx;
 }
 

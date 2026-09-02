@@ -12,7 +12,7 @@ static constexpr uint32_t MAX_BINDLESS_TEXTURES = 4096;
 
 using MaterialHandle = uint32_t;
 
-enum class AlphaMode : uint32_t { OPAQUE = 0, MASK = 1, BLEND = 2 };
+enum class AlphaMode : std::uint8_t { OPAQUE = 0, MASK = 1, BLEND = 2 };
 
 struct PbrMaterial {
     uint32_t albedoTexture = INVALID_TEXTURE_INDEX;

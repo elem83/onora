@@ -5,7 +5,24 @@ BUILD_DIR="build_o3"
 BIN="$BUILD_DIR/onora"
 
 configure() {
-  cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_CXX_COMPILER="${CXX:-clang++}" -DCMAKE_CXX_FLAGS="-O3" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  set -- -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_CXX_COMPILER="${CXX:-clang++}" -DCMAKE_CXX_FLAGS="-O3" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  if command -v ccache >/dev/null 2>&1; then
+    echo "[configure] ccache: enabled ($(command -v ccache))"
+    set -- "$@" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
+  else
+    echo "[configure] ccache: not found - disabled"
+  fi
+  if command -v mold >/dev/null 2>&1; then
+    if echo 'int main(){}' | "${CXX:-clang++}" -fuse-ld=mold -x c++ - -o /dev/null 2>/dev/null; then
+      echo "[configure] mold: enabled ($(command -v mold) -fuse-ld=mold)"
+      set -- "$@" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=mold" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=mold" -DCMAKE_MODULE_LINKER_FLAGS="-fuse-ld=mold"
+    else
+      echo "[configure] mold: found but -fuse-ld=mold not supported by ${CXX:-clang++}"
+    fi
+  else
+    echo "[configure] mold: not found - disabled"
+  fi
+  cmake "$@"
 }
 
 build() {
@@ -22,7 +39,7 @@ run() {
 
 lint() {
   [ -f "$BUILD_DIR/compile_commands.json" ] || configure
-  clang-tidy -p "$BUILD_DIR" --fix -header-filter='src/.*' src/**/*.cpp
+  clang-tidy -p "$BUILD_DIR" -header-filter='src/.*' src/**/*.cpp 2>&1 | grep -v "^/home/nafi/projects/onora/build_o3/_deps"
 }
 
 fomt() {

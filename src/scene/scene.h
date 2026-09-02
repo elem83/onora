@@ -37,7 +37,12 @@ class Scene {
 
     auto addCube(BufferManager& bufferManager, MaterialManager& matManager, uint32_t textureIndex,
                  const glm::vec4& albedo, float metallic, float roughness, const glm::mat4& transform,
-                 const glm::vec3& halfExtents = glm::vec3(0.5f)) -> uint32_t;
+                 const glm::vec3& halfExtents = glm::vec3(0.5f), bool updateRender = true) -> uint32_t;
+    auto createSharedMaterial(MaterialManager& matManager, uint32_t textureIndex, const glm::vec4& albedo,
+                              float metallic, float roughness) -> MaterialHandle;
+    auto createSharedCubeMesh(BufferManager& bufferManager, MaterialHandle material,
+                              const glm::vec3& halfExtents = glm::vec3(0.5f)) -> uint32_t;
+    auto addCubeInstance(uint32_t meshIdx, const glm::mat4& transform) -> uint32_t;
     auto addPlane(BufferManager& bufferManager, MaterialManager& matManager, uint32_t textureIndex,
                   const glm::vec4& albedo, float metallic, float roughness, const glm::mat4& transform,
                   const glm::vec2& halfExtents = glm::vec2(10.0f)) -> uint32_t;
