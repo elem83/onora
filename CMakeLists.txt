@@ -84,6 +84,22 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(imgui)
 
 FetchContent_Declare(
+    jolt
+    GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+    GIT_TAG        v5.1.0
+)
+set(ENABLE_OBJECT_STREAM OFF CACHE BOOL "" FORCE)
+set(USE_AVX OFF CACHE BOOL "" FORCE)
+set(USE_AVX2 OFF CACHE BOOL "" FORCE)
+FetchContent_GetProperties(jolt)
+if(NOT jolt_POPULATED)
+    FetchContent_Populate(jolt)
+    add_subdirectory(${jolt_SOURCE_DIR}/Build ${jolt_BINARY_DIR} EXCLUDE_FROM_ALL)
+    string(REPLACE "-Werror" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    string(REPLACE "-Werror" "" CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
+endif()
+
+FetchContent_Declare(
     fidelityfx
     GIT_REPOSITORY https://github.com/DethRaid/FidelityFX-SDK-Linux.git
     GIT_TAG        linux
@@ -194,6 +210,7 @@ add_executable(onora
     src/renderer/ibl.cpp
     src/renderer/postprocess.cpp
     src/scene/scene.cpp
+    src/physics/physics.cpp
 )
 
 target_include_directories(onora PRIVATE
@@ -203,5 +220,5 @@ target_include_directories(onora PRIVATE
     ${FFX_INCLUDE}
 )
 target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"" GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui Threads::Threads)
+target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui Threads::Threads Jolt)
 add_dependencies(onora shaders)

@@ -1,0 +1,140 @@
+#include "physics.h"
+
+#include <cstdarg>
+#include <cstdio>
+
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <glm/gtc/matrix_transform.hpp>
+#include <print>
+
+static auto joltTrace(const char* fmt, ...) -> void {
+    va_list args;
+    va_start(args, fmt);
+    vprintf(fmt, args);
+    va_end(args);
+}
+
+static auto joltAssert(const char* expr, const char* msg, const char* file, uint32_t line) -> bool {
+    std::println(stderr, "Jolt assert {}:{} {} {}", file, line, expr, msg ? msg : "");
+    return true;
+}
+
+PhysicsWorld::PhysicsWorld() = default;
+PhysicsWorld::~PhysicsWorld() {
+    shutdown();
+}
+
+auto PhysicsWorld::init() -> bool {
+    JPH::RegisterDefaultAllocator();
+    JPH::Trace = joltTrace;
+    JPH_IF_ENABLE_ASSERTS(JPH::AssertFailed = joltAssert;)
+    JPH::Factory::sInstance = new JPH::Factory();
+    JPH::RegisterTypes();
+    m_tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(10 * 1024 * 1024);
+    m_jobSystem = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
+                                                             std::thread::hardware_concurrency() - 1);
+    m_system.Init(1024, 0, 4096, 1024, m_broadPhaseInterface, m_objectVsBroadPhaseFilter, m_objectLayerPairFilter);
+    m_system.SetGravity(JPH::Vec3(0, -9.81f, 0));
+    m_inited = true;
+    std::println("PhysicsWorld: init ok");
+    return true;
+}
+
+auto PhysicsWorld::shutdown() -> void {
+    if (!m_inited)
+        return;
+    m_synced.clear();
+    m_jobSystem.reset();
+    m_tempAllocator.reset();
+    JPH::UnregisterTypes();
+    delete JPH::Factory::sInstance;
+    JPH::Factory::sInstance = nullptr;
+    m_inited = false;
+}
+
+auto PhysicsWorld::update(float dt) -> void {
+    constexpr int collisionSteps = 1;
+    m_system.Update(dt, collisionSteps, m_tempAllocator.get(), m_jobSystem.get());
+    auto& bi = m_system.GetBodyInterface();
+    for (auto& s : m_synced) {
+        if (!s.ptr)
+            continue;
+        JPH::Vec3 p = bi.GetCenterOfMassPosition(s.id);
+        JPH::Quat q = bi.GetRotation(s.id);
+        glm::vec3 pos(p.GetX(), p.GetY(), p.GetZ());
+        glm::quat rot(q.GetW(), q.GetX(), q.GetY(), q.GetZ());
+        glm::mat4 m = glm::mat4_cast(rot);
+        m[3] = glm::vec4(pos, 1.0f);
+        *s.ptr = m;
+    }
+}
+
+auto PhysicsWorld::createBox(const glm::vec3& halfExtents, const glm::vec3& pos, const glm::quat& rot, bool isStatic,
+                             float restitution, float friction) -> JPH::BodyID {
+    JPH::BoxShapeSettings settings(JPH::Vec3(halfExtents.x, halfExtents.y, halfExtents.z));
+    auto res = settings.Create();
+    auto* shape = res.Get().GetPtr();
+    JPH::Quat jq(rot.x, rot.y, rot.z, rot.w);
+    JPH::BodyCreationSettings bcs(shape, JPH::Vec3(pos.x, pos.y, pos.z), jq,
+                                  isStatic ? JPH::EMotionType::Static : JPH::EMotionType::Dynamic,
+                                  isStatic ? Layers::NON_MOVING : Layers::MOVING);
+    bcs.mRestitution = restitution;
+    bcs.mFriction = friction;
+    bcs.mAllowSleeping = !isStatic;
+    auto& bi = m_system.GetBodyInterface();
+    JPH::Body* body = bi.CreateBody(bcs);
+    bi.AddBody(body->GetID(), isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+    return body->GetID();
+}
+
+auto PhysicsWorld::getBodyTransform(JPH::BodyID id) const -> glm::mat4 {
+    auto& bi = m_system.GetBodyInterface();
+    JPH::Vec3 p = bi.GetCenterOfMassPosition(id);
+    JPH::Quat q = bi.GetRotation(id);
+    glm::quat rot(q.GetW(), q.GetX(), q.GetY(), q.GetZ());
+    glm::mat4 m = glm::mat4_cast(rot);
+    m[3] = glm::vec4(p.GetX(), p.GetY(), p.GetZ(), 1.0f);
+    return m;
+}
+
+auto PhysicsWorld::addSynced(JPH::BodyID id, glm::mat4* ptr) -> void {
+    m_synced.push_back({id, ptr});
+}
+
+auto PhysicsWorld::createSphere(float radius, const glm::vec3& pos, bool kinematic) -> JPH::BodyID {
+    JPH::SphereShapeSettings s(radius);
+    auto res = s.Create();
+    auto* shape = res.Get().GetPtr();
+    JPH::BodyCreationSettings bcs(shape, JPH::Vec3(pos.x, pos.y, pos.z), JPH::Quat::sIdentity(),
+                                  kinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic, Layers::MOVING);
+    bcs.mFriction = 0.5f;
+    bcs.mRestitution = 0.3f;
+    bcs.mAllowSleeping = false;
+    if (kinematic)
+        bcs.mIsSensor = false;
+    auto& bi = m_system.GetBodyInterface();
+    JPH::Body* body = bi.CreateBody(bcs);
+    bi.AddBody(body->GetID(), JPH::EActivation::Activate);
+    return body->GetID();
+}
+
+auto PhysicsWorld::moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void {
+    JPH::Quat jq(rot.x, rot.y, rot.z, rot.w);
+    m_system.GetBodyInterface().MoveKinematic(id, JPH::Vec3(pos.x, pos.y, pos.z), jq, 1.0f / 60.0f);
+}
+
+auto PhysicsWorld::applyImpulse(JPH::BodyID id, const glm::vec3& impulse) -> void {
+    m_system.GetBodyInterface().AddImpulse(id, JPH::Vec3(impulse.x, impulse.y, impulse.z));
+}
+
+auto PhysicsWorld::rayCast(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> JPH::BodyID {
+    JPH::RRayCast ray(JPH::Vec3(origin.x, origin.y, origin.z), JPH::Vec3(dir.x, dir.y, dir.z) * maxDist);
+    JPH::RayCastResult hit;
+    bool hadHit = m_system.GetNarrowPhaseQuery().CastRay(ray, hit);
+    if (hadHit)
+        return hit.mBodyID;
+    return JPH::BodyID();
+}

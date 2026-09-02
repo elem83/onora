@@ -11,10 +11,7 @@ configure() {
 build() {
   [ -f "$BUILD_DIR/build.ninja" ] || configure
   (cd "$BUILD_DIR" && ninja)
-}
-
-build_o3() {
-  build
+  cp "$BUILD_DIR/compile_commands.json" .
 }
 
 run() {
@@ -25,7 +22,7 @@ run() {
 
 lint() {
   [ -f "$BUILD_DIR/compile_commands.json" ] || configure
-  find src -name '*.cpp' | xargs clang-tidy -p "$BUILD_DIR" --fix
+  clang-tidy -p "$BUILD_DIR" --fix -header-filter='src/.*' src/**/*.cpp
 }
 
 fomt() {
@@ -39,7 +36,6 @@ clean() {
 
 case "${1:-run}" in
   build)      build ;;
-  build_o3)   build_o3 ;;
   run)        run ;;
   lint)       lint ;;
   fmt)        fomt ;;

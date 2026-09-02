@@ -35,6 +35,16 @@ void cursorPosCallback(GLFWwindow* handle, double x, double y) {
     }
 }
 
+void mouseButtonCallback(GLFWwindow* handle, int button, int action, int mods) {
+    auto* window = static_cast<Window*>(glfwGetWindowUserPointer(handle));
+    if (!window) {
+        return;
+    }
+    if (auto* input = window->getInputSystem()) {
+        input->pushKeyEvent(button, action);
+    }
+}
+
 }  // namespace
 
 Window::~Window() {
@@ -66,6 +76,7 @@ auto Window::initialize(int width, int height, std::string_view title) -> bool {
     glfwSetWindowUserPointer(m_handle, this);
     glfwSetKeyCallback(m_handle, keyCallback);
     glfwSetCursorPosCallback(m_handle, cursorPosCallback);
+    glfwSetMouseButtonCallback(m_handle, mouseButtonCallback);
 
     return true;
 }

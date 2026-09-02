@@ -1,5 +1,4 @@
 #pragma once
-#include <cfloat>
 
 #include <array>
 #include <glm/glm.hpp>

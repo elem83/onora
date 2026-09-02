@@ -63,8 +63,8 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
     }
 
     uint32_t baseMaterial = matManager.getMaterialCount();
-    uint32_t baseMesh = static_cast<uint32_t>(m_meshes.size());
-    uint32_t baseNode = static_cast<uint32_t>(m_nodes.size());
+    auto baseMesh = static_cast<uint32_t>(m_meshes.size());
+    auto baseNode = static_cast<uint32_t>(m_nodes.size());
 
     std::vector<uint32_t> textureIndices(data->textures_count, UINT32_MAX);
 
@@ -98,12 +98,13 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
             futs.reserve(data->textures_count);
             for (cgltf_size i = 0; i < data->textures_count; i++) {
                 const auto& tex = data->textures[i];
-                if (!tex.image || !tex.image->buffer_view)
+                if (!tex.image || !tex.image->buffer_view) {
                     continue;
+                }
                 const auto* bv = tex.image->buffer_view;
                 const uint8_t* imgData = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
                 int dataSize = static_cast<int>(bv->size);
-                futs.emplace_back(pool.submit([&, i, imgData, dataSize] {
+                futs.emplace_back(pool.submit([&, i, imgData, dataSize] -> void {
                     int w, h, c;
                     stbi_uc* px = stbi_load_from_memory(imgData, dataSize, &w, &h, &c, STBI_rgb_alpha);
                     if (px) {
@@ -113,12 +114,14 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
                     }
                 }));
             }
-            for (auto& f : futs)
+            for (auto& f : futs) {
                 f.get();
+            }
         }
         for (cgltf_size i = 0; i < data->textures_count; i++) {
-            if (!decoded[i].pixels)
+            if (!decoded[i].pixels) {
                 continue;
+            }
             bool isSRGB = linearTextures.find(i) == linearTextures.end();
             textureIndices[i] = texManager.loadFromPixels(decoded[i].pixels, static_cast<uint32_t>(decoded[i].w),
                                                           static_cast<uint32_t>(decoded[i].h), 4, cmd, isSRGB);
@@ -212,10 +215,11 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         const auto& gltfMesh = data->meshes[i];
         for (cgltf_size j = 0; j < gltfMesh.primitives_count; j++) {
             const auto& prim = gltfMesh.primitives[j];
-            if (prim.type != cgltf_primitive_type_triangles)
+            if (prim.type != cgltf_primitive_type_triangles) {
                 continue;
+            }
             uint32_t mi = prim.material ? (static_cast<uint32_t>(prim.material - data->materials) + baseMaterial) : 0;
-            meshJobs[i].push_back({&prim, mi});
+            meshJobs[i].push_back({.prim = &prim, .materialIndex = mi});
             totalPrims++;
         }
         meshResults[i].resize(meshJobs[i].size());
@@ -227,7 +231,7 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         futs.reserve(totalPrims);
         for (cgltf_size i = 0; i < data->meshes_count; i++) {
             for (size_t j = 0; j < meshJobs[i].size(); j++) {
-                futs.emplace_back(pool.submit([&, i, j] {
+                futs.emplace_back(pool.submit([&, i, j] -> void {
                     const cgltf_primitive* prim = meshJobs[i][j].prim;
                     PrimResult res;
                     res.materialIndex = meshJobs[i][j].materialIndex;
@@ -407,16 +411,17 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
                 }));
             }
         }
-        for (auto& f : futs)
+        for (auto& f : futs) {
             f.get();
+        }
     }
 
     for (cgltf_size i = 0; i < data->meshes_count; i++) {
         MeshData meshData;
-        for (size_t j = 0; j < meshResults[i].size(); j++) {
-            auto& res = meshResults[i][j];
-            if (!res.valid)
+        for (auto& res : meshResults[i]) {
+            if (!res.valid) {
                 continue;
+            }
             MeshPrimitive meshPrim{};
             meshPrim.vertexBuffer = bufferManager.createVertexBuffer(res.vertices);
             meshPrim.materialIndex = res.materialIndex;
@@ -506,7 +511,7 @@ auto Scene::cloneNodeRecursive(uint32_t srcIdx, uint32_t newParent, const glm::m
     if (rootTransform && newParent == UINT32_MAX) {
         dst.localTransform = *rootTransform * dst.localTransform;
     }
-    uint32_t newIdx = static_cast<uint32_t>(m_nodes.size());
+    auto newIdx = static_cast<uint32_t>(m_nodes.size());
     m_nodes.push_back(std::move(dst));
     for (uint32_t childSrc : src.children) {
         uint32_t childNew = cloneNodeRecursive(childSrc, newIdx, nullptr);
@@ -553,8 +558,8 @@ auto Scene::updateRenderObjects(const MaterialManager* matManager) -> void {
             if (m_materialManager) {
                 isBlend = (m_materialManager->getAlphaMode(obj.material) == AlphaMode::BLEND) ? 1ULL : 0ULL;
             }
-            uint64_t matKey = static_cast<uint64_t>(obj.material & 0x7FFFFFFF);
-            uint64_t meshKey =
+            auto matKey = static_cast<uint64_t>(obj.material & 0x7FFFFFFF);
+            auto meshKey =
                 static_cast<uint64_t>(reinterpret_cast<uintptr_t>(obj.mesh->vertexBuffer.buffer) & 0xFFFFFFFF);
             obj.sortKey = (isBlend << 63) | (matKey << 32) | meshKey;
 
@@ -563,7 +568,7 @@ auto Scene::updateRenderObjects(const MaterialManager* matManager) -> void {
     }
 
     std::sort(m_renderObjects.begin(), m_renderObjects.end(),
-              [](const RenderObject& a, const RenderObject& b) { return a.sortKey < b.sortKey; });
+              [](const RenderObject& a, const RenderObject& b) -> bool { return a.sortKey < b.sortKey; });
 }
 
 auto Scene::destroy(BufferManager& bufferManager) -> void {
@@ -578,4 +583,157 @@ auto Scene::destroy(BufferManager& bufferManager) -> void {
     m_rootNodes.clear();
     m_renderObjects.clear();
     m_materialManager = nullptr;
+}
+
+namespace {
+auto makeVertex(glm::vec3 pos, glm::vec3 n, glm::vec2 uv) -> Vertex {
+    Vertex v{};
+    v.position = pos;
+    auto encN = Vertex::octEncode(n);
+    v.normalOct[0] = encN[0];
+    v.normalOct[1] = encN[1];
+    auto encUv = Vertex::halfEncode(uv);
+    v.uvHalf[0] = encUv[0];
+    v.uvHalf[1] = encUv[1];
+    glm::vec3 tan = glm::vec3(1, 0, 0);
+    if (std::abs(glm::dot(n, tan)) > 0.9f) {
+        tan = glm::vec3(0, 0, 1);
+    }
+    tan = glm::normalize(tan - n * glm::dot(n, tan));
+    auto encT = Vertex::octEncode(tan);
+    v.tangentOct[0] = encT[0];
+    v.tangentOct[1] = encT[1];
+    return v;
+}
+auto buildCube(const glm::vec3& he) -> std::pair<std::vector<Vertex>, std::vector<uint32_t>> {
+    std::vector<Vertex> verts;
+    verts.reserve(48);
+    std::vector<uint32_t> idx;
+    idx.reserve(72);
+    auto pushFace = [&](glm::vec3 n, glm::vec3 u, glm::vec3 v) -> void {
+        auto base = static_cast<uint32_t>(verts.size());
+        glm::vec3 c0 = n * he + u * he + v * he;
+        glm::vec3 c1 = n * he + u * he - v * he;
+        glm::vec3 c2 = n * he - u * he - v * he;
+        glm::vec3 c3 = n * he - u * he + v * he;
+        verts.push_back(makeVertex(glm::vec3(c0.x, c0.y, c0.z), n, glm::vec2(0, 0)));
+        verts.push_back(makeVertex(glm::vec3(c1.x, c1.y, c1.z), n, glm::vec2(1, 0)));
+        verts.push_back(makeVertex(glm::vec3(c2.x, c2.y, c2.z), n, glm::vec2(1, 1)));
+        verts.push_back(makeVertex(glm::vec3(c3.x, c3.y, c3.z), n, glm::vec2(0, 1)));
+        idx.push_back(base + 0);
+        idx.push_back(base + 1);
+        idx.push_back(base + 2);
+        idx.push_back(base + 0);
+        idx.push_back(base + 2);
+        idx.push_back(base + 3);
+        verts.push_back(makeVertex(glm::vec3(c0.x, c0.y, c0.z), -n, glm::vec2(0, 0)));
+        verts.push_back(makeVertex(glm::vec3(c1.x, c1.y, c1.z), -n, glm::vec2(1, 0)));
+        verts.push_back(makeVertex(glm::vec3(c2.x, c2.y, c2.z), -n, glm::vec2(1, 1)));
+        verts.push_back(makeVertex(glm::vec3(c3.x, c3.y, c3.z), -n, glm::vec2(0, 1)));
+        idx.push_back(base + 4);
+        idx.push_back(base + 6);
+        idx.push_back(base + 5);
+        idx.push_back(base + 4);
+        idx.push_back(base + 7);
+        idx.push_back(base + 6);
+    };
+    pushFace({1, 0, 0}, {0, 0, 1}, {0, 1, 0});
+    pushFace({-1, 0, 0}, {0, 0, -1}, {0, 1, 0});
+    pushFace({0, 1, 0}, {1, 0, 0}, {0, 0, -1});
+    pushFace({0, -1, 0}, {1, 0, 0}, {0, 0, 1});
+    pushFace({0, 0, 1}, {-1, 0, 0}, {0, 1, 0});
+    pushFace({0, 0, -1}, {1, 0, 0}, {0, 1, 0});
+    return {verts, idx};
+}
+auto buildPlane(const glm::vec2& he) -> std::pair<std::vector<Vertex>, std::vector<uint32_t>> {
+    std::vector<Vertex> verts;
+    verts.reserve(8);
+    verts.push_back(makeVertex({-he.x, 0, -he.y}, {0, 1, 0}, {0, 0}));
+    verts.push_back(makeVertex({he.x, 0, -he.y}, {0, 1, 0}, {1, 0}));
+    verts.push_back(makeVertex({he.x, 0, he.y}, {0, 1, 0}, {1, 1}));
+    verts.push_back(makeVertex({-he.x, 0, he.y}, {0, 1, 0}, {0, 1}));
+    verts.push_back(makeVertex({-he.x, 0, -he.y}, {0, -1, 0}, {0, 0}));
+    verts.push_back(makeVertex({he.x, 0, -he.y}, {0, -1, 0}, {1, 0}));
+    verts.push_back(makeVertex({he.x, 0, he.y}, {0, -1, 0}, {1, 1}));
+    verts.push_back(makeVertex({-he.x, 0, he.y}, {0, -1, 0}, {0, 1}));
+    std::vector<uint32_t> idx = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6};
+    return {verts, idx};
+}
+}  // namespace
+
+auto Scene::addCube(BufferManager& bufferManager, MaterialManager& matManager, uint32_t textureIndex,
+                    const glm::vec4& albedo, float metallic, float roughness, const glm::mat4& transform,
+                    const glm::vec3& halfExtents) -> uint32_t {
+    auto [verts, idx] = buildCube(halfExtents);
+    PbrMaterial mat{};
+    mat.albedoTexture = textureIndex;
+    mat.albedoFactor = albedo;
+    mat.metallicFactor = metallic;
+    mat.roughnessFactor = roughness;
+    uint32_t matIdx = matManager.addMaterial(mat);
+    m_materialManager = &matManager;
+    MeshData md;
+    MeshPrimitive prim{};
+    prim.vertexBuffer = bufferManager.createVertexBuffer(verts);
+    prim.indexBuffer = bufferManager.createIndexBuffer(idx);
+    prim.indexCount = static_cast<uint32_t>(idx.size());
+    prim.materialIndex = matIdx;
+    prim.aabbMin = -halfExtents;
+    prim.aabbMax = halfExtents;
+    prim.hasBounds = true;
+    md.primitives.push_back(prim);
+    auto meshIdx = static_cast<uint32_t>(m_meshes.size());
+    m_meshes.push_back(std::move(md));
+    SceneNode node{};
+    node.name = "cube";
+    node.localTransform = transform;
+    node.worldTransform = transform;
+    node.meshIndex = static_cast<int>(meshIdx);
+    auto nodeIdx = static_cast<uint32_t>(m_nodes.size());
+    m_nodes.push_back(std::move(node));
+    m_rootNodes.push_back(nodeIdx);
+    updateRenderObjects(&matManager);
+    return nodeIdx;
+}
+
+auto Scene::addPlane(BufferManager& bufferManager, MaterialManager& matManager, uint32_t textureIndex,
+                     const glm::vec4& albedo, float metallic, float roughness, const glm::mat4& transform,
+                     const glm::vec2& halfExtents) -> uint32_t {
+    auto [verts, idx] = buildPlane(halfExtents);
+    for (auto& v : verts) {
+        auto uv = glm::unpackHalf2x16(static_cast<uint32_t>(v.uvHalf[0]) | (static_cast<uint32_t>(v.uvHalf[1]) << 16));
+        uv *= glm::vec2(halfExtents.x * 0.5f, halfExtents.y * 0.5f);
+        auto enc = Vertex::halfEncode(uv);
+        v.uvHalf[0] = enc[0];
+        v.uvHalf[1] = enc[1];
+    }
+    PbrMaterial mat{};
+    mat.albedoTexture = textureIndex;
+    mat.albedoFactor = albedo;
+    mat.metallicFactor = metallic;
+    mat.roughnessFactor = roughness;
+    uint32_t matIdx = matManager.addMaterial(mat);
+    m_materialManager = &matManager;
+    MeshData md;
+    MeshPrimitive prim{};
+    prim.vertexBuffer = bufferManager.createVertexBuffer(verts);
+    prim.indexBuffer = bufferManager.createIndexBuffer(idx);
+    prim.indexCount = static_cast<uint32_t>(idx.size());
+    prim.materialIndex = matIdx;
+    prim.aabbMin = glm::vec3(-halfExtents.x, -0.01f, -halfExtents.y);
+    prim.aabbMax = glm::vec3(halfExtents.x, 0.01f, halfExtents.y);
+    prim.hasBounds = true;
+    md.primitives.push_back(prim);
+    auto meshIdx = static_cast<uint32_t>(m_meshes.size());
+    m_meshes.push_back(std::move(md));
+    SceneNode node{};
+    node.name = "plane";
+    node.localTransform = transform;
+    node.worldTransform = transform;
+    node.meshIndex = static_cast<int>(meshIdx);
+    auto nodeIdx = static_cast<uint32_t>(m_nodes.size());
+    m_nodes.push_back(std::move(node));
+    m_rootNodes.push_back(nodeIdx);
+    updateRenderObjects(&matManager);
+    return nodeIdx;
 }

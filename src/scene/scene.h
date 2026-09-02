@@ -35,6 +35,13 @@ class Scene {
                  MaterialManager& matManager, VkCommandBuffer cmd) -> bool;
     auto computeWorldTransforms() -> void;
 
+    auto addCube(BufferManager& bufferManager, MaterialManager& matManager, uint32_t textureIndex,
+                 const glm::vec4& albedo, float metallic, float roughness, const glm::mat4& transform,
+                 const glm::vec3& halfExtents = glm::vec3(0.5f)) -> uint32_t;
+    auto addPlane(BufferManager& bufferManager, MaterialManager& matManager, uint32_t textureIndex,
+                  const glm::vec4& albedo, float metallic, float roughness, const glm::mat4& transform,
+                  const glm::vec2& halfExtents = glm::vec2(10.0f)) -> uint32_t;
+
     [[nodiscard]] auto getRenderObjects() const -> const std::vector<RenderObject>& {
         return m_renderObjects;
     }

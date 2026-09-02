@@ -282,7 +282,7 @@ class Renderer {
     std::vector<std::future<void>> m_secondaryFutsTmp;
 
     bool m_enableShadows = true;
-    bool m_cacheShadows = true;
+    bool m_cacheShadows = false;
     bool m_shadowDirty = true;
     float m_shadowBias = 0.0025f;
     glm::mat4 m_prevLightViewProj{0.0f};
