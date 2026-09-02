@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.28)
+cmake_minimum_required(VERSION 3.25)
 project(onora-engine VERSION 0.1.0 LANGUAGES CXX)
 
 set(ONORA_VERSION_SUFFIX "-versionless")
