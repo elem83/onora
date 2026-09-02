@@ -13,8 +13,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install clang-format
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang-format
+          apt-get update -qq
+          apt-get install -y -qq clang-format
           clang-format --version
       - name: Check formatting
         run: |
@@ -30,8 +30,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
+          apt-get update -qq
+          apt-get install -y -qq \
             clang-tidy clang cmake ninja-build pkg-config \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libgl-dev xvfb
@@ -50,7 +50,7 @@ jobs:
           tar -xzf /tmp/slang.tar.gz -C /tmp/slang --strip-components=1 2>/dev/null || tar -xzf /tmp/slang.tar.gz -C /tmp/slang
           BIN="$(find /tmp/slang -type f -name slangc | head -1)"
           if [ -z "$BIN" ]; then echo "slangc not found in archive"; find /tmp/slang -type f | head -20; exit 1; fi
-          sudo install -m755 "$BIN" /usr/local/bin/slangc
+          install -m755 "$BIN" /usr/local/bin/slangc
           slangc -version || slangc --version || true
 
       - name: Configure (generate compile_commands.json)
