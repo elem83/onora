@@ -1,5 +1,7 @@
 # Onora Engine
 
+[![lint](http://REMOVED:3000/element83/onora-engine/actions/workflows/lint.yaml/badge.svg?branch=main)](http://REMOVED:3000/element83/onora-engine/actions)
+
 (Not implemented yet. Just ideas)
 
 A simple 3D engine with physically based rendering, cool image stuff, easy ways to do random things like adding fog etc. Must be performant enough to render complex enough decently on not-so-modern hardware.
