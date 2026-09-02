@@ -55,7 +55,6 @@ auto Window::initialize(int width, int height, std::string_view title) -> bool {
     static bool glfwInitialized = false;
     if (!glfwInitialized) {
         glfwSetErrorCallback(glfwErrorCallback);
-        glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
         if (!glfwInit()) {
             std::println(stderr, "Onora: GLFW initialization failed");
             return false;
