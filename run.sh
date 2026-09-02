@@ -42,9 +42,10 @@ lint() {
   clang-tidy -p "$BUILD_DIR" -header-filter='src/.*' src/**/*.cpp 2>&1 | grep -v "^/home/nafi/projects/onora/build_o3/_deps"
 }
 
-fomt() {
-  clang-format src/**/**.{h,cpp} -i
+fmt() {
+  clang-format -i $(find src -name '*.h' -o -name '*.cpp')
 }
+fomt() { fmt; }
 
 clean() {
   rm -rf "$BUILD_DIR"
@@ -55,7 +56,7 @@ case "${1:-run}" in
   build)      build ;;
   run)        run ;;
   lint)       lint ;;
-  fmt)        fomt ;;
+  fmt)        fmt ;;
   clean)      clean ;;
   configure)  configure ;;
   *)
