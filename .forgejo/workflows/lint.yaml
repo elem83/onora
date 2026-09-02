@@ -70,13 +70,7 @@ jobs:
 
       - name: Run clang-tidy
         run: |
-          JOBS="$(nproc 2>/dev/null || echo 4)"
-          if command -v run-clang-tidy >/dev/null 2>&1; then
-            run-clang-tidy -p build -header-filter='.*/src/.*' -j "$JOBS" '.*/src/.*' -quiet
-          else
-            find src -name '*.cpp' -print0 | xargs -0 -n1 -P "$JOBS" \
-              clang-tidy -p build --header-filter='.*/src/.*' --quiet
-          fi
+          ./run.sh lint 
 
   build:
     runs-on: ubuntu-latest
