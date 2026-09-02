@@ -45,7 +45,8 @@ jobs:
 
       - name: Install slangc
         run: |
-          if command -v slangc >/dev/null 2>&1; then echo "slangc already available: $(command -v slangc)"; exit 0; fi
+          if command -v slangc >/dev/null 2>&1 && slangc --version >/dev/null 2>&1; then echo "slangc already available: $(command -v slangc)"; exit 0; fi
+          echo "slangc not found or broken, installing..."
           SLANG_VERSION="2025.10.3"
           URL="https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64.tar.gz"
           echo "downloading slangc $SLANG_VERSION..."
@@ -55,6 +56,10 @@ jobs:
           BIN="$(find /tmp/slang -type f -name slangc | head -1)"
           if [ -z "$BIN" ]; then echo "slangc not found in archive"; find /tmp/slang -type f | head -20; exit 1; fi
           install -m755 "$BIN" /usr/local/bin/slangc
+          find /tmp/slang -name "*.so*" -exec cp -a {} /usr/local/lib/ \; 2>/dev/null || true
+          find /tmp/slang -type d -name lib -exec cp -a {}/*.so* /usr/local/lib/ \; 2>/dev/null || true
+          ldconfig || true
+          ldd /usr/local/bin/slangc 2>&1 | head -20 || true
           slangc -version || slangc --version || true
 
       - name: Configure (generate compile_commands.json)
@@ -94,7 +99,8 @@ jobs:
 
       - name: Install slangc
         run: |
-          if command -v slangc >/dev/null 2>&1; then echo "slangc already available: $(command -v slangc)"; exit 0; fi
+          if command -v slangc >/dev/null 2>&1 && slangc --version >/dev/null 2>&1; then echo "slangc already available: $(command -v slangc)"; exit 0; fi
+          echo "slangc not found or broken, installing..."
           SLANG_VERSION="2025.10.3"
           URL="https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64.tar.gz"
           echo "downloading slangc $SLANG_VERSION..."
@@ -104,6 +110,10 @@ jobs:
           BIN="$(find /tmp/slang -type f -name slangc | head -1)"
           if [ -z "$BIN" ]; then echo "slangc not found in archive"; find /tmp/slang -type f | head -20; exit 1; fi
           install -m755 "$BIN" /usr/local/bin/slangc
+          find /tmp/slang -name "*.so*" -exec cp -a {} /usr/local/lib/ \; 2>/dev/null || true
+          find /tmp/slang -type d -name lib -exec cp -a {}/*.so* /usr/local/lib/ \; 2>/dev/null || true
+          ldconfig || true
+          ldd /usr/local/bin/slangc 2>&1 | head -20 || true
           slangc -version || slangc --version || true
 
       - name: Configure
