@@ -37,7 +37,7 @@ jobs:
             libgl-dev libegl-dev \
             libwayland-dev wayland-protocols extra-cmake-modules \
             libdecor-0-dev \
-            glslang-tools xvfb
+            glslang-tools shaderc xvfb
           clang-tidy --version
           cmake --version
           ninja --version
@@ -91,7 +91,7 @@ jobs:
             libgl-dev libegl-dev \
             libwayland-dev wayland-protocols extra-cmake-modules \
             libdecor-0-dev \
-            glslang-tools xvfb
+            glslang-tools shaderc xvfb
           clang --version
           cmake --version
           ninja --version
