@@ -8,14 +8,11 @@ on:
 
 jobs:
   format:
-    runs-on: ubuntu-latest
+    runs-on: archlinux
     steps:
       - uses: actions/checkout@v4
-      - name: Install clang-format
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq clang-format
-          clang-format --version
+      - run: pacman -Syu --noconfirm clang
+      - run: clang-format --version
       - name: Check formatting
         run: |
           mapfile -t FILES < <(find src -name '*.h' -o -name '*.cpp' | sort)
@@ -24,43 +21,21 @@ jobs:
           clang-format --dry-run --Werror "${FILES[@]}"
 
   tidy:
-    runs-on: ubuntu-latest
+    runs-on: archlinux
     steps:
       - uses: actions/checkout@v4
-
       - name: Install dependencies
         run: |
-          apt-get update -qq
-          apt-get install -y -qq \
-            clang-tidy clang cmake ninja-build pkg-config \
-            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev \
-            libgl-dev libegl-dev \
-            libwayland-dev wayland-protocols extra-cmake-modules \
-            libdecor-0-dev \
-            glslang-tools xvfb || true
-          apt-get install -y -qq glslc || (apt-get update -qq && apt-get install -y -qq software-properties-common && add-apt-repository -y universe && apt-get update -qq && apt-get install -y -qq glslc) || echo "glslc not available - FFX shaders will be skipped"
+          pacman -Syu --noconfirm --needed \
+            clang clang-tools-extra cmake ninja pkgconf \
+            libx11 libxrandr libxinerama libxcursor libxi libxkbcommon \
+            libglvnd wayland wayland-protocols extra-cmake-modules libdecor \
+            shaderc slang glslang vulkan-headers
           clang-tidy --version
           cmake --version
           ninja --version
-
-      - name: Install slangc
-        run: |
-          if command -v slangc >/dev/null 2>&1 && slangc --version >/dev/null 2>&1; then echo "slangc already available: $(command -v slangc)"; exit 0; fi
-          echo "slangc not found or broken, installing..."
-          SLANG_VERSION="2025.10.3"
-          URL="https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64.tar.gz"
-          echo "downloading slangc $SLANG_VERSION..."
-          curl -fsSL "$URL" -o /tmp/slang.tar.gz
-          mkdir -p /tmp/slang
-          tar -xzf /tmp/slang.tar.gz -C /tmp/slang --strip-components=1 2>/dev/null || tar -xzf /tmp/slang.tar.gz -C /tmp/slang
-          BIN="$(find /tmp/slang -type f -name slangc | head -1)"
-          if [ -z "$BIN" ]; then echo "slangc not found in archive"; find /tmp/slang -type f | head -20; exit 1; fi
-          install -m755 "$BIN" /usr/local/bin/slangc
-          find /tmp/slang -name "*.so*" -exec cp -a {} /usr/local/lib/ \; 2>/dev/null || true
-          find /tmp/slang -type d -name lib -exec cp -a {}/*.so* /usr/local/lib/ \; 2>/dev/null || true
-          ldconfig || true
-          ldd /usr/local/bin/slangc 2>&1 | head -20 || true
-          slangc -version || slangc --version || true
+          slangc --version || slangc -version
+          glslc --version || true
 
       - name: Configure (generate compile_commands.json)
         env:
@@ -75,46 +50,23 @@ jobs:
 
       - name: Run clang-tidy
         run: |
-          ./run.sh lint 
+          BUILD_DIR=build ./run.sh lint
 
   build:
-    runs-on: ubuntu-latest
+    runs-on: archlinux
     steps:
       - uses: actions/checkout@v4
-
       - name: Install dependencies
         run: |
-          apt-get update -qq
-          apt-get install -y -qq \
-            clang cmake ninja-build pkg-config \
-            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev \
-            libgl-dev libegl-dev \
-            libwayland-dev wayland-protocols extra-cmake-modules \
-            libdecor-0-dev \
-            glslang-tools xvfb || true
-          apt-get install -y -qq glslc || (apt-get update -qq && apt-get install -y -qq software-properties-common && add-apt-repository -y universe && apt-get update -qq && apt-get install -y -qq glslc) || echo "glslc not available - FFX shaders will be skipped"
+          pacman -Syu --noconfirm --needed \
+            clang cmake ninja pkgconf \
+            libx11 libxrandr libxinerama libxcursor libxi libxkbcommon \
+            libglvnd wayland wayland-protocols extra-cmake-modules libdecor \
+            shaderc slang glslang vulkan-headers
           clang --version
           cmake --version
           ninja --version
-
-      - name: Install slangc
-        run: |
-          if command -v slangc >/dev/null 2>&1 && slangc --version >/dev/null 2>&1; then echo "slangc already available: $(command -v slangc)"; exit 0; fi
-          echo "slangc not found or broken, installing..."
-          SLANG_VERSION="2025.10.3"
-          URL="https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64.tar.gz"
-          echo "downloading slangc $SLANG_VERSION..."
-          curl -fsSL "$URL" -o /tmp/slang.tar.gz
-          mkdir -p /tmp/slang
-          tar -xzf /tmp/slang.tar.gz -C /tmp/slang --strip-components=1 2>/dev/null || tar -xzf /tmp/slang.tar.gz -C /tmp/slang
-          BIN="$(find /tmp/slang -type f -name slangc | head -1)"
-          if [ -z "$BIN" ]; then echo "slangc not found in archive"; find /tmp/slang -type f | head -20; exit 1; fi
-          install -m755 "$BIN" /usr/local/bin/slangc
-          find /tmp/slang -name "*.so*" -exec cp -a {} /usr/local/lib/ \; 2>/dev/null || true
-          find /tmp/slang -type d -name lib -exec cp -a {}/*.so* /usr/local/lib/ \; 2>/dev/null || true
-          ldconfig || true
-          ldd /usr/local/bin/slangc 2>&1 | head -20 || true
-          slangc -version || slangc --version || true
+          slangc --version || slangc -version
 
       - name: Configure
         run: |

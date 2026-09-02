@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-BUILD_DIR="build_o3"
+BUILD_DIR="${BUILD_DIR:-build_o3}"
 BIN="$BUILD_DIR/onora"
 
 configure() {
@@ -39,7 +39,7 @@ run() {
 
 lint() {
   [ -f "$BUILD_DIR/compile_commands.json" ] || configure
-  clang-tidy -p "$BUILD_DIR" -header-filter='src/.*' src/**/*.cpp 2>&1 | grep -v "^/home/nafi/projects/onora/build_o3/_deps"
+  clang-tidy -p "$BUILD_DIR" -header-filter='src/.*' src/**/*.cpp 2>&1 | grep -v "_deps"
 }
 
 fmt() {
