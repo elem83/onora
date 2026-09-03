@@ -1,4 +1,5 @@
 #include <csignal>
+#include <cstdlib>
 
 #include "input/input.h"
 #include "physics/physics.h"
@@ -16,63 +17,34 @@
 #include <numbers>
 #include <print>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace {
 std::atomic<bool> gRunning{true};
 }
 
-auto main() -> int {
-    std::signal(SIGINT, [](int) -> void { gRunning.store(false); });
-    std::signal(SIGTERM, [](int) -> void { gRunning.store(false); });
-
-    std::println("Onora Engine v{}", VERSION);
-
-    InputSystem input;
-    Window window;
-
-    if (!window.initialize(1280, 720, "Onora Engine")) {
-        std::println(stderr, "Failed to initialize window");
-        return 1;
+static auto setupSponzaScene(Scene& scene, Renderer& renderer) -> bool {
+    VkCommandBuffer cmd = renderer.beginSingleTimeCommands();
+    if (!scene.loadGLB("assets/sponza.glb", renderer.getBufferManager(), renderer.getTextureManager(),
+                       renderer.getMaterialManager(), cmd)) {
+        std::println(stderr, "Failed to load sponza");
+        renderer.endSingleTimeCommands(cmd);
+        return false;
     }
+    scene.computeWorldTransforms();
+    renderer.endSingleTimeCommands(cmd);
+    renderer.getTextureManager().freePendingStaging();
+    return true;
+}
 
-    window.setInputSystem(&input);
-
-    Renderer renderer;
-    if (!renderer.initialize(window.getNativeHandle())) {
-        std::println(stderr, "Failed to initialize renderer");
-        return 1;
-    }
-
-    PhysicsWorld physics;
-    if (!physics.init()) {
-        std::println(stderr, "Failed to init physics");
-        return 1;
-    }
-
-    Scene scene;
-    uint32_t checkerTex = UINT32_MAX;
-    std::vector<uint32_t> cubeNodes;
-    uint32_t groundNode = UINT32_MAX;
-
+static auto setupPhysicsScene(Scene& scene, Renderer& renderer, PhysicsWorld& physics, std::vector<uint32_t>& cubeNodes,
+                              JPH::BodyID& outCamBody, Camera& camera) -> bool {
     std::mt19937 rng{std::random_device{}() << 16 ^ std::random_device{}()};
     std::uniform_real_distribution<float> off(-1.5f, 1.5f);
-    std::uniform_real_distribution<float> hue(0.3f, 1.0f);
-
-    std::array<glm::vec3, 3> baseColors = {glm::vec3(0.9f, 0.25f, 0.25f), glm::vec3(0.25f, 0.7f, 0.9f),
-                                           glm::vec3(0.3f, 0.9f, 0.35f)};
 
     {
         VkCommandBuffer cmd = renderer.beginSingleTimeCommands();
-
-        // // GLB spawning logic (commented out for physics demo)
-        // if (!scene.loadGLB("assets/sponza.glb", renderer.getBufferManager(), renderer.getTextureManager(),
-        //                    renderer.getMaterialManager(), cmd)) {
-        //     std::println(stderr, "Failed to load sponza");
-        //     renderer.shutdown();
-        //     return 1;
-        // }
-        // scene.computeWorldTransforms();
 
         constexpr uint32_t TEX_W = 512, TEX_H = 512;
         std::vector<uint8_t> pixels(static_cast<size_t>(TEX_W) * TEX_H * 4);
@@ -96,7 +68,7 @@ auto main() -> int {
                 pixels[idx + 3] = 255;
             }
         }
-        checkerTex = renderer.getTextureManager().loadFromPixels(pixels.data(), TEX_W, TEX_H, 4, cmd, true);
+        uint32_t checkerTex = renderer.getTextureManager().loadFromPixels(pixels.data(), TEX_W, TEX_H, 4, cmd, true);
 
         constexpr uint32_t GROUND_TEX_W = 256, GROUND_TEX_H = 256;
         std::vector<uint8_t> groundPixels(static_cast<size_t>(GROUND_TEX_W) * GROUND_TEX_H * 4);
@@ -114,8 +86,8 @@ auto main() -> int {
         uint32_t groundTex =
             renderer.getTextureManager().loadFromPixels(groundPixels.data(), GROUND_TEX_W, GROUND_TEX_H, 4, cmd, true);
 
-        groundNode = scene.addPlane(renderer.getBufferManager(), renderer.getMaterialManager(), groundTex,
-                                    glm::vec4(1.0f), 0.0f, 0.9f, glm::mat4(1.0f), glm::vec2(15.0f, 15.0f));
+        scene.addPlane(renderer.getBufferManager(), renderer.getMaterialManager(), groundTex, glm::vec4(1.0f), 0.0f,
+                       0.9f, glm::mat4(1.0f), glm::vec2(15.0f, 15.0f));
 
         uint32_t sharedMat =
             scene.createSharedMaterial(renderer.getMaterialManager(), checkerTex, glm::vec4(1.0f), 0.0f, 0.5f);
@@ -152,8 +124,77 @@ auto main() -> int {
         }
     }
 
-    // Fix dummy body leak: we added an extra; physics already has ground. Recreate cleanly is ok.
-    // upload materials
+    camera.position = glm::vec3(6.0f, 6.0f, 9.0f);
+    camera.yaw = -125.0f;
+    camera.pitch = -28.0f;
+    outCamBody = physics.createSphere(0.4f, camera.position, true);
+    return true;
+}
+
+auto main(int argc, char** argv) -> int {
+    int sceneMode = 1;
+    if (argc > 1) {
+        std::string arg = argv[1];
+        if (arg == "2" || arg == "physics" || arg == "cubes")
+            sceneMode = 2;
+        else if (arg == "1" || arg == "sponza")
+            sceneMode = 1;
+        else {
+            char* end = nullptr;
+            long v = std::strtol(arg.c_str(), &end, 10);
+            if (end != arg.c_str() && v == 2)
+                sceneMode = 2;
+        }
+    }
+
+    std::signal(SIGINT, [](int) -> void { gRunning.store(false); });
+    std::signal(SIGTERM, [](int) -> void { gRunning.store(false); });
+
+    std::println("Onora Engine v{} [scene={}]", VERSION, sceneMode == 2 ? "physics" : "sponza");
+
+    InputSystem input;
+    Window window;
+
+    if (!window.initialize(1280, 720, "Onora Engine")) {
+        std::println(stderr, "Failed to initialize window");
+        return 1;
+    }
+
+    window.setInputSystem(&input);
+
+    Renderer renderer;
+    if (!renderer.initialize(window.getNativeHandle())) {
+        std::println(stderr, "Failed to initialize renderer");
+        return 1;
+    }
+
+    PhysicsWorld physics;
+    std::vector<uint32_t> cubeNodes;
+    JPH::BodyID camBody;
+    bool isPhysics = (sceneMode == 2);
+    if (isPhysics) {
+        if (!physics.init()) {
+            std::println(stderr, "Failed to init physics");
+            return 1;
+        }
+    }
+
+    Scene scene;
+    Camera camera;
+
+    if (isPhysics) {
+        if (!setupPhysicsScene(scene, renderer, physics, cubeNodes, camBody, camera)) {
+            renderer.shutdown();
+            return 1;
+        }
+    } else {
+        camera.position = glm::vec3(0.0f, 0.0f, 3.0f);
+        if (!setupSponzaScene(scene, renderer)) {
+            renderer.shutdown();
+            return 1;
+        }
+    }
+
     renderer.getMaterialManager().uploadToGpu();
     renderer.updateMaterialSsboDescriptor();
 
@@ -166,7 +207,6 @@ auto main() -> int {
 
     {
         VkCommandBuffer cmd = renderer.beginSingleTimeCommands();
-
         auto envTexOpt = renderer.getTextureManager().loadFromHDR("assets/sky.hdr", cmd);
         if (envTexOpt) {
             renderer.getIblManager().precompute(cmd, *envTexOpt, renderer.getTextureManager(),
@@ -175,20 +215,12 @@ auto main() -> int {
         } else {
             std::println(stderr, "warning: failed to load sky.hdr, IBL disabled");
         }
-
         renderer.endSingleTimeCommands(cmd);
         renderer.getTextureManager().freePendingStaging();
     }
 
     renderer.updateIBLDescriptors();
     renderer.updateSkyboxDescriptor();
-
-    Camera camera;
-    camera.position = glm::vec3(6.0f, 6.0f, 9.0f);
-    camera.yaw = -125.0f;
-    camera.pitch = -28.0f;
-
-    auto camBody = physics.createSphere(0.4f, camera.position, true);
 
     LightData lightData{};
     lightData.ambientAndIntensity = glm::vec4(0.03f, 0.03f, 0.03f, 1.0f);
@@ -198,16 +230,24 @@ auto main() -> int {
     lightData.lights[0].colorAndIntensity = glm::vec4(1.0f, 1.0f, 1.0f, 3.0f);
     lightData.lights[0].directionAndRange = glm::vec4(
         -std::numbers::inv_sqrt3_v<float>, -std::numbers::inv_sqrt3_v<float>, -std::numbers::inv_sqrt3_v<float>, 0.0f);
-
-    lightData.lights[1].positionAndType = glm::vec4(-2.0f, 4.0f, 2.0f, 1.0f);
-    lightData.lights[1].colorAndIntensity = glm::vec4(1.0f, 0.8f, 0.6f, 8.0f);
-    lightData.lights[1].directionAndRange = glm::vec4(0.0f, -1.0f, 0.0f, 25.0f);
+    if (isPhysics) {
+        lightData.lights[1].positionAndType = glm::vec4(-2.0f, 4.0f, 2.0f, 1.0f);
+        lightData.lights[1].colorAndIntensity = glm::vec4(1.0f, 0.8f, 0.6f, 8.0f);
+        lightData.lights[1].directionAndRange = glm::vec4(0.0f, -1.0f, 0.0f, 25.0f);
+    } else {
+        lightData.lights[1].positionAndType = glm::vec4(-2.0f, 2.0f, 2.0f, 1.0f);
+        lightData.lights[1].colorAndIntensity = glm::vec4(1.0f, 0.8f, 0.6f, 5.0f);
+        lightData.lights[1].directionAndRange = glm::vec4(0.0f, -1.0f, 0.0f, 20.0f);
+    }
 
     double lastTime = glfwGetTime();
     bool firstFrame = true;
 
     bool mouseCaptured = true;
     glfwSetInputMode(window.getNativeHandle(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    if (glfwRawMouseMotionSupported()) {
+        glfwSetInputMode(window.getNativeHandle(), GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+    }
 
     while (!window.shouldClose() && gRunning.load()) {
         {
@@ -220,20 +260,21 @@ auto main() -> int {
             mouseCaptured = !mouseCaptured;
             glfwSetInputMode(window.getNativeHandle(), GLFW_CURSOR,
                              mouseCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+            if (glfwRawMouseMotionSupported()) {
+                glfwSetInputMode(window.getNativeHandle(), GLFW_RAW_MOUSE_MOTION,
+                                 mouseCaptured ? GLFW_TRUE : GLFW_FALSE);
+            }
             std::println("Onora: mouse {}", mouseCaptured ? "captured" : "released");
         }
         if (input.isJustPressed(GLFW_KEY_ESCAPE)) {
             break;
         }
-        if (input.isJustPressed(GLFW_KEY_R)) {
+        if (isPhysics && input.isJustPressed(GLFW_KEY_R)) {
             auto& nodes = scene.getNodesMutable();
             for (uint32_t nid : cubeNodes) {
                 glm::vec3 rnd((rand() % 100) / 100.0f * 2 - 1, 0, (rand() % 100) / 100.0f * 2 - 1);
                 nodes[nid].worldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(rnd.x, 7.0f, rnd.z));
             }
-            // recreate physics bodies for reset: simplest re-init bodies at same ptrs
-            // (keep synced ptrs, remove old bodies via physics recreation is complex; just teleport via BodyInterface)
-            // For demo: physics update will snap; we recreate world? skip.
         }
 
         double currentTime = glfwGetTime();
@@ -243,31 +284,26 @@ auto main() -> int {
             deltaTime = 0.0f;
             firstFrame = false;
         }
-        deltaTime = std::min(deltaTime, 1.0f / 30.0f);
+        if (isPhysics)
+            deltaTime = std::min(deltaTime, 1.0f / 30.0f);
 
         {
             CpuScopeTimer timer(renderer.getProfiler().cpuCameraUpdate);
             int forward = 0;
             int right = 0;
             int up = 0;
-            if (input.isKeyDown(GLFW_KEY_W)) {
+            if (input.isKeyDown(GLFW_KEY_W))
                 forward += 1;
-            }
-            if (input.isKeyDown(GLFW_KEY_S)) {
+            if (input.isKeyDown(GLFW_KEY_S))
                 forward -= 1;
-            }
-            if (input.isKeyDown(GLFW_KEY_D)) {
+            if (input.isKeyDown(GLFW_KEY_D))
                 right += 1;
-            }
-            if (input.isKeyDown(GLFW_KEY_A)) {
+            if (input.isKeyDown(GLFW_KEY_A))
                 right -= 1;
-            }
-            if (input.isKeyDown(GLFW_KEY_SPACE)) {
+            if (input.isKeyDown(GLFW_KEY_SPACE))
                 up += 1;
-            }
-            if (input.isKeyDown(GLFW_KEY_LEFT_SHIFT)) {
+            if (input.isKeyDown(GLFW_KEY_LEFT_SHIFT))
                 up -= 1;
-            }
             camera.processKeyboard(forward, right, up, deltaTime);
 
             double mx, my;
@@ -275,35 +311,33 @@ auto main() -> int {
             if (mouseCaptured && (mx != 0.0 || my != 0.0)) {
                 camera.processMouse(static_cast<float>(mx), static_cast<float>(-my));
             }
-            if (camera.position.y < -20.0f) {
+            if (isPhysics && camera.position.y < -20.0f)
                 camera.position.y = -20.0f;
-            }
         }
 
-        physics.moveKinematic(camBody, camera.position, glm::quat(1, 0, 0, 0));
-
-        if (input.isJustPressed(GLFW_MOUSE_BUTTON_LEFT) && mouseCaptured) {
-            glm::vec3 origin = camera.position;
-            glm::vec3 dir = camera.getFront();
-            auto hit = physics.rayCast(origin + dir * 0.5f, dir, 50.0f);
-            if (!hit.IsInvalid()) {
-                physics.applyImpulse(hit, dir * 10.0f + glm::vec3(0, 2, 0));
-                std::println("hit cube -> impulse");
+        if (isPhysics) {
+            physics.moveKinematic(camBody, camera.position, glm::quat(1, 0, 0, 0));
+            if (input.isJustPressed(GLFW_MOUSE_BUTTON_LEFT) && mouseCaptured) {
+                glm::vec3 origin = camera.position;
+                glm::vec3 dir = camera.getFront();
+                auto hit = physics.rayCast(origin + dir * 0.5f, dir, 50.0f);
+                if (!hit.IsInvalid()) {
+                    physics.applyImpulse(hit, dir * 10.0f + glm::vec3(0, 2, 0));
+                    std::println("hit cube -> impulse");
+                }
             }
-        }
-        if (input.isJustPressed(GLFW_MOUSE_BUTTON_RIGHT) && mouseCaptured) {
-            glm::vec3 origin = camera.position;
-            glm::vec3 dir = camera.getFront();
-            auto hit = physics.rayCast(origin + dir * 0.5f, dir, 50.0f);
-            if (!hit.IsInvalid()) {
-                physics.applyImpulse(hit, -dir * 8.0f);
-                std::println("hit cube -> pull");
+            if (input.isJustPressed(GLFW_MOUSE_BUTTON_RIGHT) && mouseCaptured) {
+                glm::vec3 origin = camera.position;
+                glm::vec3 dir = camera.getFront();
+                auto hit = physics.rayCast(origin + dir * 0.5f, dir, 50.0f);
+                if (!hit.IsInvalid()) {
+                    physics.applyImpulse(hit, -dir * 8.0f);
+                    std::println("hit cube -> pull");
+                }
             }
+            physics.update(deltaTime);
+            scene.updateRenderObjects();
         }
-
-        physics.update(deltaTime);
-
-        scene.updateRenderObjects();
 
         float aspect = static_cast<float>(renderer.getSwapchainExtent().width) /
                        static_cast<float>(renderer.getSwapchainExtent().height);
@@ -317,9 +351,7 @@ auto main() -> int {
     }
 
     vkDeviceWaitIdle(renderer.getDevice());
-
     renderer.getProfiler().printSummaryReport();
-
     scene.destroy(renderer.getBufferManager());
     renderer.shutdown();
     window.shutdown();

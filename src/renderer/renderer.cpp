@@ -1734,6 +1734,8 @@ auto Renderer::initImgui(GLFWwindow* window) -> bool {
         &m_instance);
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     ImGui::StyleColorsDark();
     ImGui_ImplGlfw_InitForVulkan(window, true);
     ImGui_ImplVulkan_InitInfo ii{};
@@ -2009,6 +2011,16 @@ auto Renderer::endSingleTimeCommands(VkCommandBuffer cmd) -> void {
 
 auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& objects, const CameraData& camera,
                          const LightData& lightData) -> void {
+    {
+        int fbW = 0, fbH = 0;
+        glfwGetFramebufferSize(window, &fbW, &fbH);
+        if (fbW > 0 && fbH > 0 &&
+            (static_cast<uint32_t>(fbW) != m_swapchainExtent.width ||
+             static_cast<uint32_t>(fbH) != m_swapchainExtent.height)) {
+            recreateSwapchain(window);
+            return;
+        }
+    }
     CpuScopeTimer frameCpuTimer(m_profiler.cpuTotalFrame);
     {
         CpuScopeTimer fenceTimer(m_profiler.cpuFenceWait);
