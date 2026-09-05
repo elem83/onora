@@ -54,13 +54,13 @@ inline auto isVisibleAABB(const Frustum& f, const glm::vec3& bmin, const glm::ve
 
 inline auto worldAABB(const glm::vec3& lmin, const glm::vec3& lmax, const glm::mat4& m, glm::vec3& outMin,
                       glm::vec3& outMax) -> void {
-    glm::vec3 center = (lmin + lmax) * 0.5f;
-    glm::vec3 ext = (lmax - lmin) * 0.5f;
-    glm::vec3 wCenter = glm::vec3(m * glm::vec4(center, 1.0f));
-    glm::vec3 xAxis = glm::vec3(m[0]);
-    glm::vec3 yAxis = glm::vec3(m[1]);
-    glm::vec3 zAxis = glm::vec3(m[2]);
-    glm::vec3 wExt = glm::abs(xAxis) * ext.x + glm::abs(yAxis) * ext.y + glm::abs(zAxis) * ext.z;
+    auto center = (lmin + lmax) * 0.5f;
+    auto ext = (lmax - lmin) * 0.5f;
+    auto wCenter = glm::vec3(m * glm::vec4(center, 1.0f));
+    auto xAxis = glm::vec3(m[0]);
+    auto yAxis = glm::vec3(m[1]);
+    auto zAxis = glm::vec3(m[2]);
+    auto wExt = glm::abs(xAxis) * ext.x + glm::abs(yAxis) * ext.y + glm::abs(zAxis) * ext.z;
     outMin = wCenter - wExt;
     outMax = wCenter + wExt;
 }

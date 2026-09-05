@@ -123,6 +123,13 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(imgui)
 
 FetchContent_Declare(
+    entt
+    GIT_REPOSITORY https://github.com/skypjack/entt.git
+    GIT_TAG        v3.15.0
+)
+FetchContent_MakeAvailable(entt)
+
+FetchContent_Declare(
     jolt
     GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
     GIT_TAG        v5.1.0
@@ -258,5 +265,5 @@ target_include_directories(onora PRIVATE
     ${FFX_INCLUDE}
 )
 target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"" GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui Threads::Threads Jolt)
+target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui Threads::Threads Jolt EnTT::EnTT)
 add_dependencies(onora shaders)

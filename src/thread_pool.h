@@ -15,7 +15,7 @@ class ThreadPool {
             n = 4;
         }
         for (size_t i = 0; i < n; ++i) {
-            m_workers.emplace_back([this] {
+            m_workers.emplace_back([this] -> void {
                 for (;;) {
                     std::function<void()> task;
                     {

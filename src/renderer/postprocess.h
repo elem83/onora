@@ -18,34 +18,35 @@ struct PostProcessSettings {
 class PostProcess {
    public:
     static constexpr uint32_t FRAMES = 2;
-    bool init(VkDevice device, VkPhysicalDevice phys, VmaAllocator allocator);
-    void destroy();
+    auto init(VkDevice device, VkPhysicalDevice phys, VmaAllocator allocator) -> bool;
+    auto destroy() -> void;
     void recreate(VkExtent2D extent) {
         m_extent = extent;
     }
-    bool createPipelines();
-    void resetPool(uint32_t frame) {
-        if (frame < FRAMES && m_pools[frame])
+    auto createPipelines() -> bool;
+    auto resetPool(uint32_t frame) -> void {
+        if (frame < FRAMES && m_pools[frame]) {
             vkResetDescriptorPool(m_device, m_pools[frame], 0);
+        }
     }
-    void dispatchCAS(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
-                     VkExtent2D inExtent, VkExtent2D outExtent, float sharpness);
-    void dispatchFSR_EASU(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
-                          VkExtent2D inExtent, VkExtent2D outExtent);
-    void dispatchFSR_RCAS(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
-                          VkExtent2D extent, float sharpness);
-    void dispatchLPM(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
-                     VkExtent2D extent);
-    VkSampler getSampler() const {
+    auto dispatchCAS(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
+                     VkExtent2D inExtent, VkExtent2D outExtent, float sharpness) -> void;
+    auto dispatchFsrEasu(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
+                         VkExtent2D inExtent, VkExtent2D outExtent) -> void;
+    auto dispatchFsrRcas(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView,
+                         VkExtent2D extent, float sharpness) -> void;
+    auto dispatchLPM(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
+                     VkExtent2D extent) -> void;
+    [[nodiscard]] auto getSampler() const -> VkSampler {
         return m_sampler;
     }
 
    private:
-    bool createLayouts();
-    bool createUniformBuffers();
-    bool createSampler();
-    bool createDescriptorPool();
-    VkShaderModule loadModule(const char* path);
+    auto createLayouts() -> bool;
+    auto createUniformBuffers() -> bool;
+    auto createSampler() -> bool;
+    auto createDescriptorPool() -> bool;
+    auto loadModule(const char* path) -> VkShaderModule;
     VkDevice m_device = VK_NULL_HANDLE;
     VkPhysicalDevice m_phys = VK_NULL_HANDLE;
     VmaAllocator m_alloc = VK_NULL_HANDLE;

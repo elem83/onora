@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <print>
 #include <string>
-#include <vector>
 
 struct StageTiming {
     std::string name;
@@ -25,7 +24,7 @@ struct StageTiming {
         count++;
     }
 
-    [[nodiscard]] double average() const {
+    [[nodiscard]] auto average() const -> double {
         return count > 0 ? (totalMs / static_cast<double>(count)) : 0.0;
     }
 };

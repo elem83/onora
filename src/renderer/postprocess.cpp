@@ -1,6 +1,5 @@
 #include "postprocess.h"
 
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 
@@ -18,13 +17,14 @@ static float _ffx_fs2S;
 static float _ffx_hdr10S;
 static uint32_t _ffx_lpmCtl[96];
 static void LpmSetupOut(uint32_t i, uint32_t* v) {
-    for (int j = 0; j < 4; ++j)
-        _ffx_lpmCtl[i * 4 + j] = v[j];
+    for (int j = 0; j < 4; ++j) {
+      _ffx_lpmCtl[i * 4 + j] = v[j];
+    }
 }
 #include <FidelityFX/gpu/lpm/ffx_lpm.h>
 // clang-format on
 
-static std::vector<uint32_t> loadSpvFile(const char* path) {
+static auto loadSpvFile(const char* path) -> std::vector<uint32_t> {
     std::ifstream f(path, std::ios::ate | std::ios::binary);
     if (!f.is_open()) {
         std::println(stderr, "FFX: failed to open {}", path);
@@ -37,66 +37,88 @@ static std::vector<uint32_t> loadSpvFile(const char* path) {
     return b;
 }
 
-bool PostProcess::init(VkDevice device, VkPhysicalDevice phys, VmaAllocator allocator) {
+auto PostProcess::init(VkDevice device, VkPhysicalDevice phys, VmaAllocator allocator) -> bool {
     m_device = device;
     m_phys = phys;
     m_alloc = allocator;
-    if (!createSampler())
+    if (!createSampler()) {
         return false;
-    if (!createDescriptorPool())
+    }
+    if (!createDescriptorPool()) {
         return false;
-    if (!createUniformBuffers())
+    }
+    if (!createUniformBuffers()) {
         return false;
-    if (!createLayouts())
+    }
+    if (!createLayouts()) {
         return false;
-    if (!createPipelines())
+    }
+    if (!createPipelines()) {
         return false;
+    }
     return true;
 }
 void PostProcess::destroy() {
-    if (!m_device)
+    if (!m_device) {
         return;
+    }
     vkDeviceWaitIdle(m_device);
-    if (m_casPipeline)
+    if (m_casPipeline) {
         vkDestroyPipeline(m_device, m_casPipeline, nullptr);
-    if (m_easuPipeline)
+    }
+    if (m_easuPipeline) {
         vkDestroyPipeline(m_device, m_easuPipeline, nullptr);
-    if (m_rcasPipeline)
+    }
+    if (m_rcasPipeline) {
         vkDestroyPipeline(m_device, m_rcasPipeline, nullptr);
-    if (m_lpmPipeline)
+    }
+    if (m_lpmPipeline) {
         vkDestroyPipeline(m_device, m_lpmPipeline, nullptr);
-    if (m_casPipeLayout)
+    }
+    if (m_casPipeLayout) {
         vkDestroyPipelineLayout(m_device, m_casPipeLayout, nullptr);
-    if (m_easuPipeLayout)
+    }
+    if (m_easuPipeLayout) {
         vkDestroyPipelineLayout(m_device, m_easuPipeLayout, nullptr);
-    if (m_rcasPipeLayout)
+    }
+    if (m_rcasPipeLayout) {
         vkDestroyPipelineLayout(m_device, m_rcasPipeLayout, nullptr);
-    if (m_lpmPipeLayout)
+    }
+    if (m_lpmPipeLayout) {
         vkDestroyPipelineLayout(m_device, m_lpmPipeLayout, nullptr);
-    if (m_casLayout)
+    }
+    if (m_casLayout) {
         vkDestroyDescriptorSetLayout(m_device, m_casLayout, nullptr);
-    if (m_easuLayout)
+    }
+    if (m_easuLayout) {
         vkDestroyDescriptorSetLayout(m_device, m_easuLayout, nullptr);
-    if (m_rcasLayout)
+    }
+    if (m_rcasLayout) {
         vkDestroyDescriptorSetLayout(m_device, m_rcasLayout, nullptr);
-    if (m_lpmLayout)
+    }
+    if (m_lpmLayout) {
         vkDestroyDescriptorSetLayout(m_device, m_lpmLayout, nullptr);
-    for (auto p : m_pools)
-        if (p)
+    }
+    for (auto p : m_pools) {
+        if (p) {
             vkDestroyDescriptorPool(m_device, p, nullptr);
-    auto freeU = [&](Ubuf& u) {
-        if (u.buf)
+        }
+    }
+    auto freeU = [&](Ubuf& u) -> void {
+        if (u.buf) {
             vmaDestroyBuffer(m_alloc, u.buf, u.alloc);
+        }
     };
     freeU(m_casUbo);
     freeU(m_fsrEasuUbo);
     freeU(m_fsrRcasUbo);
     freeU(m_lpmUbo);
-    if (m_sampler)
+    if (m_sampler) {
         vkDestroySampler(m_device, m_sampler, nullptr);
+    }
     m_device = VK_NULL_HANDLE;
 }
-bool PostProcess::createSampler() {
+auto PostProcess::createSampler() -> bool {
     VkSamplerCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     ci.magFilter = VK_FILTER_LINEAR;
@@ -106,12 +128,12 @@ bool PostProcess::createSampler() {
     ci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     return vkCreateSampler(m_device, &ci, nullptr, &m_sampler) == VK_SUCCESS;
 }
-bool PostProcess::createDescriptorPool() {
+auto PostProcess::createDescriptorPool() -> bool {
     VkDescriptorPoolSize sizes[] = {
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
-        {VK_DESCRIPTOR_TYPE_SAMPLER, 64},
-        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
+        {.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 64},
+        {.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = 64},
+        {.type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 64},
+        {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 64},
     };
     for (uint32_t i = 0; i < FRAMES; i++) {
         VkDescriptorPoolCreateInfo ci{};
@@ -120,13 +142,14 @@ bool PostProcess::createDescriptorPool() {
         ci.maxSets = 64;
         ci.poolSizeCount = 4;
         ci.pPoolSizes = sizes;
-        if (vkCreateDescriptorPool(m_device, &ci, nullptr, &m_pools[i]) != VK_SUCCESS)
+        if (vkCreateDescriptorPool(m_device, &ci, nullptr, &m_pools[i]) != VK_SUCCESS) {
             return false;
+        }
     }
     return true;
 }
-bool PostProcess::createUniformBuffers() {
-    auto make = [&](Ubuf& u, VkDeviceSize sz) {
+auto PostProcess::createUniformBuffers() -> bool {
+    auto make = [&](Ubuf& u, VkDeviceSize sz) -> bool {
         VkBufferCreateInfo bi{};
         bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bi.size = sz;
@@ -135,22 +158,27 @@ bool PostProcess::createUniformBuffers() {
         ai.usage = VMA_MEMORY_USAGE_AUTO;
         ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
         VmaAllocationInfo inf{};
-        if (vmaCreateBuffer(m_alloc, &bi, &ai, &u.buf, &u.alloc, &inf) != VK_SUCCESS)
+        if (vmaCreateBuffer(m_alloc, &bi, &ai, &u.buf, &u.alloc, &inf) != VK_SUCCESS) {
             return false;
+        }
         u.size = sz;
         return true;
     };
-    if (!make(m_casUbo, 32))
+    if (!make(m_casUbo, 32)) {
         return false;
-    if (!make(m_fsrEasuUbo, 80))
+    }
+    if (!make(m_fsrEasuUbo, 80)) {
         return false;
-    if (!make(m_fsrRcasUbo, 80))
+    }
+    if (!make(m_fsrRcasUbo, 80)) {
         return false;
-    if (!make(m_lpmUbo, 416))
+    }
+    if (!make(m_lpmUbo, 416)) {
         return false;
+    }
     return true;
 }
-bool PostProcess::createLayouts() {
+auto PostProcess::createLayouts() -> bool {
     {
         VkDescriptorSetLayoutBinding b[4]{};
         b[0].binding = 0;
@@ -173,8 +201,9 @@ bool PostProcess::createLayouts() {
         ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         ci.bindingCount = 4;
         ci.pBindings = b;
-        if (vkCreateDescriptorSetLayout(m_device, &ci, nullptr, &m_casLayout) != VK_SUCCESS)
+        if (vkCreateDescriptorSetLayout(m_device, &ci, nullptr, &m_casLayout) != VK_SUCCESS) {
             return false;
+        }
     }
     {
         VkDescriptorSetLayoutBinding b[5]{};
@@ -202,8 +231,9 @@ bool PostProcess::createLayouts() {
         ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         ci.bindingCount = 5;
         ci.pBindings = b;
-        if (vkCreateDescriptorSetLayout(m_device, &ci, nullptr, &m_easuLayout) != VK_SUCCESS)
+        if (vkCreateDescriptorSetLayout(m_device, &ci, nullptr, &m_easuLayout) != VK_SUCCESS) {
             return false;
+        }
     }
     {
         VkDescriptorSetLayoutBinding b[3]{};
@@ -223,49 +253,56 @@ bool PostProcess::createLayouts() {
         ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         ci.bindingCount = 3;
         ci.pBindings = b;
-        if (vkCreateDescriptorSetLayout(m_device, &ci, nullptr, &m_rcasLayout) != VK_SUCCESS)
+        if (vkCreateDescriptorSetLayout(m_device, &ci, nullptr, &m_rcasLayout) != VK_SUCCESS) {
             return false;
-        if (vkCreateDescriptorSetLayout(m_device, &ci, nullptr, &m_lpmLayout) != VK_SUCCESS)
+        }
+        if (vkCreateDescriptorSetLayout(m_device, &ci, nullptr, &m_lpmLayout) != VK_SUCCESS) {
             return false;
+        }
     }
     {
         VkPipelineLayoutCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         ci.setLayoutCount = 1;
         ci.pSetLayouts = &m_casLayout;
-        if (vkCreatePipelineLayout(m_device, &ci, nullptr, &m_casPipeLayout) != VK_SUCCESS)
+        if (vkCreatePipelineLayout(m_device, &ci, nullptr, &m_casPipeLayout) != VK_SUCCESS) {
             return false;
+        }
     }
     {
         VkPipelineLayoutCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         ci.setLayoutCount = 1;
         ci.pSetLayouts = &m_easuLayout;
-        if (vkCreatePipelineLayout(m_device, &ci, nullptr, &m_easuPipeLayout) != VK_SUCCESS)
+        if (vkCreatePipelineLayout(m_device, &ci, nullptr, &m_easuPipeLayout) != VK_SUCCESS) {
             return false;
+        }
     }
     {
         VkPipelineLayoutCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         ci.setLayoutCount = 1;
         ci.pSetLayouts = &m_rcasLayout;
-        if (vkCreatePipelineLayout(m_device, &ci, nullptr, &m_rcasPipeLayout) != VK_SUCCESS)
+        if (vkCreatePipelineLayout(m_device, &ci, nullptr, &m_rcasPipeLayout) != VK_SUCCESS) {
             return false;
+        }
     }
     {
         VkPipelineLayoutCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         ci.setLayoutCount = 1;
         ci.pSetLayouts = &m_lpmLayout;
-        if (vkCreatePipelineLayout(m_device, &ci, nullptr, &m_lpmPipeLayout) != VK_SUCCESS)
+        if (vkCreatePipelineLayout(m_device, &ci, nullptr, &m_lpmPipeLayout) != VK_SUCCESS) {
             return false;
+        }
     }
     return true;
 }
-VkShaderModule PostProcess::loadModule(const char* path) {
+auto PostProcess::loadModule(const char* path) -> VkShaderModule {
     auto code = loadSpvFile(path);
-    if (code.empty())
+    if (code.empty()) {
         return VK_NULL_HANDLE;
+    }
     VkShaderModuleCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     ci.codeSize = code.size() * 4;
@@ -274,8 +311,8 @@ VkShaderModule PostProcess::loadModule(const char* path) {
     vkCreateShaderModule(m_device, &ci, nullptr, &m);
     return m;
 }
-bool PostProcess::createPipelines() {
-    auto mk = [&](VkShaderModule mod, VkPipelineLayout layout, VkPipeline* out) {
+auto PostProcess::createPipelines() -> bool {
+    auto mk = [&](VkShaderModule mod, VkPipelineLayout layout, VkPipeline* out) -> bool {
         VkPipelineShaderStageCreateInfo st{};
         st.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         st.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -295,41 +332,48 @@ bool PostProcess::createPipelines() {
     if (m0) {
         ok &= mk(m0, m_casPipeLayout, &m_casPipeline);
         vkDestroyShaderModule(m_device, m0, nullptr);
-    } else
+    } else {
         ok = false;
+    }
     if (m1) {
         ok &= mk(m1, m_easuPipeLayout, &m_easuPipeline);
         vkDestroyShaderModule(m_device, m1, nullptr);
-    } else
+    } else {
         ok = false;
+    }
     if (m2) {
         ok &= mk(m2, m_rcasPipeLayout, &m_rcasPipeline);
         vkDestroyShaderModule(m_device, m2, nullptr);
-    } else
+    } else {
         ok = false;
+    }
     if (m3) {
         ok &= mk(m3, m_lpmPipeLayout, &m_lpmPipeline);
         vkDestroyShaderModule(m_device, m3, nullptr);
-    } else
+    } else {
         ok = false;
-    if (!ok)
+    }
+    if (!ok) {
         std::println(stderr, "FFX: pipeline creation failed");
-    else
-        std::println("FFX: pipelines created CAS={} EASU={} RCAS={} LPM={}", (void*)m_casPipeline,
-                     (void*)m_easuPipeline, (void*)m_rcasPipeline, (void*)m_lpmPipeline);
+    } else {
+        std::println("FFX: pipelines created CAS={} EASU={} RCAS={} LPM={}", reinterpret_cast<void*>(m_casPipeline),
+                     reinterpret_cast<void*>(m_easuPipeline), reinterpret_cast<void*>(m_rcasPipeline),
+                     reinterpret_cast<void*>(m_lpmPipeline));
+    }
     return ok;
 }
 void PostProcess::dispatchCAS(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView,
                               VkExtent2D inExtent, VkExtent2D outExtent, float sharpness) {
-    if (!m_casPipeline)
+    if (!m_casPipeline) {
         return;
+    }
     FfxUInt32x4 c0{}, c1{};
-    ffxCasSetup(c0, c1, sharpness, (float)inExtent.width, (float)inExtent.height, (float)outExtent.width,
-                (float)outExtent.height);
+    ffxCasSetup(c0, c1, sharpness, static_cast<float>(inExtent.width), static_cast<float>(inExtent.height),
+                static_cast<float>(outExtent.width), static_cast<float>(outExtent.height));
     void* p = nullptr;
     vmaMapMemory(m_alloc, m_casUbo.alloc, &p);
     memcpy(p, c0, sizeof(c0));
-    memcpy((char*)p + 16, c1, sizeof(c1));
+    memcpy(static_cast<char*>(p) + 16, c1, sizeof(c1));
     vmaUnmapMemory(m_alloc, m_casUbo.alloc);
     VkDescriptorSet set{};
     VkDescriptorSetAllocateInfo ai{};
@@ -380,13 +424,15 @@ void PostProcess::dispatchCAS(VkCommandBuffer cmd, uint32_t frame, VkImageView i
     uint32_t dx = (outExtent.width + 15) / 16, dy = (outExtent.height + 15) / 16;
     vkCmdDispatch(cmd, dx, dy, 1);
 }
-void PostProcess::dispatchFSR_EASU(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView,
-                                   VkExtent2D inExtent, VkExtent2D outExtent) {
-    if (!m_easuPipeline)
+void PostProcess::dispatchFsrEasu(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView,
+                                  VkExtent2D inExtent, VkExtent2D outExtent) {
+    if (!m_easuPipeline) {
         return;
+    }
     FfxUInt32x4 c0{}, c1{}, c2{}, c3{};
-    ffxFsrPopulateEasuConstants(c0, c1, c2, c3, (float)inExtent.width, (float)inExtent.height, (float)outExtent.width,
-                                (float)outExtent.height, (float)outExtent.width, (float)outExtent.height);
+    ffxFsrPopulateEasuConstants(c0, c1, c2, c3, static_cast<float>(inExtent.width), static_cast<float>(inExtent.height),
+                                static_cast<float>(outExtent.width), static_cast<float>(outExtent.height),
+                                static_cast<float>(outExtent.width), static_cast<float>(outExtent.height));
     struct {
         FfxUInt32x4 c0, c1, c2, c3, s;
     } consts{};
@@ -460,10 +506,11 @@ void PostProcess::dispatchFSR_EASU(VkCommandBuffer cmd, uint32_t frame, VkImageV
     uint32_t dx = (outExtent.width + 15) / 16, dy = (outExtent.height + 15) / 16;
     vkCmdDispatch(cmd, dx, dy, 1);
 }
-void PostProcess::dispatchFSR_RCAS(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView,
-                                   VkExtent2D extent, float sharpness) {
-    if (!m_rcasPipeline)
+void PostProcess::dispatchFsrRcas(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView,
+                                  VkExtent2D extent, float sharpness) {
+    if (!m_rcasPipeline) {
         return;
+    }
     FfxUInt32x4 con{};
     float s = (-2.0f * sharpness) + 2.0f;
     FsrRcasCon(con, s);
