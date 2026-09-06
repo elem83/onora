@@ -39,7 +39,21 @@ run() {
 
 lint() {
   [ -f "$BUILD_DIR/compile_commands.json" ] || configure
-  clang-tidy -p "$BUILD_DIR" -header-filter='src/.*' src/**/*.cpp 2>&1 | grep -v "_deps"
+  _src_abs="$(cd "$(dirname "$0")" && pwd)/src/"
+  set +e
+  run-clang-tidy \
+    -p "$BUILD_DIR" \
+    -header-filter="$_src_abs" \
+    -warnings-as-errors='*' \
+    src/**/*.cpp 2>&1
+  status=$?
+  set -e
+  if [ "$status" -eq 0 ]; then
+    echo "lint: PASS"
+  else
+    echo "lint: FAIL"
+  fi
+  return "$status"
 }
 
 fmt() {

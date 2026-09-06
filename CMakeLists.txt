@@ -76,8 +76,8 @@ FetchContent_Declare(
 )
 set(VOLK_PULL_IN_VULKAN OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(volk)
-target_include_directories(volk PUBLIC "${vulkan-headers_SOURCE_DIR}/include")
-target_include_directories(volk_headers INTERFACE "${vulkan-headers_SOURCE_DIR}/include")
+target_include_directories(volk SYSTEM PUBLIC "${vulkan-headers_SOURCE_DIR}/include")
+target_include_directories(volk_headers SYSTEM INTERFACE "${vulkan-headers_SOURCE_DIR}/include")
 
 FetchContent_Declare(
     vma
@@ -172,7 +172,7 @@ add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
 )
-target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC glfw volk_headers)
 target_compile_definitions(imgui PUBLIC VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
 
@@ -270,8 +270,8 @@ add_executable(onora
     src/game/falling_cubes_game.cpp
 )
 
-target_include_directories(onora PRIVATE
-    src
+target_include_directories(onora PRIVATE src)
+target_include_directories(onora SYSTEM PRIVATE
     ${cgltf_SOURCE_DIR}
     ${stb_SOURCE_DIR}
     ${FFX_INCLUDE}

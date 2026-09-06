@@ -28,7 +28,7 @@ Checks: >
   google-runtime-float,
   google-runtime-operator,
 
-HeaderFilterRegex: 'src/.*\.h$'
+HeaderFilterRegex: '.*/onora/src/.*'
 
 CheckOptions:
   - key: modernize-use-trailing-return-type.AnalyzeValues
