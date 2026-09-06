@@ -272,6 +272,7 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     createImguiPool();
     initImgui(window);
     m_lastFpsTime = std::chrono::steady_clock::now();
+    m_profiler.sessionStartTime = std::chrono::steady_clock::now();
 
     std::println("Onora: renderer initialized (Vulkan 1.3, dynamic rendering, PBR + FFX)");
     return true;
@@ -509,22 +510,84 @@ auto Renderer::createInstance() -> bool {
     const char** glfwExts = glfwGetRequiredInstanceExtensions(&glfwExtCount);
 
     std::vector<const char*> extensions(glfwExts, glfwExts + glfwExtCount);
-    extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    bool hasDebugUtils = false;
+    {
+        uint32_t extCount = 0;
+        vkEnumerateInstanceExtensionProperties(nullptr, &extCount, nullptr);
+        std::vector<VkExtensionProperties> exts(extCount);
+        vkEnumerateInstanceExtensionProperties(nullptr, &extCount, exts.data());
+        for (auto& e : exts) {
+            if (std::string_view(e.extensionName) == VK_EXT_DEBUG_UTILS_EXTENSION_NAME) {
+                hasDebugUtils = true;
+                break;
+            }
+        }
+    }
+    if (hasDebugUtils) {
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    }
+
+    bool hasValidation = false;
+    {
+        uint32_t layerCount = 0;
+        vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
+        std::vector<VkLayerProperties> layers(layerCount);
+        vkEnumerateInstanceLayerProperties(&layerCount, layers.data());
+        for (auto& l : layers) {
+            if (std::string_view(l.layerName) == "VK_LAYER_KHRONOS_validation") {
+                hasValidation = true;
+                break;
+            }
+        }
+    }
+
+    VkDebugUtilsMessengerCreateInfoEXT dbgInfo{};
+    dbgInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+    dbgInfo.messageSeverity =
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    dbgInfo.messageType =
+        VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    dbgInfo.pfnUserCallback = [](VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT,
+                                 const VkDebugUtilsMessengerCallbackDataEXT* data, void*) -> VkBool32 {
+        if (sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+            std::println(stderr, "[Vulkan {}] {}", data->pMessageIdName ? data->pMessageIdName : "validation",
+                         data->pMessage);
+        }
+        return VK_FALSE;
+    };
 
     VkInstanceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     createInfo.pApplicationInfo = &appInfo;
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
+    if (hasDebugUtils) {
+        createInfo.pNext = &dbgInfo;
+    }
 
     const char* validationLayers[] = {"VK_LAYER_KHRONOS_validation"};
-    createInfo.enabledLayerCount = 1;
-    createInfo.ppEnabledLayerNames = validationLayers;
+    if (hasValidation) {
+        createInfo.enabledLayerCount = 1;
+        createInfo.ppEnabledLayerNames = validationLayers;
+    } else {
+        createInfo.enabledLayerCount = 0;
+        std::println(stderr, "Onora: VK_LAYER_KHRONOS_validation not present, running without validation");
+    }
 
     VK_CHECK(vkCreateInstance(&createInfo, nullptr, &m_instance));
     volkLoadInstance(m_instance);
 
-    std::println("Onora: Vulkan instance created (1.3)");
+    if (hasDebugUtils) {
+        auto fp = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+            vkGetInstanceProcAddr(m_instance, "vkCreateDebugUtilsMessengerEXT"));
+        if (fp) {
+            VkDebugUtilsMessengerCreateInfoEXT ci = dbgInfo;
+            ci.pNext = nullptr;
+            fp(m_instance, &ci, nullptr, &m_debugMessenger);
+        }
+    }
+
+    std::println("Onora: Vulkan instance created (1.3){}", hasValidation ? " +validation" : "");
     return true;
 }
 
@@ -639,6 +702,7 @@ auto Renderer::createLogicalDevice() -> bool {
         vkAllocateCommandBuffers(m_device, &cai, &m_computeCmd);
         VkFenceCreateInfo fi{};
         fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         vkCreateFence(m_device, &fi, nullptr, &m_computeFence);
         VkSemaphoreCreateInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -759,19 +823,28 @@ auto Renderer::destroyPipelines() -> void {
     }
 }
 
-auto Renderer::setMsaaSamples(VkSampleCountFlagBits samples) -> void {
-    VkSampleCountFlagBits clamped = getMaxUsableSampleCount(samples);
-    if (clamped == m_msaaSamples) {
+auto Renderer::applyPendingMsaaChange() -> void {
+    if (!m_msaaPending) {
         return;
     }
-    if (m_device == VK_NULL_HANDLE) {
-        m_msaaSamples = clamped;
+    VkSampleCountFlagBits clamped = getMaxUsableSampleCount(m_pendingMsaaSamples);
+    m_msaaPending = false;
+    if (clamped == m_msaaSamples) {
         return;
     }
     vkDeviceWaitIdle(m_device);
     destroyPipelines();
-    vkDestroyPipeline(m_device, m_skyboxPipeline, nullptr);
-    vkDestroyPipelineLayout(m_device, m_skyboxPipelineLayout, nullptr);
+    if (m_skyboxPipeline) {
+        vkDestroyPipeline(m_device, m_skyboxPipeline, nullptr);
+    }
+    if (m_skyboxPipelineLayout) {
+        vkDestroyPipelineLayout(m_device, m_skyboxPipelineLayout, nullptr);
+    }
+    if (m_skyboxDescLayout) {
+        vkDestroyDescriptorSetLayout(m_device, m_skyboxDescLayout, nullptr);
+        m_skyboxDescLayout = VK_NULL_HANDLE;
+        m_skyboxDescSet = VK_NULL_HANDLE;
+    }
     m_skyboxPipeline = VK_NULL_HANDLE;
     m_skyboxPipelineLayout = VK_NULL_HANDLE;
     destroyMsaaResources();
@@ -784,6 +857,7 @@ auto Renderer::setMsaaSamples(VkSampleCountFlagBits samples) -> void {
         m_depthImage = VK_NULL_HANDLE;
     }
     m_msaaSamples = clamped;
+    m_pendingMsaaSamples = clamped;
     createDepthResources();
     createMsaaResources();
     destroyHdrResources();
@@ -793,6 +867,21 @@ auto Renderer::setMsaaSamples(VkSampleCountFlagBits samples) -> void {
     createPipelines();
     createSkyboxPipeline();
     std::println("Onora: MSAA changed to {}x", static_cast<int>(m_msaaSamples));
+}
+
+auto Renderer::setMsaaSamples(VkSampleCountFlagBits samples) -> void {
+    VkSampleCountFlagBits clamped = getMaxUsableSampleCount(samples);
+    if (clamped == m_msaaSamples && !m_msaaPending) {
+        return;
+    }
+    if (m_device == VK_NULL_HANDLE) {
+        m_msaaSamples = clamped;
+        m_pendingMsaaSamples = clamped;
+        return;
+    }
+    m_pendingMsaaSamples = clamped;
+    m_msaaPending = true;
+    std::println("Onora: MSAA {}x queued (will apply next frame)", static_cast<int>(clamped));
 }
 
 auto Renderer::createMsaaResources() -> bool {
@@ -841,6 +930,15 @@ auto Renderer::destroyMsaaResources() -> void {
         m_msaaColorImage = VK_NULL_HANDLE;
         m_msaaColorAllocation = VK_NULL_HANDLE;
     }
+}
+
+auto Renderer::resetImageLayouts() -> void {
+    m_hdrLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    m_hdrMsaaLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    m_depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    m_postPingLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    m_postPongLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    m_fsrIntermediateLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
 auto Renderer::createHdrResources() -> bool {
@@ -900,6 +998,8 @@ auto Renderer::createHdrResources() -> bool {
         viewInfo.image = m_hdrMsaaImage;
         VK_CHECK(vkCreateImageView(m_device, &viewInfo, nullptr, &m_hdrMsaaView));
     }
+    m_hdrLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    m_hdrMsaaLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     return true;
 }
 
@@ -960,6 +1060,9 @@ auto Renderer::createPostProcessImages() -> bool {
     VK_CHECK(vkCreateImageView(m_device, &vi, nullptr, &m_postPongView));
     vi.image = m_fsrIntermediateImage;
     VK_CHECK(vkCreateImageView(m_device, &vi, nullptr, &m_fsrIntermediateView));
+    m_postPingLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    m_postPongLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    m_fsrIntermediateLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     return true;
 }
 
@@ -1010,18 +1113,23 @@ auto Renderer::createDepthResources() -> bool {
 
     VK_CHECK(vmaCreateImage(m_vmaAllocator.get(), &imageInfo, &vmaInfo, &m_depthImage, &m_depthAllocation, nullptr));
 
+    VkImageAspectFlags depthAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (m_depthFormat == VK_FORMAT_D32_SFLOAT_S8_UINT || m_depthFormat == VK_FORMAT_D24_UNORM_S8_UINT) {
+        depthAspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
+    }
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = m_depthImage;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
     viewInfo.format = m_depthFormat;
-    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    viewInfo.subresourceRange.aspectMask = depthAspect;
     viewInfo.subresourceRange.baseMipLevel = 0;
     viewInfo.subresourceRange.levelCount = 1;
     viewInfo.subresourceRange.baseArrayLayer = 0;
     viewInfo.subresourceRange.layerCount = 1;
 
     VK_CHECK(vkCreateImageView(m_device, &viewInfo, nullptr, &m_depthImageView));
+    m_depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     return true;
 }
 
@@ -1445,7 +1553,7 @@ auto Renderer::createShadowPipeline() -> bool {
     stage.module = mod;
     stage.pName = "main";
     auto binding = Vertex::getBindingDescription();
-    auto attrs = Vertex::getAttributeDescriptions();
+    auto attrs = Vertex::getPositionOnlyAttribute();
     VkPipelineVertexInputStateCreateInfo vi{};
     vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vi.vertexBindingDescriptionCount = 1;
@@ -1996,8 +2104,12 @@ auto Renderer::createSyncObjects() -> void {
     fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
 
     for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        vkCreateSemaphore(m_device, &semInfo, nullptr, &m_imageAvailableSemaphores[i]);
-        vkCreateFence(m_device, &fenceInfo, nullptr, &m_inFlightFences[i]);
+        if (m_imageAvailableSemaphores[i] == VK_NULL_HANDLE) {
+            vkCreateSemaphore(m_device, &semInfo, nullptr, &m_imageAvailableSemaphores[i]);
+        }
+        if (m_inFlightFences[i] == VK_NULL_HANDLE) {
+            vkCreateFence(m_device, &fenceInfo, nullptr, &m_inFlightFences[i]);
+        }
     }
 
     m_renderFinishedSemaphores.resize(m_swapchainImages.size());
@@ -2005,7 +2117,7 @@ auto Renderer::createSyncObjects() -> void {
         vkCreateSemaphore(m_device, &semInfo, nullptr, &sem);
     }
 
-    m_imagesInFlight.resize(m_swapchainImages.size(), VK_NULL_HANDLE);
+    m_imagesInFlight.assign(m_swapchainImages.size(), VK_NULL_HANDLE);
 }
 
 auto Renderer::recreateFrameResources() -> void {
@@ -2060,6 +2172,9 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     {
         CpuScopeTimer fenceTimer(m_profiler.cpuFenceWait);
         vkWaitForFences(m_device, 1, &m_inFlightFences[m_currentFrame], VK_TRUE, UINT64_MAX);
+    }
+    if (m_msaaPending) {
+        applyPendingMsaaChange();
     }
     m_postProcess.resetPool(m_currentFrame);
 
@@ -2287,58 +2402,95 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     }
     bool useMsaa = m_msaaSamples != VK_SAMPLE_COUNT_1_BIT;
 
-    VkImageMemoryBarrier hdrBarrier{};
-    hdrBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    hdrBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    hdrBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    hdrBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    hdrBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    hdrBarrier.image = m_hdrImage;
-    hdrBarrier.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                   .baseMipLevel = 0,
-                                   .levelCount = 1,
-                                   .baseArrayLayer = 0,
-                                   .layerCount = 1};
-    hdrBarrier.srcAccessMask = 0;
-    hdrBarrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
-                         nullptr, 0, nullptr, 1, &hdrBarrier);
-
-    if (useMsaa) {
-        VkImageMemoryBarrier msaaBarrier{};
-        msaaBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        msaaBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        msaaBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        msaaBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        msaaBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        msaaBarrier.image = m_hdrMsaaImage;
-        msaaBarrier.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                        .baseMipLevel = 0,
-                                        .levelCount = 1,
-                                        .baseArrayLayer = 0,
-                                        .layerCount = 1};
-        msaaBarrier.srcAccessMask = 0;
-        msaaBarrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
-                             0, nullptr, 0, nullptr, 1, &msaaBarrier);
+    {
+        VkImageLayout oldL = m_hdrLayout;
+        VkImageMemoryBarrier b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.oldLayout = oldL;
+        b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = m_hdrImage;
+        b.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                              .baseMipLevel = 0,
+                              .levelCount = 1,
+                              .baseArrayLayer = 0,
+                              .layerCount = 1};
+        if (oldL == VK_IMAGE_LAYOUT_UNDEFINED) {
+            b.srcAccessMask = 0;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 0, 0, nullptr, 0, nullptr, 1, &b);
+        } else {
+            b.srcAccessMask =
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd,
+                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        }
+        m_hdrLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
 
-    VkImageMemoryBarrier depthBarrier{};
-    depthBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    depthBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    depthBarrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    depthBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    depthBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    depthBarrier.image = m_depthImage;
-    depthBarrier.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
-                                     .baseMipLevel = 0,
-                                     .levelCount = 1,
-                                     .baseArrayLayer = 0,
-                                     .layerCount = 1};
-    depthBarrier.srcAccessMask = 0;
-    depthBarrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0,
-                         0, nullptr, 0, nullptr, 1, &depthBarrier);
+    if (useMsaa) {
+        VkImageLayout oldL = m_hdrMsaaLayout;
+        VkImageMemoryBarrier b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.oldLayout = oldL;
+        b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = m_hdrMsaaImage;
+        b.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                              .baseMipLevel = 0,
+                              .levelCount = 1,
+                              .baseArrayLayer = 0,
+                              .layerCount = 1};
+        if (oldL == VK_IMAGE_LAYOUT_UNDEFINED) {
+            b.srcAccessMask = 0;
+            b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 0, 0, nullptr, 0, nullptr, 1, &b);
+        } else {
+            b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        }
+        m_hdrMsaaLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+
+    {
+        VkImageLayout oldL = m_depthLayout;
+        VkImageMemoryBarrier b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.oldLayout = oldL == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_UNDEFINED
+                                                        : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        b.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = m_depthImage;
+        b.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
+                              .baseMipLevel = 0,
+                              .levelCount = 1,
+                              .baseArrayLayer = 0,
+                              .layerCount = 1};
+        if (oldL == VK_IMAGE_LAYOUT_UNDEFINED) {
+            b.srcAccessMask = 0;
+            b.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0,
+                                 0, nullptr, 0, nullptr, 1, &b);
+        } else {
+            b.srcAccessMask =
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+            b.dstAccessMask =
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+            vkCmdPipelineBarrier(cmd,
+                                 VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        }
+        m_depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    }
 
     bool doLightCull =
         lightData.lightCount > 8 && m_tileLightCount.buffer && m_tileLightIndices.buffer && m_lightCullPipeline;
@@ -2754,12 +2906,19 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     barrierImg(m_hdrImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    m_hdrLayout = VK_IMAGE_LAYOUT_GENERAL;
+    if (useMsaa) {
+        m_hdrMsaaLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
 
-    VkImage postImages[3] = {m_postPingImage, m_postPongImage, m_fsrIntermediateImage};
-    for (auto img : postImages) {
+    auto transitionPostToGeneral = [&](VkImage img, VkImageLayout& layout) -> void {
+        if (layout == VK_IMAGE_LAYOUT_GENERAL) {
+            return;
+        }
+        VkImageLayout oldL = layout;
         VkImageMemoryBarrier b{};
         b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        b.oldLayout = oldL;
         b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -2769,11 +2928,22 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                               .levelCount = 1,
                               .baseArrayLayer = 0,
                               .layerCount = 1};
-        b.srcAccessMask = 0;
-        b.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
-                             nullptr, 0, nullptr, 1, &b);
-    }
+        if (oldL == VK_IMAGE_LAYOUT_UNDEFINED) {
+            b.srcAccessMask = 0;
+            b.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                                 nullptr, 0, nullptr, 1, &b);
+        } else {
+            b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+            b.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        }
+        layout = VK_IMAGE_LAYOUT_GENERAL;
+    };
+    transitionPostToGeneral(m_postPingImage, m_postPingLayout);
+    transitionPostToGeneral(m_postPongImage, m_postPongLayout);
+    transitionPostToGeneral(m_fsrIntermediateImage, m_fsrIntermediateLayout);
 
     VkImageView curView = m_hdrView;
     VkImage curImage = m_hdrImage;
@@ -3067,6 +3237,13 @@ auto Renderer::recreateSwapchain(GLFWwindow* window) -> void {
     }
     m_renderFinishedSemaphores.clear();
 
+    if (!m_commandBuffers.empty()) {
+        vkFreeCommandBuffers(m_device, m_commandPool, static_cast<uint32_t>(m_commandBuffers.size()),
+                             m_commandBuffers.data());
+        m_commandBuffers.clear();
+    }
+    resetImageLayouts();
+    m_shadowLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     cleanupSwapchain();
     createSwapchain(window);
     createDepthResources();
@@ -3091,6 +3268,13 @@ auto Renderer::recreateSwapchain(GLFWwindow* window) -> void {
     for (auto& sem : m_renderFinishedSemaphores) {
         vkCreateSemaphore(m_device, &semInfo, nullptr, &sem);
     }
+    m_commandBuffers.resize(m_swapchainImages.size());
+    VkCommandBufferAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    allocInfo.commandPool = m_commandPool;
+    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocInfo.commandBufferCount = static_cast<uint32_t>(m_commandBuffers.size());
+    vkAllocateCommandBuffers(m_device, &allocInfo, m_commandBuffers.data());
     recreateFrameResources();
 }
 
@@ -3125,6 +3309,20 @@ auto Renderer::shutdown() -> void {
         return;
     }
 
+    for (auto& f : m_cullFuts) {
+        if (f.valid()) {
+            f.wait();
+        }
+    }
+    m_cullFuts.clear();
+    for (auto& f : m_secondaryFutsTmp) {
+        if (f.valid()) {
+            f.wait();
+        }
+    }
+    m_cullFuts.clear();
+    m_secondaryFutsTmp.clear();
+    m_cullPool.drain();
     vkDeviceWaitIdle(m_device);
 
     cleanupSwapchain();
@@ -3240,6 +3438,14 @@ auto Renderer::shutdown() -> void {
     m_vmaAllocator.destroy();
     vkDestroyDevice(m_device, nullptr);
     vkDestroySurfaceKHR(m_instance, m_surface, nullptr);
+    if (m_debugMessenger) {
+        auto fp = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+            vkGetInstanceProcAddr(m_instance, "vkDestroyDebugUtilsMessengerEXT"));
+        if (fp) {
+            fp(m_instance, m_debugMessenger, nullptr);
+        }
+        m_debugMessenger = VK_NULL_HANDLE;
+    }
     vkDestroyInstance(m_instance, nullptr);
 
     m_device = VK_NULL_HANDLE;

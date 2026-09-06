@@ -3,7 +3,6 @@
 #include <cctype>
 
 #include <GLFW/glfw3.h>
-#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <glaze/glaze.hpp>
@@ -28,7 +27,7 @@ static auto lowerStr(std::string s) -> std::string {
 }
 
 auto KeybindManager::nameToCode(const std::string& name) -> int {
-    static const std::unordered_map<std::string, int> map = {
+    static const std::unordered_map<std::string, int> MAP = {
         // NOLINT(readability-identifier-naming)
         {"a", GLFW_KEY_A},
         {"b", GLFW_KEY_B},
@@ -117,8 +116,8 @@ auto KeybindManager::nameToCode(const std::string& name) -> int {
         {"mouse4", 3},
         {"mouse5", 4},
     };
-    auto it = map.find(lowerStr(name));
-    if (it != map.end()) {
+    auto it = MAP.find(lowerStr(name));
+    if (it != MAP.end()) {
         return it->second;
     }
     if (name.size() == 1) {

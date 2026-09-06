@@ -96,4 +96,9 @@ auto Window::shutdown() -> void {
         glfwDestroyWindow(m_handle);
         m_handle = nullptr;
     }
+    static bool sTerminated = false;
+    if (!sTerminated) {
+        sTerminated = true;
+        glfwTerminate();
+    }
 }

@@ -65,8 +65,17 @@ auto main(int argc, char** argv) -> int {
     }
     if (scenePath.find("physics") != std::string::npos)
         isPhysics = true;
-    std::signal(SIGINT, [](int) { gRunning.store(false); });
-    std::signal(SIGTERM, [](int) { gRunning.store(false); });
+    struct SigAct {
+        SigAct() {
+            struct sigaction sa{};
+            sa.sa_handler = [](int) { gRunning.store(false); };
+            sigemptyset(&sa.sa_mask);
+            sa.sa_flags = 0;
+            sigaction(SIGINT, &sa, nullptr);
+            sigaction(SIGTERM, &sa, nullptr);
+        }
+    };
+    static SigAct s_sigAct;
     InputSystem input;
     KeybindManager keybinds;
     keybinds.load("assets/config/keybinds.json");
@@ -232,6 +241,7 @@ auto main(int argc, char** argv) -> int {
                 game->onShutdown(sceneManager, physics);
                 vkDeviceWaitIdle(renderer.getDevice());
                 physics.clearBodies();
+                renderer.clearMaterialDescriptorSets();
                 renderer.getMaterialManager().clear();
                 renderer.getTextureManager().clearNonDefaults();
                 VkCommandBuffer cmd = renderer.beginSingleTimeCommands();
@@ -341,6 +351,9 @@ auto main(int argc, char** argv) -> int {
         else
             renderer.getProfiler().printSummaryReport();
         game->onShutdown(sceneManager, physics);
+        if (isPhysics) {
+            physics.clearBodies();
+        }
         sceneManager.destroy(renderer.getBufferManager());
         renderer.shutdown();
         if (isPhysics)

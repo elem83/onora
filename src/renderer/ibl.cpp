@@ -338,23 +338,34 @@ auto IblManager::createImage2D(uint32_t width, uint32_t height, VkFormat format,
 
 auto IblManager::submitAndWait(VkCommandBuffer cmd, VkCommandPool pool, VkQueue queue,
                                const std::function<void()>& onProgress) -> VkCommandBuffer {
-    vkEndCommandBuffer(cmd);
+    if (vkEndCommandBuffer(cmd) != VK_SUCCESS) {
+        return cmd;
+    }
 
     VkFenceCreateInfo fenceInfo{};
     fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    VkFence fence;
-    vkCreateFence(m_device, &fenceInfo, nullptr, &fence);
+    VkFence fence = VK_NULL_HANDLE;
+    if (vkCreateFence(m_device, &fenceInfo, nullptr, &fence) != VK_SUCCESS) {
+        return cmd;
+    }
 
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submitInfo.commandBufferCount = 1;
     submitInfo.pCommandBuffers = &cmd;
-    vkQueueSubmit(queue, 1, &submitInfo, fence);
+    if (vkQueueSubmit(queue, 1, &submitInfo, fence) != VK_SUCCESS) {
+        vkDestroyFence(m_device, fence, nullptr);
+        return cmd;
+    }
 
     while (vkWaitForFences(m_device, 1, &fence, VK_TRUE, 1'000'000) == VK_TIMEOUT) {
+        if (onProgress) {
+            onProgress();
+        }
+    }
+    if (onProgress) {
         onProgress();
     }
-    onProgress();
     vkDestroyFence(m_device, fence, nullptr);
     vkFreeCommandBuffers(m_device, pool, 1, &cmd);
 

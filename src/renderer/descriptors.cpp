@@ -41,6 +41,13 @@ auto DescriptorAllocator::clearPools() -> void {
 }
 
 auto DescriptorAllocator::allocate(VkDescriptorSetLayout layout) -> VkDescriptorSet {
+    if (m_readyPools.empty()) {
+        grabPool();
+    }
+    if (m_readyPools.empty()) {
+        std::println(stderr, "Onora: descriptor pool exhausted");
+        return VK_NULL_HANDLE;
+    }
     VkDescriptorPool pool = m_readyPools.back();
 
     VkDescriptorSetAllocateInfo allocInfo{};

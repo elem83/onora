@@ -33,14 +33,7 @@ class ThreadPool {
         }
     }
     ~ThreadPool() {
-        {
-            std::unique_lock<std::mutex> lk(m_mutex);
-            m_stop = true;
-        }
-        m_cv.notify_all();
-        for (auto& t : m_workers) {
-            t.join();
-        }
+        shutdown();
     }
     template <class F, class... Args>
     auto submit(F&& f, Args&&... args) -> std::future<std::invoke_result_t<F, Args...>> {
@@ -59,6 +52,26 @@ class ThreadPool {
     }
     [[nodiscard]] auto size() const -> size_t {
         return m_workers.size();
+    }
+    auto drain() -> void {
+        std::future<void> f = submit([]() -> void {});
+        f.get();
+    }
+    auto shutdown() -> void {
+        {
+            std::unique_lock<std::mutex> lk(m_mutex);
+            if (m_stop) {
+                return;
+            }
+            m_stop = true;
+        }
+        m_cv.notify_all();
+        for (auto& t : m_workers) {
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+        m_workers.clear();
     }
 
    private:

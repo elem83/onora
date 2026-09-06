@@ -91,6 +91,10 @@ class Renderer {
     auto updateMaterialSsboDescriptor() -> void;
     auto updateIBLDescriptors() -> void;
     auto updateSkyboxDescriptor() -> void;
+    auto clearMaterialDescriptorSets() -> void {
+        m_materialDescriptorSets.clear();
+        m_materialSsboDescriptorSet = VK_NULL_HANDLE;
+    }
     auto setShadowDirty() -> void {
         m_shadowDirty = true;
     }
@@ -137,12 +141,15 @@ class Renderer {
     auto destroyHdrResources() -> void;
     auto createPostProcessImages() -> bool;
     auto destroyPostProcessImages() -> void;
+    auto resetImageLayouts() -> void;
     auto createShadowResources() -> bool;
     auto destroyShadowResources() -> void;
     auto createShadowPipeline() -> bool;
     auto renderShadowMap(VkCommandBuffer cmd, const std::vector<RenderObject>& objects) -> void;
+    auto applyPendingMsaaChange() -> void;
 
     VkInstance m_instance = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT m_debugMessenger = VK_NULL_HANDLE;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
     VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
     VkDevice m_device = VK_NULL_HANDLE;
@@ -164,6 +171,8 @@ class Renderer {
     std::vector<VkImageView> m_swapchainImageViews;
 
     VkSampleCountFlagBits m_msaaSamples = VK_SAMPLE_COUNT_4_BIT;
+    VkSampleCountFlagBits m_pendingMsaaSamples = VK_SAMPLE_COUNT_4_BIT;
+    bool m_msaaPending = false;
     VkImage m_msaaColorImage = VK_NULL_HANDLE;
     VkImageView m_msaaColorView = VK_NULL_HANDLE;
     VmaAllocation m_msaaColorAllocation = VK_NULL_HANDLE;
@@ -245,18 +254,24 @@ class Renderer {
     VkImage m_hdrImage = VK_NULL_HANDLE;
     VkImageView m_hdrView = VK_NULL_HANDLE;
     VmaAllocation m_hdrAlloc = VK_NULL_HANDLE;
+    VkImageLayout m_hdrLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImage m_hdrMsaaImage = VK_NULL_HANDLE;
     VkImageView m_hdrMsaaView = VK_NULL_HANDLE;
     VmaAllocation m_hdrMsaaAlloc = VK_NULL_HANDLE;
+    VkImageLayout m_hdrMsaaLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImage m_postPingImage = VK_NULL_HANDLE;
     VkImageView m_postPingView = VK_NULL_HANDLE;
     VmaAllocation m_postPingAlloc = VK_NULL_HANDLE;
+    VkImageLayout m_postPingLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImage m_postPongImage = VK_NULL_HANDLE;
     VkImageView m_postPongView = VK_NULL_HANDLE;
     VmaAllocation m_postPongAlloc = VK_NULL_HANDLE;
+    VkImageLayout m_postPongLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImage m_fsrIntermediateImage = VK_NULL_HANDLE;
     VkImageView m_fsrIntermediateView = VK_NULL_HANDLE;
     VmaAllocation m_fsrIntermediateAlloc = VK_NULL_HANDLE;
+    VkImageLayout m_fsrIntermediateLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageLayout m_depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     PostProcess m_postProcess;
     PostProcessSettings m_ppSettings{};

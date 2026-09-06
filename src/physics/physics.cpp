@@ -28,6 +28,14 @@ PhysicsWorld::~PhysicsWorld() {
 }
 
 auto PhysicsWorld::init() -> bool {
+    if (m_inited) {
+        return true;
+    }
+    if (JPH::Factory::sInstance) {
+        JPH::UnregisterTypes();
+        delete JPH::Factory::sInstance;
+        JPH::Factory::sInstance = nullptr;
+    }
     JPH::RegisterDefaultAllocator();
     JPH::Trace = joltTrace;
     JPH_IF_ENABLE_ASSERTS(JPH::AssertFailed = joltAssert;)
@@ -36,8 +44,9 @@ auto PhysicsWorld::init() -> bool {
     m_tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(32 * 1024 * 1024);
     m_jobSystem = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
                                                              std::thread::hardware_concurrency() - 1);
-    m_system.Init(20000, 0, 65536, 20480, m_broadPhaseInterface, m_objectVsBroadPhaseFilter, m_objectLayerPairFilter);
-    m_system.SetGravity(JPH::Vec3(0, -9.81f, 0));
+    m_system = std::make_unique<JPH::PhysicsSystem>();
+    m_system->Init(20000, 0, 65536, 20480, m_broadPhaseInterface, m_objectVsBroadPhaseFilter, m_objectLayerPairFilter);
+    m_system->SetGravity(JPH::Vec3(0, -9.81f, 0));
     m_inited = true;
     std::println("PhysicsWorld: init ok");
     return true;
@@ -48,6 +57,7 @@ auto PhysicsWorld::shutdown() -> void {
         return;
     }
     clearBodies();
+    m_system.reset();
     m_jobSystem.reset();
     m_tempAllocator.reset();
     JPH::UnregisterTypes();
@@ -57,9 +67,12 @@ auto PhysicsWorld::shutdown() -> void {
 }
 
 auto PhysicsWorld::update(float dt) -> void {
+    if (!m_system) {
+        return;
+    }
     constexpr int collisionSteps = 1;  // NOLINT(readability-identifier-naming)
-    m_system.Update(dt, collisionSteps, m_tempAllocator.get(), m_jobSystem.get());
-    auto& bi = m_system.GetBodyInterface();
+    m_system->Update(dt, collisionSteps, m_tempAllocator.get(), m_jobSystem.get());
+    auto& bi = m_system->GetBodyInterface();
     for (auto& s : m_synced) {
         if (!s.ptr) {
             continue;
@@ -87,7 +100,7 @@ auto PhysicsWorld::createBox(const glm::vec3& halfExtents, const glm::vec3& pos,
     bcs.mFriction = friction;
     bcs.mAllowSleeping = !isStatic;
     bcs.mMotionQuality = JPH::EMotionQuality::Discrete;
-    auto& bi = m_system.GetBodyInterface();
+    auto& bi = m_system->GetBodyInterface();
     JPH::Body* body = bi.CreateBody(bcs);
     bi.AddBody(body->GetID(), isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
     m_allBodies.push_back(body->GetID());
@@ -95,7 +108,7 @@ auto PhysicsWorld::createBox(const glm::vec3& halfExtents, const glm::vec3& pos,
 }
 
 auto PhysicsWorld::getBodyTransform(JPH::BodyID id) const -> glm::mat4 {
-    auto& bi = m_system.GetBodyInterface();
+    auto& bi = m_system->GetBodyInterface();
     JPH::Vec3 p = bi.GetCenterOfMassPosition(id);
     JPH::Quat q = bi.GetRotation(id);
     glm::quat rot(q.GetW(), q.GetX(), q.GetY(), q.GetZ());
@@ -109,10 +122,10 @@ auto PhysicsWorld::addSynced(JPH::BodyID id, glm::mat4* ptr) -> void {
 }
 
 auto PhysicsWorld::clearBodies() -> void {
-    if (!m_inited) {
+    if (!m_inited || !m_system) {
         return;
     }
-    auto& bi = m_system.GetBodyInterface();
+    auto& bi = m_system->GetBodyInterface();
     for (auto id : m_allBodies) {
         if (id.IsInvalid()) {
             continue;
@@ -138,7 +151,7 @@ auto PhysicsWorld::createSphere(float radius, const glm::vec3& pos, bool kinemat
     if (kinematic) {
         bcs.mIsSensor = false;
     }
-    auto& bi = m_system.GetBodyInterface();
+    auto& bi = m_system->GetBodyInterface();
     JPH::Body* body = bi.CreateBody(bcs);
     bi.AddBody(body->GetID(), JPH::EActivation::Activate);
     m_allBodies.push_back(body->GetID());
@@ -146,18 +159,27 @@ auto PhysicsWorld::createSphere(float radius, const glm::vec3& pos, bool kinemat
 }
 
 auto PhysicsWorld::moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void {
+    if (!m_system) {
+        return;
+    }
     JPH::Quat jq(rot.x, rot.y, rot.z, rot.w);
-    m_system.GetBodyInterface().MoveKinematic(id, JPH::Vec3(pos.x, pos.y, pos.z), jq, 1.0f / 60.0f);
+    m_system->GetBodyInterface().MoveKinematic(id, JPH::Vec3(pos.x, pos.y, pos.z), jq, 1.0f / 60.0f);
 }
 
 auto PhysicsWorld::applyImpulse(JPH::BodyID id, const glm::vec3& impulse) -> void {
-    m_system.GetBodyInterface().AddImpulse(id, JPH::Vec3(impulse.x, impulse.y, impulse.z));
+    if (!m_system) {
+        return;
+    }
+    m_system->GetBodyInterface().AddImpulse(id, JPH::Vec3(impulse.x, impulse.y, impulse.z));
 }
 
 auto PhysicsWorld::rayCast(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> JPH::BodyID {
+    if (!m_system) {
+        return JPH::BodyID();
+    }
     JPH::RRayCast ray(JPH::Vec3(origin.x, origin.y, origin.z), JPH::Vec3(dir.x, dir.y, dir.z) * maxDist);
     JPH::RayCastResult hit;
-    bool hadHit = m_system.GetNarrowPhaseQuery().CastRay(ray, hit);
+    bool hadHit = m_system->GetNarrowPhaseQuery().CastRay(ray, hit);
     if (hadHit) {
         return hit.mBodyID;
     }

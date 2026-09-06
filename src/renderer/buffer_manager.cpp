@@ -30,7 +30,6 @@ auto BufferManager::init(VkDevice device, VkPhysicalDevice physicalDevice, VmaAl
     fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
     vkCreateFence(m_device, &fenceInfo, nullptr, &m_stagingFence);
 
-    // create per frame ring buffers
     for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
         auto& frame = m_frameData[i];
         VkBufferCreateInfo bufInfo{};
@@ -44,8 +43,16 @@ auto BufferManager::init(VkDevice device, VkPhysicalDevice physicalDevice, VmaAl
         vmaInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
         vmaInfo.usage = VMA_MEMORY_USAGE_CPU_ONLY;
 
-        vmaCreateBuffer(m_allocator, &bufInfo, &vmaInfo, &frame.ringBuffer, &frame.allocation, nullptr);
-        vmaMapMemory(m_allocator, frame.allocation, reinterpret_cast<void**>(&frame.mapped));
+        if (vmaCreateBuffer(m_allocator, &bufInfo, &vmaInfo, &frame.ringBuffer, &frame.allocation, nullptr) !=
+            VK_SUCCESS) {
+            frame.ringBuffer = VK_NULL_HANDLE;
+            frame.allocation = VK_NULL_HANDLE;
+            frame.mapped = nullptr;
+            continue;
+        }
+        if (vmaMapMemory(m_allocator, frame.allocation, reinterpret_cast<void**>(&frame.mapped)) != VK_SUCCESS) {
+            frame.mapped = nullptr;
+        }
         frame.offset = 0;
     }
 }

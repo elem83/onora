@@ -97,9 +97,9 @@ class PhysicsWorld {
     BPLayerInterface m_broadPhaseInterface{};
     ObjectVsBroadPhaseLayerFilter m_objectVsBroadPhaseFilter{};
     ObjectLayerPairFilter m_objectLayerPairFilter{};
-    JPH::PhysicsSystem m_system{};
     std::unique_ptr<JPH::TempAllocatorImpl> m_tempAllocator;
     std::unique_ptr<JPH::JobSystemThreadPool> m_jobSystem;
+    std::unique_ptr<JPH::PhysicsSystem> m_system;
     struct Synced {
         JPH::BodyID id;
         glm::mat4* ptr;
