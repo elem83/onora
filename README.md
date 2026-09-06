@@ -19,4 +19,5 @@ and a lot more.
 - Volk, VMA and Vulkan-Hpp. and bindless textures?
 
 TODO:
-- figure out how to deal with z prepass issues when MSAA is turned off
+- fix skybox cube issue (top and bottom of cuboid are swapped)
+- fix missing textures from sponza scene when hot reloading
