@@ -6,11 +6,12 @@
 #include <cstring>
 
 #include "scene/frustum.h"
-#include "scene/scene.h"
+#include "scene/scene_manager.h"
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <fstream>
+#include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -1464,8 +1465,8 @@ auto Renderer::createShadowPipeline() -> bool {
     rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rs.lineWidth = 1.0f;
     rs.depthBiasEnable = VK_TRUE;
-    rs.depthBiasConstantFactor = 1.25f;
-    rs.depthBiasSlopeFactor = 1.75f;
+    rs.depthBiasConstantFactor = 2.0f;
+    rs.depthBiasSlopeFactor = 2.5f;
     rs.depthBiasClamp = 0.0f;
     VkPipelineMultisampleStateCreateInfo ms{};
     ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
@@ -2089,13 +2090,20 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
             }
         }
         glm::vec3 center = glm::vec3(0.0f, 0.0f, -2.0f);
-        glm::vec3 eye = center - dir * 22.0f;
+        float s = 22.0f;
         glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f);
         if (fabs(glm::dot(dir, up)) > 0.98f) {
             up = glm::vec3(0.0f, 0.0f, 1.0f);
         }
-        glm::mat4 lightView = glm::lookAt(eye, center, up);
-        float s = 14.0f;
+        glm::mat4 lightView = glm::lookAt(center - dir * 22.0f, center, up);
+        float texelSize = (2.0f * s) / static_cast<float>(SHADOW_MAP_SIZE);
+        glm::vec4 lightSpaceCenter = lightView * glm::vec4(center, 1.0f);
+        lightSpaceCenter.x = std::round(lightSpaceCenter.x / texelSize) * texelSize;
+        lightSpaceCenter.y = std::round(lightSpaceCenter.y / texelSize) * texelSize;
+        glm::vec4 worldSnapped = glm::inverse(lightView) * lightSpaceCenter;
+        auto snappedCenter = glm::vec3(worldSnapped);
+        glm::vec3 snappedEye = snappedCenter - dir * 22.0f;
+        lightView = glm::lookAt(snappedEye, snappedCenter, up);
         glm::mat4 lightProj = glm::ortho(-s, s, -s, s, 1.0f, 50.0f);
         lightProj[1][1] *= -1.0f;
         camUpload.lightViewProj = lightProj * lightView;

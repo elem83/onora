@@ -1,0 +1,54 @@
+{
+  "name": "sponza",
+  "environment": {
+    "skyHdr": "assets/sky.hdr",
+    "ambient": [0.03, 0.03, 0.03],
+    "ambientIntensity": 1.0
+  },
+  "entities": [
+    {
+      "name": "MainCamera",
+      "transform": {
+        "position": [0.0, 1.5, 3.0]
+      },
+      "camera": {
+        "fov": 60.0,
+        "nearPlane": 0.1,
+        "farPlane": 100.0,
+        "yaw": -90.0,
+        "pitch": 0.0,
+        "speed": 3.0,
+        "sensitivity": 0.1,
+        "active": true,
+        "mode": "fps"
+      }
+    },
+    {
+      "name": "Sponza",
+      "mesh": {
+        "model": "assets/sponza.glb"
+      }
+    },
+    {
+      "name": "Sun",
+      "light": {
+        "type": "directional",
+        "color": [1.0, 1.0, 1.0],
+        "intensity": 3.0,
+        "direction": [-0.577, -0.577, -0.577]
+      }
+    },
+    {
+      "name": "FillLight",
+      "transform": {
+        "position": [-2.0, 2.0, 2.0]
+      },
+      "light": {
+        "type": "point",
+        "color": [1.0, 0.8, 0.6],
+        "intensity": 5.0,
+        "range": 20.0
+      }
+    }
+  ]
+}

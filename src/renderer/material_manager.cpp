@@ -13,6 +13,19 @@ auto MaterialManager::init(VkDevice device, BufferManager& bufferManager) -> voi
     m_gpuData.push_back(MaterialGpuData::fromPbrMaterial(defaultMat));
 }
 
+auto MaterialManager::clear() -> void {
+    if (m_ssbo.buffer) {
+        vmaDestroyBuffer(m_bufferManager->getAllocator(), m_ssbo.buffer, m_ssbo.allocation);
+        m_ssbo = {};
+    }
+    m_materials.clear();
+    m_gpuData.clear();
+    PbrMaterial defaultMat{};
+    m_materials.push_back(defaultMat);
+    m_gpuData.push_back(MaterialGpuData::fromPbrMaterial(defaultMat));
+    m_dirty = true;
+}
+
 auto MaterialManager::shutdown() -> void {
     if (m_ssbo.buffer) {
         vmaDestroyBuffer(m_bufferManager->getAllocator(), m_ssbo.buffer, m_ssbo.allocation);

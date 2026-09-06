@@ -38,7 +38,7 @@ class BPLayerInterface final : public JPH::BroadPhaseLayerInterface {
         return inLayer == Layers::NON_MOVING ? BroadPhaseLayers::NON_MOVING : BroadPhaseLayers::MOVING;
     }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
-    auto GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const -> const char* override {
+    [[nodiscard]] auto GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const -> const char* override {
         return inLayer == BroadPhaseLayers::NON_MOVING ? "NON_MOVING" : "MOVING";
     }
 #endif
@@ -89,6 +89,7 @@ class PhysicsWorld {
     [[nodiscard]] auto getBodyTransform(JPH::BodyID id) const -> glm::mat4;
 
     auto addSynced(JPH::BodyID id, glm::mat4* ptr) -> void;
+    auto clearBodies() -> void;
 
    private:
     BPLayerInterface m_broadPhaseInterface{};
@@ -102,5 +103,6 @@ class PhysicsWorld {
         glm::mat4* ptr;
     };
     std::vector<Synced> m_synced;
+    std::vector<JPH::BodyID> m_allBodies;
     bool m_inited = false;
 };

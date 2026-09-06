@@ -1,0 +1,148 @@
+#pragma once
+#include <glaze/glaze.hpp>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct TransformDesc {
+    std::optional<std::array<float, 3>> position;
+    std::optional<std::array<float, 4>> rotation;
+    std::optional<std::array<float, 3>> scale;
+    std::optional<std::array<float, 16>> matrix;
+};
+
+struct MaterialDesc {
+    std::optional<std::string> albedoTexture;
+    std::optional<std::array<float, 4>> albedoFactor;
+    std::optional<float> metallic;
+    std::optional<float> roughness;
+    std::optional<float> alphaCutoff;
+    std::optional<std::string> alphaMode;
+};
+
+struct MeshDesc {
+    std::optional<std::string> model;
+    std::optional<std::string> primitive;
+    std::optional<std::array<float, 3>> halfExtents;
+    std::optional<std::array<float, 2>> halfExtents2;
+    std::optional<MaterialDesc> material;
+};
+
+struct LightDesc {
+    std::string type = "point";
+    std::optional<std::array<float, 3>> color;
+    std::optional<float> intensity;
+    std::optional<std::array<float, 3>> direction;
+    std::optional<float> range;
+    std::optional<std::array<float, 3>> position;
+};
+
+struct RigidbodyDesc {
+    std::string shape = "box";
+    std::optional<std::array<float, 3>> halfExtents;
+    std::optional<float> radius;
+    std::optional<bool> isStatic;
+    std::optional<bool> isKinematic;
+    std::optional<float> restitution;
+    std::optional<float> friction;
+    std::optional<float> mass;
+};
+
+struct CameraDesc {
+    std::optional<float> fov;
+    std::optional<float> nearPlane;
+    std::optional<float> farPlane;
+    std::optional<float> yaw;
+    std::optional<float> pitch;
+    std::optional<float> speed;
+    std::optional<float> sensitivity;
+    std::optional<bool> active;
+    std::optional<std::string> mode;
+};
+
+struct EntityDesc {
+    std::optional<std::string> name;
+    std::optional<TransformDesc> transform;
+    std::optional<MeshDesc> mesh;
+    std::optional<LightDesc> light;
+    std::optional<RigidbodyDesc> rigidbody;
+    std::optional<CameraDesc> camera;
+    std::optional<std::string> tag;
+    std::vector<EntityDesc> children;
+};
+
+struct EnvironmentDesc {
+    std::optional<std::string> skyHdr;
+    std::optional<std::array<float, 3>> ambient;
+    std::optional<float> ambientIntensity;
+};
+
+struct SceneFile {
+    std::string name;
+    std::optional<EnvironmentDesc> environment;
+    std::vector<EntityDesc> entities;
+    std::optional<std::array<float, 3>> gravity;
+};
+
+template <>
+struct glz::meta<TransformDesc> {
+    using T = TransformDesc;
+    static constexpr auto value =
+        glz::object("position", &T::position, "rotation", &T::rotation, "scale", &T::scale, "matrix", &T::matrix);
+};
+template <>
+struct glz::meta<MaterialDesc> {
+    using T = MaterialDesc;
+    static constexpr auto value =
+        glz::object("albedoTexture", &T::albedoTexture, "albedoFactor", &T::albedoFactor, "metallic", &T::metallic,
+                    "roughness", &T::roughness, "alphaCutoff", &T::alphaCutoff, "alphaMode", &T::alphaMode);
+};
+template <>
+struct glz::meta<MeshDesc> {
+    using T = MeshDesc;
+    static constexpr auto value =
+        glz::object("model", &T::model, "primitive", &T::primitive, "halfExtents", &T::halfExtents, "halfExtents2",
+                    &T::halfExtents2, "material", &T::material);
+};
+template <>
+struct glz::meta<LightDesc> {
+    using T = LightDesc;
+    static constexpr auto value = glz::object("type", &T::type, "color", &T::color, "intensity", &T::intensity,
+                                              "direction", &T::direction, "range", &T::range, "position", &T::position);
+};
+template <>
+struct glz::meta<RigidbodyDesc> {
+    using T = RigidbodyDesc;
+    static constexpr auto value = glz::object("shape", &T::shape, "halfExtents", &T::halfExtents, "radius", &T::radius,
+                                              "isStatic", &T::isStatic, "isKinematic", &T::isKinematic, "restitution",
+                                              &T::restitution, "friction", &T::friction, "mass", &T::mass);
+};
+template <>
+struct glz::meta<CameraDesc> {
+    using T = CameraDesc;
+    static constexpr auto value = glz::object("fov", &T::fov, "nearPlane", &T::nearPlane, "farPlane", &T::farPlane,
+                                              "yaw", &T::yaw, "pitch", &T::pitch, "speed", &T::speed, "sensitivity",
+                                              &T::sensitivity, "active", &T::active, "mode", &T::mode);
+};
+template <>
+struct glz::meta<EntityDesc> {
+    using T = EntityDesc;
+    static constexpr auto value =
+        glz::object("name", &T::name, "transform", &T::transform, "mesh", &T::mesh, "light", &T::light, "rigidbody",
+                    &T::rigidbody, "camera", &T::camera, "tag", &T::tag, "children", &T::children);
+};
+template <>
+struct glz::meta<EnvironmentDesc> {
+    using T = EnvironmentDesc;
+    static constexpr auto value =
+        glz::object("skyHdr", &T::skyHdr, "ambient", &T::ambient, "ambientIntensity", &T::ambientIntensity);
+};
+template <>
+struct glz::meta<SceneFile> {
+    using T = SceneFile;
+    static constexpr auto value =
+        glz::object("name", &T::name, "environment", &T::environment, "entities", &T::entities, "gravity", &T::gravity);
+};
+
+auto loadSceneFile(const std::string& path, SceneFile& out, std::string& err) -> bool;
+auto saveSceneFile(const std::string& path, const SceneFile& scene, std::string& err) -> bool;

@@ -49,6 +49,27 @@ auto TextureManager::init(VkDevice device, VkPhysicalDevice physicalDevice, VmaA
     vkCreateSampler(m_device, &clampSamplerInfo, nullptr, &m_clampSampler);
 }
 
+auto TextureManager::clearNonDefaults() -> void {
+    std::vector<Texture> kept;
+    kept.reserve(3);
+    for (auto& tex : m_textures) {
+        bool isDefault = tex.bindlessIndex == m_whiteTextureIndex || tex.bindlessIndex == m_neutralMRTextureIndex ||
+                         tex.bindlessIndex == m_flatNormalTextureIndex;
+        if (isDefault) {
+            kept.push_back(tex);
+        } else {
+            if (tex.view) {
+                vkDestroyImageView(m_device, tex.view, nullptr);
+            }
+            if (tex.image) {
+                vmaDestroyImage(m_allocator, tex.image, tex.allocation);
+            }
+        }
+    }
+    m_textures = std::move(kept);
+    freePendingStaging();
+}
+
 auto TextureManager::destroy() -> void {
     for (auto& tex : m_textures) {
         if (tex.view) {
@@ -99,7 +120,7 @@ auto TextureManager::loadFromPixels(const void* pixels, uint32_t width, uint32_t
                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                 VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE, &image, &allocation);
 
-    auto imageSize = static_cast<VkDeviceSize>(width * height * 4);
+    auto imageSize = static_cast<VkDeviceSize>(width) * height * 4;
 
     VkBuffer stagingBuf;
     VmaAllocation stagingAlloc;

@@ -222,7 +222,18 @@ float3 fresnelSchlickRoughness(float cosTheta, float3 F0, float roughness) {
 float sampleShadowFast(float2 uv, float ndcZ, float NdotL, float bias) {
     bias = max(bias * (1.0 - NdotL), bias * 0.1);
     float ref = ndcZ - bias;
-    return shadowMap.SampleCmpLevelZero(uv, ref);
+    float texel = 1.0 / 2048.0;
+    float sum = 0.0;
+    sum += shadowMap.SampleCmpLevelZero(uv + float2(-texel, -texel), ref);
+    sum += shadowMap.SampleCmpLevelZero(uv + float2( 0.0,   -texel), ref);
+    sum += shadowMap.SampleCmpLevelZero(uv + float2( texel, -texel), ref);
+    sum += shadowMap.SampleCmpLevelZero(uv + float2(-texel,  0.0), ref);
+    sum += shadowMap.SampleCmpLevelZero(uv, ref);
+    sum += shadowMap.SampleCmpLevelZero(uv + float2( texel,  0.0), ref);
+    sum += shadowMap.SampleCmpLevelZero(uv + float2(-texel,  texel), ref);
+    sum += shadowMap.SampleCmpLevelZero(uv + float2( 0.0,    texel), ref);
+    sum += shadowMap.SampleCmpLevelZero(uv + float2( texel,  texel), ref);
+    return sum / 9.0;
 }
 
 float3 ACESFilm(float3 x) {

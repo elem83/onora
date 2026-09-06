@@ -1,0 +1,76 @@
+{
+  "name": "physics_cubes",
+  "environment": {
+    "skyHdr": "assets/sky.hdr",
+    "ambient": [0.03, 0.03, 0.03],
+    "ambientIntensity": 1.0
+  },
+  "entities": [
+    {
+      "name": "MainCamera",
+      "transform": {
+        "position": [6.0, 6.0, 9.0]
+      },
+      "camera": {
+        "fov": 60.0,
+        "nearPlane": 0.1,
+        "farPlane": 100.0,
+        "yaw": -125.0,
+        "pitch": -28.0,
+        "speed": 5.0,
+        "sensitivity": 0.1,
+        "active": true,
+        "mode": "fps"
+      }
+    },
+    {
+      "name": "Sun",
+      "light": {
+        "type": "directional",
+        "color": [1.0, 1.0, 1.0],
+        "intensity": 3.0,
+        "direction": [-0.577, -0.577, -0.577]
+      }
+    },
+    {
+      "name": "PointLight",
+      "transform": {
+        "position": [-2.0, 4.0, 2.0]
+      },
+      "light": {
+        "type": "point",
+        "color": [1.0, 0.8, 0.6],
+        "intensity": 8.0,
+        "range": 25.0
+      }
+    },
+    {
+      "name": "Ground",
+      "mesh": {
+        "primitive": "plane",
+        "halfExtents2": [15.0, 15.0],
+        "material": {
+          "albedoFactor": [1.0, 1.0, 1.0, 1.0],
+          "metallic": 0.0,
+          "roughness": 0.9
+        }
+      },
+      "transform": {
+        "position": [0.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "GroundCollider",
+      "rigidbody": {
+        "shape": "box",
+        "halfExtents": [15.0, 2.0, 15.0],
+        "isStatic": true,
+        "restitution": 0.05,
+        "friction": 0.6
+      },
+      "transform": {
+        "position": [0.0, -2.0, 0.0]
+      }
+    }
+  ]
+}

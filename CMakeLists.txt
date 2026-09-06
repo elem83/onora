@@ -130,6 +130,13 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(entt)
 
 FetchContent_Declare(
+    glaze
+    GIT_REPOSITORY https://github.com/stephenberry/glaze.git
+    GIT_TAG        main
+)
+FetchContent_MakeAvailable(glaze)
+
+FetchContent_Declare(
     jolt
     GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
     GIT_TAG        v5.1.0
@@ -244,6 +251,7 @@ add_custom_target(shaders DEPENDS ${SPV_OUTPUTS})
 add_executable(onora
     src/main.cpp
     src/input/input.cpp
+    src/input/keybinds.cpp
     src/windowing/window.cpp
     src/renderer/renderer.cpp
     src/renderer/vma_allocator.cpp
@@ -254,8 +262,12 @@ add_executable(onora
     src/renderer/material_manager.cpp
     src/renderer/ibl.cpp
     src/renderer/postprocess.cpp
-    src/scene/scene.cpp
+    src/scene/scene_manager.cpp
+    src/scene/scene_file.cpp
+    src/resources/gltf_loader.cpp
+    src/resources/primitive_mesh.cpp
     src/physics/physics.cpp
+    src/game/falling_cubes_game.cpp
 )
 
 target_include_directories(onora PRIVATE
@@ -265,5 +277,5 @@ target_include_directories(onora PRIVATE
     ${FFX_INCLUDE}
 )
 target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"" GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui Threads::Threads Jolt EnTT::EnTT)
+target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui Threads::Threads Jolt EnTT::EnTT glaze::glaze)
 add_dependencies(onora shaders)

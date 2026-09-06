@@ -29,6 +29,7 @@ class TextureManager {
                              VkCommandBuffer cmd) -> uint32_t;
 
     auto createDefaultTextures(VkCommandBuffer cmd) -> void;
+    auto clearNonDefaults() -> void;
     auto freePendingStaging() -> void;
     [[nodiscard]] auto getWhiteTexture() const -> uint32_t {
         return m_whiteTextureIndex;

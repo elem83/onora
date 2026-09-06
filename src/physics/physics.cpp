@@ -10,7 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <print>
 
-static auto joltTrace(const char* fmt, ...) -> void {
+static auto joltTrace(const char* fmt, ...) -> void {  // NOLINT(cppcoreguidelines-pro-type-vararg)
     va_list args;
     va_start(args, fmt);
     vprintf(fmt, args);
@@ -44,9 +44,10 @@ auto PhysicsWorld::init() -> bool {
 }
 
 auto PhysicsWorld::shutdown() -> void {
-    if (!m_inited)
+    if (!m_inited) {
         return;
-    m_synced.clear();
+    }
+    clearBodies();
     m_jobSystem.reset();
     m_tempAllocator.reset();
     JPH::UnregisterTypes();
@@ -56,12 +57,13 @@ auto PhysicsWorld::shutdown() -> void {
 }
 
 auto PhysicsWorld::update(float dt) -> void {
-    constexpr int collisionSteps = 1;
+    constexpr int collisionSteps = 1;  // NOLINT(readability-identifier-naming)
     m_system.Update(dt, collisionSteps, m_tempAllocator.get(), m_jobSystem.get());
     auto& bi = m_system.GetBodyInterface();
     for (auto& s : m_synced) {
-        if (!s.ptr)
+        if (!s.ptr) {
             continue;
+        }
         JPH::Vec3 p = bi.GetCenterOfMassPosition(s.id);
         JPH::Quat q = bi.GetRotation(s.id);
         glm::vec3 pos(p.GetX(), p.GetY(), p.GetZ());
@@ -88,6 +90,7 @@ auto PhysicsWorld::createBox(const glm::vec3& halfExtents, const glm::vec3& pos,
     auto& bi = m_system.GetBodyInterface();
     JPH::Body* body = bi.CreateBody(bcs);
     bi.AddBody(body->GetID(), isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+    m_allBodies.push_back(body->GetID());
     return body->GetID();
 }
 
@@ -102,7 +105,25 @@ auto PhysicsWorld::getBodyTransform(JPH::BodyID id) const -> glm::mat4 {
 }
 
 auto PhysicsWorld::addSynced(JPH::BodyID id, glm::mat4* ptr) -> void {
-    m_synced.push_back({id, ptr});
+    m_synced.push_back({.id = id, .ptr = ptr});
+}
+
+auto PhysicsWorld::clearBodies() -> void {
+    if (!m_inited) {
+        return;
+    }
+    auto& bi = m_system.GetBodyInterface();
+    for (auto id : m_allBodies) {
+        if (id.IsInvalid()) {
+            continue;
+        }
+        if (bi.IsAdded(id)) {
+            bi.RemoveBody(id);
+        }
+        bi.DestroyBody(id);
+    }
+    m_allBodies.clear();
+    m_synced.clear();
 }
 
 auto PhysicsWorld::createSphere(float radius, const glm::vec3& pos, bool kinematic) -> JPH::BodyID {
@@ -114,11 +135,13 @@ auto PhysicsWorld::createSphere(float radius, const glm::vec3& pos, bool kinemat
     bcs.mFriction = 0.5f;
     bcs.mRestitution = 0.3f;
     bcs.mAllowSleeping = false;
-    if (kinematic)
+    if (kinematic) {
         bcs.mIsSensor = false;
+    }
     auto& bi = m_system.GetBodyInterface();
     JPH::Body* body = bi.CreateBody(bcs);
     bi.AddBody(body->GetID(), JPH::EActivation::Activate);
+    m_allBodies.push_back(body->GetID());
     return body->GetID();
 }
 
@@ -135,7 +158,8 @@ auto PhysicsWorld::rayCast(const glm::vec3& origin, const glm::vec3& dir, float 
     JPH::RRayCast ray(JPH::Vec3(origin.x, origin.y, origin.z), JPH::Vec3(dir.x, dir.y, dir.z) * maxDist);
     JPH::RayCastResult hit;
     bool hadHit = m_system.GetNarrowPhaseQuery().CastRay(ray, hit);
-    if (hadHit)
+    if (hadHit) {
         return hit.mBodyID;
+    }
     return JPH::BodyID();
 }

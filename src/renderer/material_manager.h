@@ -21,6 +21,7 @@ class MaterialManager {
     }
     [[nodiscard]] auto getAlphaMode(MaterialHandle handle) const -> AlphaMode;
 
+    auto clear() -> void;
     auto uploadToGpu() -> void;
     auto uploadSingle(MaterialHandle handle) -> void;
 

@@ -566,10 +566,12 @@ void PostProcess::dispatchFsrRcas(VkCommandBuffer cmd, uint32_t frame, VkImageVi
 }
 void PostProcess::dispatchLPM(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView,
                               VkExtent2D extent) {
-    if (!m_lpmPipeline)
+    if (!m_lpmPipeline) {
         return;
-    for (int i = 0; i < 96; ++i)
-        _ffx_lpmCtl[i] = 0;
+    }
+    for (auto& ctl : _ffx_lpmCtl) {
+        ctl = 0;
+    }
     FfxFloat32x2 r = {0.64f, 0.33f}, g = {0.30f, 0.60f}, b = {0.15f, 0.06f}, wp = {0.3127f, 0.3290f};
     FfxFloat32x2 rO, gO, bO, wO, rC, gC, bC, wC;
     memcpy(rO, r, sizeof(r));

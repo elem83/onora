@@ -15,7 +15,7 @@ auto DescriptorAllocator::grabPool() -> VkDescriptorPool {
     std::vector<VkDescriptorPoolSize> sizes;
     sizes.reserve(m_poolRatios.size());
     for (auto& ratio : m_poolRatios) {
-        sizes.emplace_back(ratio.type, static_cast<uint32_t>(ratio.ratio * m_setsPerPool));
+        sizes.emplace_back(ratio.type, static_cast<uint32_t>(ratio.ratio * static_cast<float>(m_setsPerPool)));
     }
 
     VkDescriptorPoolCreateInfo poolInfo{};

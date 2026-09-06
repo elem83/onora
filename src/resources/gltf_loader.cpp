@@ -1,73 +1,63 @@
-#include "scene.h"
+#define GLM_ENABLE_EXPERIMENTAL
+#include "gltf_loader.h"
 
 #include "thread_pool.h"
 
 #include <cgltf.h>
-#include <cstdint>
 
-#include <algorithm>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <glm/gtx/matrix_decompose.hpp>
 #include <meshoptimizer.h>
 #include <print>
 #include <stb_image.h>
 #include <unordered_set>
 
 namespace {
-
 auto mat4FromCgltf(const float* m) -> glm::mat4 {
     return glm::make_mat4(m);
 }
-
-auto decomposeNodeTransform(const cgltf_node& node, glm::mat4& outMatrix) -> void {
+auto decomposeNodeTransform(const cgltf_node& node, glm::mat4& out) -> void {
     if (node.has_matrix) {
-        outMatrix = mat4FromCgltf(node.matrix);
-    } else {
-        glm::mat4 t(1.0f);
-        glm::mat4 r(1.0f);
-        glm::mat4 s(1.0f);
-
-        if (node.has_translation) {
-            t = glm::translate(glm::mat4(1.0f),
-                               glm::vec3(node.translation[0], node.translation[1], node.translation[2]));
-        }
-        if (node.has_rotation) {
-            glm::quat q(node.rotation[3], node.rotation[0], node.rotation[1], node.rotation[2]);
-            r = glm::mat4_cast(q);
-        }
-        if (node.has_scale) {
-            s = glm::scale(glm::mat4(1.0f), glm::vec3(node.scale[0], node.scale[1], node.scale[2]));
-        }
-
-        outMatrix = t * r * s;
+        out = mat4FromCgltf(node.matrix);
+        return;
     }
+    glm::mat4 t(1.0f), r(1.0f), s(1.0f);
+    if (node.has_translation) {
+        t = glm::translate(glm::mat4(1.0f), glm::vec3(node.translation[0], node.translation[1], node.translation[2]));
+    }
+    if (node.has_rotation) {
+        glm::quat q(node.rotation[3], node.rotation[0], node.rotation[1], node.rotation[2]);
+        r = glm::mat4_cast(q);
+    }
+    if (node.has_scale) {
+        s = glm::scale(glm::mat4(1.0f), glm::vec3(node.scale[0], node.scale[1], node.scale[2]));
+    }
+    out = t * r * s;
 }
-
 }  // namespace
 
-auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, TextureManager& texManager,
-                    MaterialManager& matManager, VkCommandBuffer cmd) -> bool {
+auto GltfLoader::load(const std::string& path, BufferManager& bufferManager, TextureManager& texManager,
+                      MaterialManager& matManager, VkCommandBuffer cmd) -> std::optional<LoadedGltf> {
     cgltf_options options{};
     cgltf_data* data = nullptr;
-
     cgltf_result result = cgltf_parse_file(&options, path.c_str(), &data);
     if (result != cgltf_result_success) {
         std::println(stderr, "Onora: failed to parse glTF: {}", path);
-        return false;
+        return std::nullopt;
     }
-
     result = cgltf_load_buffers(&options, data, path.c_str());
     if (result != cgltf_result_success) {
         std::println(stderr, "Onora: failed to load glTF buffers: {}", path);
         cgltf_free(data);
-        return false;
+        return std::nullopt;
     }
 
-    uint32_t baseMaterial = matManager.getMaterialCount();
-    auto baseMesh = static_cast<uint32_t>(m_meshes.size());
-    auto baseNode = static_cast<uint32_t>(m_nodes.size());
+    LoadedGltf out;
+    out.baseMaterial = matManager.getMaterialCount();
+    uint32_t baseMaterial = out.baseMaterial;
 
     std::vector<uint32_t> textureIndices(data->textures_count, UINT32_MAX);
-
     std::unordered_set<cgltf_size> linearTextures;
     for (cgltf_size i = 0; i < data->materials_count; i++) {
         const auto& mat = data->materials[i];
@@ -85,7 +75,6 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
             linearTextures.insert(mat.transmission.transmission_texture.texture - data->textures);
         }
     }
-
     if (data->textures_count > 0) {
         struct DecodedTex {
             stbi_uc* pixels = nullptr;
@@ -128,50 +117,39 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
             stbi_image_free(decoded[i].pixels);
         }
     }
-
     for (cgltf_size i = 0; i < data->materials_count; i++) {
         const auto& mat = data->materials[i];
         PbrMaterial pbrMat{};
-
         const auto& pbr = mat.pbr_metallic_roughness;
-
         pbrMat.albedoFactor = glm::vec4(pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2],
                                         pbr.base_color_factor[3]);
         pbrMat.metallicFactor = pbr.metallic_factor;
         pbrMat.roughnessFactor = pbr.roughness_factor;
-
         if (pbr.base_color_texture.texture) {
-            uint32_t texIdx = textureIndices[pbr.base_color_texture.texture - data->textures];
-            pbrMat.albedoTexture = texIdx;
+            pbrMat.albedoTexture = textureIndices[pbr.base_color_texture.texture - data->textures];
         }
         if (pbr.metallic_roughness_texture.texture) {
-            uint32_t texIdx = textureIndices[pbr.metallic_roughness_texture.texture - data->textures];
-            pbrMat.metallicRoughnessTexture = texIdx;
+            pbrMat.metallicRoughnessTexture = textureIndices[pbr.metallic_roughness_texture.texture - data->textures];
         }
         if (mat.normal_texture.texture) {
-            uint32_t texIdx = textureIndices[mat.normal_texture.texture - data->textures];
-            pbrMat.normalTexture = texIdx;
+            pbrMat.normalTexture = textureIndices[mat.normal_texture.texture - data->textures];
             pbrMat.normalScale = static_cast<float>(mat.normal_texture.scale);
         }
         if (mat.occlusion_texture.texture) {
-            uint32_t texIdx = textureIndices[mat.occlusion_texture.texture - data->textures];
-            pbrMat.occlusionTexture = texIdx;
+            pbrMat.occlusionTexture = textureIndices[mat.occlusion_texture.texture - data->textures];
             pbrMat.occlusionStrength = 1.0f;
         }
         if (mat.emissive_texture.texture) {
-            uint32_t texIdx = textureIndices[mat.emissive_texture.texture - data->textures];
-            pbrMat.emissiveTexture = texIdx;
+            pbrMat.emissiveTexture = textureIndices[mat.emissive_texture.texture - data->textures];
         }
         pbrMat.emissiveFactor = glm::vec3(mat.emissive_factor[0], mat.emissive_factor[1], mat.emissive_factor[2]);
-
         if (mat.has_transmission) {
             pbrMat.transmissionFactor = static_cast<float>(mat.transmission.transmission_factor);
             if (mat.transmission.transmission_texture.texture) {
-                uint32_t texIdx = textureIndices[mat.transmission.transmission_texture.texture - data->textures];
-                pbrMat.transmissionTexture = texIdx;
+                pbrMat.transmissionTexture =
+                    textureIndices[mat.transmission.transmission_texture.texture - data->textures];
             }
         }
-
         switch (mat.alpha_mode) {
             case cgltf_alpha_mode_mask:
                 pbrMat.alphaMode = AlphaMode::MASK;
@@ -190,7 +168,6 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         if (pbrMat.transmissionFactor > 0.01f) {
             pbrMat.alphaMode = AlphaMode::BLEND;
         }
-
         matManager.addMaterial(pbrMat);
     }
 
@@ -207,7 +184,6 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         bool hasIndices = false;
         bool valid = false;
     };
-
     std::vector<std::vector<PrimJob>> meshJobs(data->meshes_count);
     std::vector<std::vector<PrimResult>> meshResults(data->meshes_count);
     size_t totalPrims = 0;
@@ -224,7 +200,6 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
         }
         meshResults[i].resize(meshJobs[i].size());
     }
-
     if (totalPrims > 0) {
         ThreadPool pool;
         std::vector<std::future<void>> futs;
@@ -235,7 +210,6 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
                     const cgltf_primitive* prim = meshJobs[i][j].prim;
                     PrimResult res;
                     res.materialIndex = meshJobs[i][j].materialIndex;
-
                     const uint8_t* posBase = nullptr;
                     cgltf_size posStride = 0;
                     const uint8_t* normBase = nullptr;
@@ -245,7 +219,6 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
                     const uint8_t* tanBase = nullptr;
                     cgltf_size tanStride = 0;
                     cgltf_size vertexCount = 0;
-
                     for (cgltf_size k = 0; k < prim->attributes_count; k++) {
                         const auto& attr = prim->attributes[k];
                         const auto* accessor = attr.data;
@@ -415,7 +388,6 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
             f.get();
         }
     }
-
     for (cgltf_size i = 0; i < data->meshes_count; i++) {
         MeshData meshData;
         for (auto& res : meshResults[i]) {
@@ -436,347 +408,38 @@ auto Scene::loadGLB(const std::string& path, BufferManager& bufferManager, Textu
             }
             meshData.primitives.push_back(meshPrim);
         }
-        m_meshes.push_back(std::move(meshData));
+        out.meshes.push_back(std::move(meshData));
     }
-
     for (cgltf_size i = 0; i < data->nodes_count; i++) {
-        m_nodes.emplace_back();
-        m_nodes.back().name = data->nodes[i].name ? data->nodes[i].name : "";
-        decomposeNodeTransform(data->nodes[i], m_nodes.back().localTransform);
-
+        GltfNodeInfo ni;
+        ni.name = data->nodes[i].name ? data->nodes[i].name : "";
+        decomposeNodeTransform(data->nodes[i], ni.localTransform);
         if (data->nodes[i].mesh) {
-            m_nodes.back().meshIndex =
-                static_cast<int>(data->nodes[i].mesh - data->meshes) + static_cast<int>(baseMesh);
+            ni.meshIndex = static_cast<int>(data->nodes[i].mesh - data->meshes);
         }
+        out.nodes.push_back(std::move(ni));
     }
-
     for (cgltf_size i = 0; i < data->nodes_count; i++) {
         const auto& node = data->nodes[i];
         for (cgltf_size j = 0; j < node.children_count; j++) {
             auto childIdx = static_cast<uint32_t>(node.children[j] - data->nodes);
-            m_nodes[baseNode + i].children.push_back(baseNode + childIdx);
-            m_nodes[baseNode + childIdx].parent = baseNode + static_cast<uint32_t>(i);
+            out.nodes[i].children.push_back(childIdx);
+            out.nodes[childIdx].parent = static_cast<uint32_t>(i);
         }
     }
-
-    std::vector<uint32_t> newRootNodes;
     if (data->scenes_count > 0 && data->scenes[0].nodes_count > 0) {
         const cgltf_scene& scene = data->scenes[0];
         for (cgltf_size i = 0; i < scene.nodes_count; i++) {
-            auto nodeIdx = static_cast<uint32_t>(scene.nodes[i] - data->nodes) + baseNode;
-            m_rootNodes.push_back(nodeIdx);
-            newRootNodes.push_back(nodeIdx);
+            out.rootNodes.push_back(static_cast<uint32_t>(scene.nodes[i] - data->nodes));
         }
     } else {
         for (cgltf_size i = 0; i < data->nodes_count; i++) {
-            if (m_nodes[baseNode + i].parent == UINT32_MAX) {
-                m_rootNodes.push_back(baseNode + static_cast<uint32_t>(i));
-                newRootNodes.push_back(baseNode + static_cast<uint32_t>(i));
+            if (out.nodes[i].parent == UINT32_MAX) {
+                out.rootNodes.push_back(static_cast<uint32_t>(i));
             }
         }
     }
-
-    m_materialManager = &matManager;
-    for (uint32_t rootIdx : newRootNodes) {
-        traverseNode(rootIdx, glm::mat4(1.0f));
-    }
-    updateRenderObjects(&matManager);
-
-    std::println("Onora: loaded scene from {} ({} nodes, {} meshes, {} materials)", path, m_nodes.size(),
-                 m_meshes.size(), data->materials_count);
-
     cgltf_free(data);
-    return true;
-}
-
-auto Scene::traverseNode(uint32_t nodeIndex, const glm::mat4& parentTransform) -> void {
-    auto& node = m_nodes[nodeIndex];
-    node.worldTransform = parentTransform * node.localTransform;
-
-    if (node.meshIndex >= 0) {
-        node.materialIndex = 0;
-    }
-
-    for (uint32_t childIdx : node.children) {
-        traverseNode(childIdx, node.worldTransform);
-    }
-}
-
-auto Scene::cloneNodeRecursive(uint32_t srcIdx, uint32_t newParent, const glm::mat4* rootTransform) -> uint32_t {
-    const SceneNode& src = m_nodes[srcIdx];
-    SceneNode dst = src;
-    dst.parent = newParent;
-    dst.children.clear();
-    dst.worldTransform = glm::mat4(1.0f);
-    if (rootTransform && newParent == UINT32_MAX) {
-        dst.localTransform = *rootTransform * dst.localTransform;
-    }
-    auto newIdx = static_cast<uint32_t>(m_nodes.size());
-    m_nodes.push_back(std::move(dst));
-    for (uint32_t childSrc : src.children) {
-        uint32_t childNew = cloneNodeRecursive(childSrc, newIdx, nullptr);
-        m_nodes[newIdx].children.push_back(childNew);
-    }
-    return newIdx;
-}
-
-auto Scene::instantiate(const std::vector<uint32_t>& protoRoots, const glm::mat4& transform) -> void {
-    for (uint32_t protoRoot : protoRoots) {
-        uint32_t newRoot = cloneNodeRecursive(protoRoot, UINT32_MAX, &transform);
-        m_rootNodes.push_back(newRoot);
-        traverseNode(newRoot, glm::mat4(1.0f));
-    }
-    updateRenderObjects(m_materialManager);
-}
-
-auto Scene::computeWorldTransforms() -> void {
-    for (uint32_t rootIdx : m_rootNodes) {
-        traverseNode(rootIdx, glm::mat4(1.0f));
-    }
-    updateRenderObjects(m_materialManager);
-}
-
-auto Scene::updateRenderObjects(const MaterialManager* matManager) -> void {
-    if (matManager) {
-        m_materialManager = matManager;
-    }
-    m_renderObjects.clear();
-
-    for (const auto& node : m_nodes) {
-        if (node.meshIndex < 0 || static_cast<size_t>(node.meshIndex) >= m_meshes.size()) {
-            continue;
-        }
-
-        const auto& meshData = m_meshes[node.meshIndex];
-        for (const auto& prim : meshData.primitives) {
-            RenderObject obj{};
-            obj.mesh = const_cast<MeshPrimitive*>(&prim);
-            obj.transform = node.worldTransform;
-            obj.material = prim.materialIndex;
-
-            uint64_t isBlend = 0;
-            if (m_materialManager) {
-                isBlend = (m_materialManager->getAlphaMode(obj.material) == AlphaMode::BLEND) ? 1ULL : 0ULL;
-            }
-            auto matKey = static_cast<uint64_t>(obj.material & 0x7FFFFFFF);
-            auto meshKey =
-                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(obj.mesh->vertexBuffer.buffer) & 0xFFFFFFFF);
-            obj.sortKey = (isBlend << 63) | (matKey << 32) | meshKey;
-
-            m_renderObjects.push_back(obj);
-        }
-    }
-
-    std::sort(m_renderObjects.begin(), m_renderObjects.end(),
-              [](const RenderObject& a, const RenderObject& b) -> bool { return a.sortKey < b.sortKey; });
-}
-
-auto Scene::destroy(BufferManager& bufferManager) -> void {
-    for (auto& mesh : m_meshes) {
-        for (auto& prim : mesh.primitives) {
-            bufferManager.destroyBuffer(prim.vertexBuffer);
-            bufferManager.destroyBuffer(prim.indexBuffer);
-        }
-    }
-    m_nodes.clear();
-    m_meshes.clear();
-    m_rootNodes.clear();
-    m_renderObjects.clear();
-    m_materialManager = nullptr;
-}
-
-namespace {
-auto makeVertex(glm::vec3 pos, glm::vec3 n, glm::vec2 uv) -> Vertex {
-    Vertex v{};
-    v.position = pos;
-    auto encN = Vertex::octEncode(n);
-    v.normalOct[0] = encN[0];
-    v.normalOct[1] = encN[1];
-    auto encUv = Vertex::halfEncode(uv);
-    v.uvHalf[0] = encUv[0];
-    v.uvHalf[1] = encUv[1];
-    glm::vec3 tan = glm::vec3(1, 0, 0);
-    if (std::abs(glm::dot(n, tan)) > 0.9f) {
-        tan = glm::vec3(0, 0, 1);
-    }
-    tan = glm::normalize(tan - n * glm::dot(n, tan));
-    auto encT = Vertex::octEncode(tan);
-    v.tangentOct[0] = encT[0];
-    v.tangentOct[1] = encT[1];
-    return v;
-}
-auto buildCube(const glm::vec3& he) -> std::pair<std::vector<Vertex>, std::vector<uint32_t>> {
-    std::vector<Vertex> verts;
-    verts.reserve(48);
-    std::vector<uint32_t> idx;
-    idx.reserve(72);
-    auto pushFace = [&](glm::vec3 n, glm::vec3 u, glm::vec3 v) -> void {
-        auto base = static_cast<uint32_t>(verts.size());
-        glm::vec3 c0 = n * he + u * he + v * he;
-        glm::vec3 c1 = n * he + u * he - v * he;
-        glm::vec3 c2 = n * he - u * he - v * he;
-        glm::vec3 c3 = n * he - u * he + v * he;
-        verts.push_back(makeVertex(glm::vec3(c0.x, c0.y, c0.z), n, glm::vec2(0, 0)));
-        verts.push_back(makeVertex(glm::vec3(c1.x, c1.y, c1.z), n, glm::vec2(1, 0)));
-        verts.push_back(makeVertex(glm::vec3(c2.x, c2.y, c2.z), n, glm::vec2(1, 1)));
-        verts.push_back(makeVertex(glm::vec3(c3.x, c3.y, c3.z), n, glm::vec2(0, 1)));
-        idx.push_back(base + 0);
-        idx.push_back(base + 1);
-        idx.push_back(base + 2);
-        idx.push_back(base + 0);
-        idx.push_back(base + 2);
-        idx.push_back(base + 3);
-        verts.push_back(makeVertex(glm::vec3(c0.x, c0.y, c0.z), -n, glm::vec2(0, 0)));
-        verts.push_back(makeVertex(glm::vec3(c1.x, c1.y, c1.z), -n, glm::vec2(1, 0)));
-        verts.push_back(makeVertex(glm::vec3(c2.x, c2.y, c2.z), -n, glm::vec2(1, 1)));
-        verts.push_back(makeVertex(glm::vec3(c3.x, c3.y, c3.z), -n, glm::vec2(0, 1)));
-        idx.push_back(base + 4);
-        idx.push_back(base + 6);
-        idx.push_back(base + 5);
-        idx.push_back(base + 4);
-        idx.push_back(base + 7);
-        idx.push_back(base + 6);
-    };
-    pushFace({1, 0, 0}, {0, 0, 1}, {0, 1, 0});
-    pushFace({-1, 0, 0}, {0, 0, -1}, {0, 1, 0});
-    pushFace({0, 1, 0}, {1, 0, 0}, {0, 0, -1});
-    pushFace({0, -1, 0}, {1, 0, 0}, {0, 0, 1});
-    pushFace({0, 0, 1}, {-1, 0, 0}, {0, 1, 0});
-    pushFace({0, 0, -1}, {1, 0, 0}, {0, 1, 0});
-    return {verts, idx};
-}
-auto buildPlane(const glm::vec2& he) -> std::pair<std::vector<Vertex>, std::vector<uint32_t>> {
-    std::vector<Vertex> verts;
-    verts.reserve(8);
-    verts.push_back(makeVertex({-he.x, 0, -he.y}, {0, 1, 0}, {0, 0}));
-    verts.push_back(makeVertex({he.x, 0, -he.y}, {0, 1, 0}, {1, 0}));
-    verts.push_back(makeVertex({he.x, 0, he.y}, {0, 1, 0}, {1, 1}));
-    verts.push_back(makeVertex({-he.x, 0, he.y}, {0, 1, 0}, {0, 1}));
-    verts.push_back(makeVertex({-he.x, 0, -he.y}, {0, -1, 0}, {0, 0}));
-    verts.push_back(makeVertex({he.x, 0, -he.y}, {0, -1, 0}, {1, 0}));
-    verts.push_back(makeVertex({he.x, 0, he.y}, {0, -1, 0}, {1, 1}));
-    verts.push_back(makeVertex({-he.x, 0, he.y}, {0, -1, 0}, {0, 1}));
-    std::vector<uint32_t> idx = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6};
-    return {verts, idx};
-}
-}  // namespace
-
-auto Scene::addCube(BufferManager& bufferManager, MaterialManager& matManager, uint32_t textureIndex,
-                    const glm::vec4& albedo, float metallic, float roughness, const glm::mat4& transform,
-                    const glm::vec3& halfExtents, bool update) -> uint32_t {
-    auto [verts, idx] = buildCube(halfExtents);
-    PbrMaterial mat{};
-    mat.albedoTexture = textureIndex;
-    mat.albedoFactor = albedo;
-    mat.metallicFactor = metallic;
-    mat.roughnessFactor = roughness;
-    uint32_t matIdx = matManager.addMaterial(mat);
-    m_materialManager = &matManager;
-    MeshData md;
-    MeshPrimitive prim{};
-    prim.vertexBuffer = bufferManager.createVertexBuffer(verts);
-    prim.indexBuffer = bufferManager.createIndexBuffer(idx);
-    prim.indexCount = static_cast<uint32_t>(idx.size());
-    prim.materialIndex = matIdx;
-    prim.aabbMin = -halfExtents;
-    prim.aabbMax = halfExtents;
-    prim.hasBounds = true;
-    md.primitives.push_back(prim);
-    auto meshIdx = static_cast<uint32_t>(m_meshes.size());
-    m_meshes.push_back(std::move(md));
-    SceneNode node{};
-    node.name = "cube";
-    node.localTransform = transform;
-    node.worldTransform = transform;
-    node.meshIndex = static_cast<int>(meshIdx);
-    auto nodeIdx = static_cast<uint32_t>(m_nodes.size());
-    m_nodes.push_back(std::move(node));
-    m_rootNodes.push_back(nodeIdx);
-    if (update) {
-        updateRenderObjects(&matManager);
-    }
-    return nodeIdx;
-}
-
-auto Scene::createSharedMaterial(MaterialManager& matManager, uint32_t textureIndex, const glm::vec4& albedo,
-                                 float metallic, float roughness) -> MaterialHandle {
-    PbrMaterial mat{};
-    mat.albedoTexture = textureIndex;
-    mat.albedoFactor = albedo;
-    mat.metallicFactor = metallic;
-    mat.roughnessFactor = roughness;
-    m_materialManager = &matManager;
-    return matManager.addMaterial(mat);
-}
-
-auto Scene::createSharedCubeMesh(BufferManager& bufferManager, MaterialHandle material, const glm::vec3& halfExtents)
-    -> uint32_t {
-    auto [verts, idx] = buildCube(halfExtents);
-    MeshData md;
-    MeshPrimitive prim{};
-    prim.vertexBuffer = bufferManager.createVertexBuffer(verts);
-    prim.indexBuffer = bufferManager.createIndexBuffer(idx);
-    prim.indexCount = static_cast<uint32_t>(idx.size());
-    prim.materialIndex = material;
-    prim.aabbMin = -halfExtents;
-    prim.aabbMax = halfExtents;
-    prim.hasBounds = true;
-    md.primitives.push_back(prim);
-    auto meshIdx = static_cast<uint32_t>(m_meshes.size());
-    m_meshes.push_back(std::move(md));
-    return meshIdx;
-}
-
-auto Scene::addCubeInstance(uint32_t meshIdx, const glm::mat4& transform) -> uint32_t {
-    SceneNode node{};
-    node.name = "cube";
-    node.localTransform = transform;
-    node.worldTransform = transform;
-    node.meshIndex = static_cast<int>(meshIdx);
-    auto nodeIdx = static_cast<uint32_t>(m_nodes.size());
-    m_nodes.push_back(std::move(node));
-    m_rootNodes.push_back(nodeIdx);
-    return nodeIdx;
-}
-
-auto Scene::addPlane(BufferManager& bufferManager, MaterialManager& matManager, uint32_t textureIndex,
-                     const glm::vec4& albedo, float metallic, float roughness, const glm::mat4& transform,
-                     const glm::vec2& halfExtents) -> uint32_t {
-    auto [verts, idx] = buildPlane(halfExtents);
-    for (auto& v : verts) {
-        auto uv = glm::unpackHalf2x16(static_cast<uint32_t>(v.uvHalf[0]) | (static_cast<uint32_t>(v.uvHalf[1]) << 16));
-        uv *= glm::vec2(halfExtents.x * 0.5f, halfExtents.y * 0.5f);
-        auto enc = Vertex::halfEncode(uv);
-        v.uvHalf[0] = enc[0];
-        v.uvHalf[1] = enc[1];
-    }
-    PbrMaterial mat{};
-    mat.albedoTexture = textureIndex;
-    mat.albedoFactor = albedo;
-    mat.metallicFactor = metallic;
-    mat.roughnessFactor = roughness;
-    uint32_t matIdx = matManager.addMaterial(mat);
-    m_materialManager = &matManager;
-    MeshData md;
-    MeshPrimitive prim{};
-    prim.vertexBuffer = bufferManager.createVertexBuffer(verts);
-    prim.indexBuffer = bufferManager.createIndexBuffer(idx);
-    prim.indexCount = static_cast<uint32_t>(idx.size());
-    prim.materialIndex = matIdx;
-    prim.aabbMin = glm::vec3(-halfExtents.x, -0.01f, -halfExtents.y);
-    prim.aabbMax = glm::vec3(halfExtents.x, 0.01f, halfExtents.y);
-    prim.hasBounds = true;
-    md.primitives.push_back(prim);
-    auto meshIdx = static_cast<uint32_t>(m_meshes.size());
-    m_meshes.push_back(std::move(md));
-    SceneNode node{};
-    node.name = "plane";
-    node.localTransform = transform;
-    node.worldTransform = transform;
-    node.meshIndex = static_cast<int>(meshIdx);
-    auto nodeIdx = static_cast<uint32_t>(m_nodes.size());
-    m_nodes.push_back(std::move(node));
-    m_rootNodes.push_back(nodeIdx);
-    updateRenderObjects(&matManager);
-    return nodeIdx;
+    std::println("Onora: loaded glTF {} ({} nodes, {} meshes)", path, out.nodes.size(), out.meshes.size());
+    return out;
 }

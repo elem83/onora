@@ -29,14 +29,14 @@ class PostProcess {
             vkResetDescriptorPool(m_device, m_pools[frame], 0);
         }
     }
-    auto dispatchCAS(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
-                     VkExtent2D inExtent, VkExtent2D outExtent, float sharpness) -> void;
-    auto dispatchFsrEasu(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
+    auto dispatchCAS(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView, VkExtent2D inExtent,
+                     VkExtent2D outExtent, float sharpness) -> void;
+    auto dispatchFsrEasu(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView,
                          VkExtent2D inExtent, VkExtent2D outExtent) -> void;
     auto dispatchFsrRcas(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView,
                          VkExtent2D extent, float sharpness) -> void;
-    auto dispatchLPM(VkCommandBuffer cmd, uint32_t frame, VkImageView inputView, VkImageView outputView,
-                     VkExtent2D extent) -> void;
+    auto dispatchLPM(VkCommandBuffer cmd, uint32_t frame, VkImageView inView, VkImageView outView, VkExtent2D extent)
+        -> void;
     [[nodiscard]] auto getSampler() const -> VkSampler {
         return m_sampler;
     }

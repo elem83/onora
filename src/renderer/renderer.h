@@ -261,7 +261,7 @@ class Renderer {
     PostProcess m_postProcess;
     PostProcessSettings m_ppSettings{};
 
-    static constexpr uint32_t SHADOW_MAP_SIZE = 1024;
+    static constexpr uint32_t SHADOW_MAP_SIZE = 2048;
     VkImage m_shadowImage = VK_NULL_HANDLE;
     VkImageView m_shadowView = VK_NULL_HANDLE;
     VmaAllocation m_shadowAlloc = VK_NULL_HANDLE;
