@@ -32,7 +32,7 @@ jobs:
             clang clang-tools-extra cmake ninja pkgconf \
             libx11 libxrandr libxinerama libxcursor libxi libxkbcommon \
             libglvnd wayland wayland-protocols extra-cmake-modules libdecor \
-            shaderc glslang vulkan-headers
+            shaderc glslang vulkan-headers python
           clang-tidy --version
           cmake --version
           ninja --version
