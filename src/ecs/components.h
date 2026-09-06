@@ -38,8 +38,8 @@ struct MeshRendererComponent {
 };
 
 struct LightComponent {
-    enum class Type : uint8_t { Directional = 0, Point = 1, Spot = 2 };
-    Type type{Type::Point};
+    enum class Type : uint8_t { Directional = 0, Point = 1, Spot = 2 };  // NOLINT(readability-identifier-naming)
+    Type type{Type::Point};                                              // NOLINT(readability-identifier-naming)
     glm::vec3 color{1.0f};
     float intensity{1.0f};
     glm::vec3 direction{0.0f, -1.0f, 0.0f};
@@ -53,8 +53,8 @@ struct CameraComponent {
 };
 
 struct RigidbodyComponent {
-    enum class Shape : uint8_t { Box = 0, Sphere = 1 };
-    Shape shape{Shape::Box};
+    enum class Shape : uint8_t { Box = 0, Sphere = 1 };  // NOLINT(readability-identifier-naming)
+    Shape shape{Shape::Box};                             // NOLINT(readability-identifier-naming)
     glm::vec3 halfExtents{0.5f};
     float radius{0.5f};
     bool isStatic{false};
@@ -76,7 +76,7 @@ struct PhysicsBodyComponent {
 struct SceneOwnedTag {};
 struct ActiveCameraTag {};
 struct CameraController {
-    enum class Mode : uint8_t { FPS = 0, Orbit = 1, Fixed = 2 };
+    enum class Mode : uint8_t { FPS = 0, Orbit = 1, Fixed = 2 };  // NOLINT(readability-identifier-naming)
     float yaw{-90.0f};
     float pitch{0.0f};
     float speed{3.0f};

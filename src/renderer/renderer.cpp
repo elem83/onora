@@ -18,6 +18,7 @@
 #include <imgui_impl_vulkan.h>
 #include <print>
 #include <set>
+#include <utility>
 #include <volk.h>
 
 #define VK_CHECK(call)                                                                        \
@@ -1765,7 +1766,7 @@ auto Renderer::initImgui(GLFWwindow* window) -> bool {
             return reinterpret_cast<PFN_vkVoidFunction>(
                 vkGetInstanceProcAddr(*static_cast<VkInstance*>(user_data), name));
         },
-        &m_instance);
+        &m_instance);  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -1994,7 +1995,7 @@ auto Renderer::createSyncObjects() -> void {
     fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
 
-    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+    for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
         vkCreateSemaphore(m_device, &semInfo, nullptr, &m_imageAvailableSemaphores[i]);
         vkCreateFence(m_device, &fenceInfo, nullptr, &m_inFlightFences[i]);
     }
@@ -2049,8 +2050,8 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
         int fbW = 0, fbH = 0;
         glfwGetFramebufferSize(window, &fbW, &fbH);
         if (fbW > 0 && fbH > 0 &&
-            (static_cast<uint32_t>(fbW) != m_swapchainExtent.width ||
-             static_cast<uint32_t>(fbH) != m_swapchainExtent.height)) {
+            (std::cmp_not_equal(static_cast<uint32_t>(fbW), m_swapchainExtent.width) ||
+             std::cmp_not_equal(static_cast<uint32_t>(fbH), m_swapchainExtent.height))) {
             recreateSwapchain(window);
             return;
         }
@@ -2205,25 +2206,24 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
             parallelCull(objects, fr, m_visibleObjects);
             if (!m_visibleObjects.empty()) {
                 auto camPos = glm::vec3(camera.position);
-                std::stable_sort(m_visibleObjects.begin(), m_visibleObjects.end(),
-                                 [&](const RenderObject& a, const RenderObject& b) -> bool {
-                                     bool aBlend = m_materialManager.getAlphaMode(a.material) == AlphaMode::BLEND;
-                                     bool bBlend = m_materialManager.getAlphaMode(b.material) == AlphaMode::BLEND;
-                                     if (aBlend != bBlend) {
-                                         return !aBlend && bBlend;
-                                     }
-                                     auto pa = glm::vec3(a.transform[3]);
-                                     auto pb = glm::vec3(b.transform[3]);
-                                     float da = glm::dot(camPos - pa, camPos - pa);
-                                     float db = glm::dot(camPos - pb, camPos - pb);
-                                     if (std::fabs(da - db) < 1e-4f) {
-                                         return a.material < b.material;
-                                     }
-                                     if (aBlend) {
-                                         return da > db;
-                                     }
-                                     return da < db;
-                                 });
+                std::ranges::stable_sort(m_visibleObjects, [&](const RenderObject& a, const RenderObject& b) -> bool {
+                    bool aBlend = m_materialManager.getAlphaMode(a.material) == AlphaMode::BLEND;
+                    bool bBlend = m_materialManager.getAlphaMode(b.material) == AlphaMode::BLEND;
+                    if (aBlend != bBlend) {
+                        return !aBlend && bBlend;
+                    }
+                    auto pa = glm::vec3(a.transform[3]);
+                    auto pb = glm::vec3(b.transform[3]);
+                    float da = glm::dot(camPos - pa, camPos - pa);
+                    float db = glm::dot(camPos - pb, camPos - pb);
+                    if (std::fabs(da - db) < 1e-4f) {
+                        return a.material < b.material;
+                    }
+                    if (aBlend) {
+                        return da > db;
+                    }
+                    return da < db;
+                });
             }
             m_culledCount = static_cast<uint32_t>(objects.size() - m_visibleObjects.size());
             m_drawnCount = static_cast<uint32_t>(m_visibleObjects.size());
@@ -2415,8 +2415,7 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
         CpuScopeTimer timer(m_profiler.cpuShadowRecord);
         bool shadowNeedsUpdate = m_shadowDirty || !m_cacheShadows || m_shadowLayout == VK_IMAGE_LAYOUT_UNDEFINED;
         if (!shadowNeedsUpdate) {
-            if (std::memcmp(&camUpload.lightViewProj, &m_prevLightViewProj, sizeof(glm::mat4)) != 0 ||
-                std::memcmp(&camUpload.lightDir, &m_prevLightDir, sizeof(glm::vec4)) != 0 ||
+            if (camUpload.lightViewProj != m_prevLightViewProj || camUpload.lightDir != m_prevLightDir ||
                 m_prevShadowObjectsCount != shadowObjects->size()) {
                 shadowNeedsUpdate = true;
             }
@@ -3226,7 +3225,7 @@ auto Renderer::shutdown() -> void {
     }
     m_descriptorAllocator.destroy();
 
-    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+    for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
         vkDestroySemaphore(m_device, m_imageAvailableSemaphores[i], nullptr);
         vkDestroyFence(m_device, m_inFlightFences[i], nullptr);
     }

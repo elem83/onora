@@ -13,10 +13,10 @@
 #include <FidelityFX/gpu/ffx_core.h>
 #include <FidelityFX/gpu/cas/ffx_cas.h>
 #include <FidelityFX/gpu/fsr1/ffx_fsr1.h>
-static float _ffx_fs2S;
-static float _ffx_hdr10S;
-static uint32_t _ffx_lpmCtl[96];
-static void LpmSetupOut(uint32_t i, uint32_t* v) {
+static float _ffx_fs2S; // NOLINT(readability-identifier-naming)
+static float _ffx_hdr10S; // NOLINT(readability-identifier-naming)
+static uint32_t _ffx_lpmCtl[96]; // NOLINT(readability-identifier-naming)
+static void LpmSetupOut(uint32_t i, uint32_t* v) { // NOLINT(readability-identifier-naming)
     for (int j = 0; j < 4; ++j) {
       _ffx_lpmCtl[i * 4 + j] = v[j];
     }

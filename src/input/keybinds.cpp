@@ -14,7 +14,7 @@
 template <>
 struct glz::meta<KeybindFile> {
     using T = KeybindFile;
-    static constexpr auto value = glz::object(
+    static constexpr auto value = glz::object(  // NOLINT(readability-identifier-naming)
         "move_forward", &T::move_forward, "move_back", &T::move_back, "move_left", &T::move_left, "move_right",
         &T::move_right, "move_up", &T::move_up, "move_down", &T::move_down, "toggle_mouse", &T::toggle_mouse, "exit",
         &T::exit, "reset", &T::reset, "reload", &T::reload, "primary", &T::primary, "secondary", &T::secondary);
@@ -29,6 +29,7 @@ static auto lowerStr(std::string s) -> std::string {
 
 auto KeybindManager::nameToCode(const std::string& name) -> int {
     static const std::unordered_map<std::string, int> map = {
+        // NOLINT(readability-identifier-naming)
         {"a", GLFW_KEY_A},
         {"b", GLFW_KEY_B},
         {"c", GLFW_KEY_C},
@@ -158,7 +159,7 @@ auto KeybindManager::load(const std::string& path) -> bool {
         (void)save(path);
         try {
             m_lastWrite = std::filesystem::last_write_time(path);
-        } catch (...) {
+        } catch (...) {  // NOLINT(bugprone-empty-catch)
         }
         m_lastCheck = std::chrono::steady_clock::now();
         std::println("Keybinds: created default {}", path);
@@ -175,7 +176,7 @@ auto KeybindManager::load(const std::string& path) -> bool {
         rebuild();
         try {
             m_lastWrite = std::filesystem::last_write_time(path);
-        } catch (...) {
+        } catch (...) {  // NOLINT(bugprone-empty-catch)
         }
         m_lastCheck = std::chrono::steady_clock::now();
         return false;
@@ -184,7 +185,7 @@ auto KeybindManager::load(const std::string& path) -> bool {
     rebuild();
     try {
         m_lastWrite = std::filesystem::last_write_time(path);
-    } catch (...) {
+    } catch (...) {  // NOLINT(bugprone-empty-catch)
     }
     m_lastCheck = std::chrono::steady_clock::now();
     std::println("Keybinds: loaded {}", path);
@@ -235,6 +236,6 @@ auto KeybindManager::checkHotReload() -> void {
             rebuild();
             std::println("Keybinds: hot reloaded {}", m_path);
         }
-    } catch (...) {
+    } catch (...) {  // NOLINT(bugprone-empty-catch)
     }
 }

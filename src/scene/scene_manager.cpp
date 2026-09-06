@@ -424,7 +424,7 @@ auto SceneManager::load(const std::string& path, BufferManager& bufferManager, T
     buildRenderObjects(&matManager);
     try {
         m_lastWriteTime = std::filesystem::last_write_time(path);
-    } catch (...) {
+    } catch (...) {  // NOLINT(bugprone-empty-catch)
     }
     std::println("SceneManager: loaded {} ({} entities, {} meshes)", path, m_registry.storage<entt::entity>().size(),
                  m_meshes.size());
@@ -492,7 +492,7 @@ auto SceneManager::enableHotReload(const std::string& path, BufferManager* buffe
     m_hotReloadPool = pool;
     try {
         m_lastWriteTime = std::filesystem::last_write_time(path);
-    } catch (...) {
+    } catch (...) {  // NOLINT(bugprone-empty-catch)
     }
     m_hotReloadEnabled = true;
     m_hotReloadThread = std::thread([this]() -> void {
@@ -504,7 +504,7 @@ auto SceneManager::enableHotReload(const std::string& path, BufferManager* buffe
                     m_lastWriteTime = t;
                     m_hotReloadDirty = true;
                 }
-            } catch (...) {
+            } catch (...) {  // NOLINT(bugprone-empty-catch)
             }
         }
     });

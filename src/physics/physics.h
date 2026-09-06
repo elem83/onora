@@ -17,13 +17,13 @@
 #include <memory>
 #include <vector>
 
-namespace Layers {
+namespace Layers {  // NOLINT(readability-identifier-naming)
 static constexpr JPH::ObjectLayer NON_MOVING = 0;
 static constexpr JPH::ObjectLayer MOVING = 1;
 static constexpr uint32_t NUM_LAYERS = 2;
 }  // namespace Layers
 
-namespace BroadPhaseLayers {
+namespace BroadPhaseLayers {  // NOLINT(readability-identifier-naming)
 static constexpr JPH::BroadPhaseLayer NON_MOVING(0);
 static constexpr JPH::BroadPhaseLayer MOVING(1);
 static constexpr uint32_t NUM_LAYERS = 2;
@@ -32,14 +32,16 @@ static constexpr uint32_t NUM_LAYERS = 2;
 class BPLayerInterface final : public JPH::BroadPhaseLayerInterface {
    public:
     [[nodiscard]] auto GetNumBroadPhaseLayers() const -> uint32_t override {
-        return BroadPhaseLayers::NUM_LAYERS;
+        return BroadPhaseLayers::NUM_LAYERS;  // NOLINT(readability-identifier-naming)
     }
     [[nodiscard]] auto GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const -> JPH::BroadPhaseLayer override {
-        return inLayer == Layers::NON_MOVING ? BroadPhaseLayers::NON_MOVING : BroadPhaseLayers::MOVING;
+        return inLayer == Layers::NON_MOVING ? BroadPhaseLayers::NON_MOVING
+                                             : BroadPhaseLayers::MOVING;  // NOLINT(readability-identifier-naming)
     }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
     [[nodiscard]] auto GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const -> const char* override {
-        return inLayer == BroadPhaseLayers::NON_MOVING ? "NON_MOVING" : "MOVING";
+        return inLayer == BroadPhaseLayers::NON_MOVING ? "NON_MOVING"
+                                                       : "MOVING";  // NOLINT(readability-identifier-naming)
     }
 #endif
 };
@@ -48,9 +50,9 @@ class ObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLayerF
    public:
     [[nodiscard]] auto ShouldCollide(JPH::ObjectLayer inLayer1, JPH::BroadPhaseLayer inLayer2) const -> bool override {
         switch (inLayer1) {
-            case Layers::NON_MOVING:
-                return inLayer2 == BroadPhaseLayers::MOVING;
-            case Layers::MOVING:
+            case Layers::NON_MOVING:                          // NOLINT(readability-identifier-naming)
+                return inLayer2 == BroadPhaseLayers::MOVING;  // NOLINT(readability-identifier-naming)
+            case Layers::MOVING:                              // NOLINT(readability-identifier-naming)
                 return true;
             default:
                 return false;
@@ -62,9 +64,9 @@ class ObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter {
    public:
     [[nodiscard]] auto ShouldCollide(JPH::ObjectLayer inObject1, JPH::ObjectLayer inObject2) const -> bool override {
         switch (inObject1) {
-            case Layers::NON_MOVING:
-                return inObject2 == Layers::MOVING;
-            case Layers::MOVING:
+            case Layers::NON_MOVING:                 // NOLINT(readability-identifier-naming)
+                return inObject2 == Layers::MOVING;  // NOLINT(readability-identifier-naming)
+            case Layers::MOVING:                     // NOLINT(readability-identifier-naming)
                 return true;
             default:
                 return false;

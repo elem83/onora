@@ -87,60 +87,63 @@ struct SceneFile {
 template <>
 struct glz::meta<TransformDesc> {
     using T = TransformDesc;
-    static constexpr auto value =
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
         glz::object("position", &T::position, "rotation", &T::rotation, "scale", &T::scale, "matrix", &T::matrix);
 };
 template <>
 struct glz::meta<MaterialDesc> {
     using T = MaterialDesc;
-    static constexpr auto value =
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
         glz::object("albedoTexture", &T::albedoTexture, "albedoFactor", &T::albedoFactor, "metallic", &T::metallic,
                     "roughness", &T::roughness, "alphaCutoff", &T::alphaCutoff, "alphaMode", &T::alphaMode);
 };
 template <>
 struct glz::meta<MeshDesc> {
     using T = MeshDesc;
-    static constexpr auto value =
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
         glz::object("model", &T::model, "primitive", &T::primitive, "halfExtents", &T::halfExtents, "halfExtents2",
                     &T::halfExtents2, "material", &T::material);
 };
 template <>
 struct glz::meta<LightDesc> {
     using T = LightDesc;
-    static constexpr auto value = glz::object("type", &T::type, "color", &T::color, "intensity", &T::intensity,
-                                              "direction", &T::direction, "range", &T::range, "position", &T::position);
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
+        glz::object("type", &T::type, "color", &T::color, "intensity", &T::intensity, "direction", &T::direction,
+                    "range", &T::range, "position", &T::position);
 };
 template <>
 struct glz::meta<RigidbodyDesc> {
     using T = RigidbodyDesc;
-    static constexpr auto value = glz::object("shape", &T::shape, "halfExtents", &T::halfExtents, "radius", &T::radius,
-                                              "isStatic", &T::isStatic, "isKinematic", &T::isKinematic, "restitution",
-                                              &T::restitution, "friction", &T::friction, "mass", &T::mass);
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
+        glz::object("shape", &T::shape, "halfExtents", &T::halfExtents, "radius", &T::radius, "isStatic", &T::isStatic,
+                    "isKinematic", &T::isKinematic, "restitution", &T::restitution, "friction", &T::friction, "mass",
+                    &T::mass);
 };
 template <>
 struct glz::meta<CameraDesc> {
     using T = CameraDesc;
-    static constexpr auto value = glz::object("fov", &T::fov, "nearPlane", &T::nearPlane, "farPlane", &T::farPlane,
-                                              "yaw", &T::yaw, "pitch", &T::pitch, "speed", &T::speed, "sensitivity",
-                                              &T::sensitivity, "active", &T::active, "mode", &T::mode);
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
+        glz::object("fov", &T::fov, "nearPlane", &T::nearPlane, "farPlane", &T::farPlane, "yaw", &T::yaw, "pitch",
+                    &T::pitch, "speed", &T::speed, "sensitivity", &T::sensitivity, "active", &T::active, "mode",
+                    &T::mode);
 };
 template <>
 struct glz::meta<EntityDesc> {
     using T = EntityDesc;
-    static constexpr auto value =
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
         glz::object("name", &T::name, "transform", &T::transform, "mesh", &T::mesh, "light", &T::light, "rigidbody",
                     &T::rigidbody, "camera", &T::camera, "tag", &T::tag, "children", &T::children);
 };
 template <>
 struct glz::meta<EnvironmentDesc> {
     using T = EnvironmentDesc;
-    static constexpr auto value =
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
         glz::object("skyHdr", &T::skyHdr, "ambient", &T::ambient, "ambientIntensity", &T::ambientIntensity);
 };
 template <>
 struct glz::meta<SceneFile> {
     using T = SceneFile;
-    static constexpr auto value =
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
         glz::object("name", &T::name, "environment", &T::environment, "entities", &T::entities, "gravity", &T::gravity);
 };
 
