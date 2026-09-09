@@ -250,6 +250,8 @@ add_custom_target(shaders DEPENDS ${SPV_OUTPUTS})
 
 add_executable(onora
     src/main.cpp
+    src/core/application.cpp
+    src/core/engine_cfg.cpp
     src/input/input.cpp
     src/input/keybinds.cpp
     src/windowing/window.cpp

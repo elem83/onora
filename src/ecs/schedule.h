@@ -1,35 +1,46 @@
 #pragma once
+#include <cstdint>
+
 #include <entt/entt.hpp>
 #include <functional>
 #include <map>
 #include <vector>
 
-enum class Stage { Startup, PreUpdate, Update, PostUpdate, FixedUpdate, Render };
+enum class Stage : std::uint8_t {
+    Startup,      // NOLINT(readability-identifier-naming)
+    PreUpdate,    // NOLINT(readability-identifier-naming)
+    Update,       // NOLINT(readability-identifier-naming)
+    PostUpdate,   // NOLINT(readability-identifier-naming)
+    FixedUpdate,  // NOLINT(readability-identifier-naming)
+    Render        // NOLINT(readability-identifier-naming)
+};
 
 using System = std::function<void(entt::registry&)>;
 
 class Schedule {
    public:
-    void addSystem(Stage stage, System sys) {
+    auto addSystem(Stage stage, System sys) -> void {
         m_systems[stage].emplace_back(std::move(sys));
     }
-    void addSystem(System sys) {
+    auto addSystem(System sys) -> void {
         addSystem(Stage::Update, std::move(sys));
     }
-    void runStage(entt::registry& reg, Stage stage) const {
+    auto runStage(entt::registry& reg, Stage stage) const -> void {
         auto it = m_systems.find(stage);
-        if (it == m_systems.end())
+        if (it == m_systems.end()) {
             return;
-        for (auto& s : it->second)
+        }
+        for (auto& s : it->second) {
             s(reg);
+        }
     }
-    void run(entt::registry& reg) const {
+    auto run(entt::registry& reg) const -> void {
         runStage(reg, Stage::Update);
     }
-    void clear() {
+    auto clear() -> void {
         m_systems.clear();
     }
-    void clearStage(Stage s) {
+    auto clearStage(Stage s) -> void {
         m_systems.erase(s);
     }
 

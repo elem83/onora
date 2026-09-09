@@ -4,27 +4,27 @@
 struct World {
     entt::registry registry;
     template <typename T, typename... Args>
-    T& emplaceResource(Args&&... args) {
+    auto emplaceResource(Args&&... args) -> T& {
         return registry.ctx().emplace<T>(std::forward<Args>(args)...);
     }
     template <typename T>
-    T& resource() {
+    auto resource() -> T& {
         return registry.ctx().get<T>();
     }
     template <typename T>
-    const T& resource() const {
+    auto resource() const -> const T& {
         return registry.ctx().get<T>();
     }
     template <typename T>
-    T* tryResource() {
+    auto tryResource() -> T* {
         return registry.ctx().find<T>();
     }
     template <typename T>
-    bool hasResource() const {
+    [[nodiscard]] auto hasResource() const -> bool {
         return registry.ctx().contains<T>();
     }
     template <typename T>
-    void removeResource() {
+    auto removeResource() -> void {
         registry.ctx().erase<T>();
     }
 };
