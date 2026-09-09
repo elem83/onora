@@ -21,3 +21,6 @@ and a lot more.
 TODO:
 - fix skybox cube issue (top and bottom of cuboid are swapped)
 - fix missing textures from sponza scene when hot reloading
+- split engine
+- add docs after split
+
