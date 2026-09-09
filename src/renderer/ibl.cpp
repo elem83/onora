@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "core/engine_cfg.h"
+
 #include <fstream>
 #include <print>
 #include <volk.h>
@@ -79,13 +81,14 @@ auto IblManager::init(VkDevice device, VkPhysicalDevice physicalDevice, VmaAlloc
     samplerInfo.unnormalizedCoordinates = VK_FALSE;
     vkCreateSampler(m_device, &samplerInfo, nullptr, &m_sampler);
 
-    createComputePipeline(SHADER_DIR "/equirect_to_cubemap.spv", m_computeDescLayout, sizeof(uint32_t) * 2,
-                          &m_equirectPipeline, &m_equirectLayout);
-    createComputePipeline(SHADER_DIR "/irradiance_convolution.spv", m_computeDescLayout, sizeof(uint32_t) * 3,
-                          &m_irradiancePipeline, &m_irradianceLayout);
-    createComputePipeline(SHADER_DIR "/prefilter_env.spv", m_computeDescLayout, sizeof(uint32_t) * 4 + sizeof(float),
-                          &m_prefilterPipeline, &m_prefilterLayout);
-    createComputePipeline(SHADER_DIR "/brdf_lut.spv", m_computeDescLayout, 0, &m_brdfPipeline, &m_brdfLayout);
+    createComputePipeline((onora::EngineCfg::shaderDir / "equirect_to_cubemap.spv").string(), m_computeDescLayout,
+                          sizeof(uint32_t) * 2, &m_equirectPipeline, &m_equirectLayout);
+    createComputePipeline((onora::EngineCfg::shaderDir / "irradiance_convolution.spv").string(), m_computeDescLayout,
+                          sizeof(uint32_t) * 3, &m_irradiancePipeline, &m_irradianceLayout);
+    createComputePipeline((onora::EngineCfg::shaderDir / "prefilter_env.spv").string(), m_computeDescLayout,
+                          sizeof(uint32_t) * 4 + sizeof(float), &m_prefilterPipeline, &m_prefilterLayout);
+    createComputePipeline((onora::EngineCfg::shaderDir / "brdf_lut.spv").string(), m_computeDescLayout, 0,
+                          &m_brdfPipeline, &m_brdfLayout);
 }
 
 auto IblManager::destroy() -> void {

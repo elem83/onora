@@ -1,5 +1,5 @@
 #pragma once
-#include "ecs/components.h"
+#include "core/components/all.h"
 
 #include <entt/entt.hpp>
 

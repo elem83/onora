@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstring>
 
+#include "core/engine_cfg.h"
 #include "scene/frustum.h"
 #include "scene/scene_manager.h"
 
@@ -1134,8 +1135,8 @@ auto Renderer::createDepthResources() -> bool {
 }
 
 auto Renderer::createPipelines() -> bool {
-    auto vertCode = loadSpv(SHADER_DIR "/mesh_vert.spv");
-    auto fragCode = loadSpv(SHADER_DIR "/mesh_frag.spv");
+    auto vertCode = loadSpv((onora::EngineCfg::shaderDir / "mesh_vert.spv").string().c_str());
+    auto fragCode = loadSpv((onora::EngineCfg::shaderDir / "mesh_frag.spv").string().c_str());
     if (vertCode.empty() || fragCode.empty()) {
         return false;
     }
@@ -1344,7 +1345,7 @@ auto Renderer::createPipelines() -> bool {
 }
 
 auto Renderer::createDepthPrepassPipeline() -> bool {
-    auto vertCode = loadSpv(SHADER_DIR "/mesh_vert.spv");
+    auto vertCode = loadSpv((onora::EngineCfg::shaderDir / "mesh_vert.spv").string().c_str());
     if (vertCode.empty()) {
         return false;
     }
@@ -1534,7 +1535,7 @@ auto Renderer::destroyShadowResources() -> void {
 }
 
 auto Renderer::createShadowPipeline() -> bool {
-    auto code = loadSpv(SHADER_DIR "/shadow_vert.spv");
+    auto code = loadSpv((onora::EngineCfg::shaderDir / "shadow_vert.spv").string().c_str());
     if (code.empty()) {
         std::println(stderr, "Onora: shadow shader missing, shadows disabled");
         return false;
@@ -1739,7 +1740,7 @@ auto Renderer::renderShadowMap(VkCommandBuffer cmd, const std::vector<RenderObje
 }
 
 auto Renderer::createLightCullPipeline() -> bool {
-    auto cullCode = loadSpv(SHADER_DIR "/light_cull.spv");
+    auto cullCode = loadSpv((onora::EngineCfg::shaderDir / "light_cull.spv").string().c_str());
     if (cullCode.empty()) {
         return false;
     }
@@ -1910,8 +1911,8 @@ auto Renderer::shutdownImgui() -> void {
 }
 
 auto Renderer::createSkyboxPipeline() -> void {
-    auto vertCode = loadSpv(SHADER_DIR "/skybox_vert.spv");
-    auto fragCode = loadSpv(SHADER_DIR "/skybox_frag.spv");
+    auto vertCode = loadSpv((onora::EngineCfg::shaderDir / "skybox_vert.spv").string().c_str());
+    auto fragCode = loadSpv((onora::EngineCfg::shaderDir / "skybox_frag.spv").string().c_str());
     if (vertCode.empty() || fragCode.empty()) {
         return;
     }

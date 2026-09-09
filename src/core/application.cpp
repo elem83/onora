@@ -2,8 +2,8 @@
 
 #include <csignal>
 
+#include "core/components/all.h"
 #include "core/engine_cfg.h"
-#include "ecs/components.h"
 #include "ecs/resources.h"
 #include "input/input.h"
 #include "input/keybinds.h"
@@ -68,18 +68,18 @@ auto Application::run() -> int {
         return 1;
     }
 
-    world.registry.ctx().emplace<InputSystem*>(&m_context->input);
-    world.registry.ctx().emplace<KeybindManager*>(&m_context->keybinds);
-    world.registry.ctx().emplace<Window*>(&m_context->window);
-    world.registry.ctx().emplace<Renderer*>(&m_context->renderer);
-    world.registry.ctx().emplace<SceneManager*>(&m_context->sceneManager);
-    world.registry.ctx().emplace<PhysicsWorld*>(&m_context->physics);
-    world.registry.ctx().emplace<Time>(Time{.dt = 0.0f});
-    world.registry.ctx().emplace<FixedTime>(FixedTime{});
-    world.registry.ctx().emplace<MouseCaptured>(MouseCaptured{true});
-    world.registry.ctx().emplace<CameraData>(CameraData{});
-    world.registry.ctx().emplace<LightData>(LightData{});
-
+    world.emplaceResource<InputSystem*>(&m_context->input);
+    world.emplaceResource<KeybindManager*>(&m_context->keybinds);
+    world.emplaceResource<Window*>(&m_context->window);
+    world.emplaceResource<Renderer*>(&m_context->renderer);
+    world.emplaceResource<SceneManager*>(&m_context->sceneManager);
+    world.emplaceResource<PhysicsWorld*>(&m_context->physics);
+    world.emplaceResource<Time>(Time{.dt = 0.0f});
+    world.emplaceResource<FixedTime>(FixedTime{});
+    world.emplaceResource<MouseCaptured>(MouseCaptured{true});
+    world.emplaceResource<CameraData>(CameraData{});
+    world.emplaceResource<LightData>(LightData{});
+    m_context->sceneManager.setRegistry(world.registry);
     onInit();
 
     for (auto& plugin : m_plugins) {
@@ -128,10 +128,10 @@ auto Application::run() -> int {
         }
         accumulator += deltaTime;
 
-        world.registry.ctx().get<Time>().dt = deltaTime;
-        world.registry.ctx().get<Time>().elapsed += deltaTime;
-        world.registry.ctx().get<Time>().tick++;
-        world.registry.ctx().get<MouseCaptured>().captured = mouseCapturedFlag;
+        world.resource<Time>().dt = deltaTime;
+        world.resource<Time>().elapsed += deltaTime;
+        world.resource<Time>().tick++;
+        world.resource<MouseCaptured>().captured = mouseCapturedFlag;
 
         schedule.runStage(world.registry, Stage::PreUpdate);
         schedule.runStage(world.registry, Stage::Update);
@@ -153,8 +153,8 @@ auto Application::run() -> int {
         schedule.runStage(world.registry, Stage::Render);
         const auto& renderObjects =
             m_context->sceneManager.buildRenderObjects(&m_context->renderer.getMaterialManager());
-        const auto& cameraUBO = world.registry.ctx().get<CameraData>();
-        const auto& lightData = world.registry.ctx().get<LightData>();
+        const auto& cameraUBO = world.resource<CameraData>();
+        const auto& lightData = world.resource<LightData>();
         m_context->renderer.drawFrame(m_context->window.getNativeHandle(), renderObjects, cameraUBO, lightData);
     }
 

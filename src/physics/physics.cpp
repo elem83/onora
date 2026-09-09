@@ -70,21 +70,8 @@ auto PhysicsWorld::update(float dt) -> void {
     if (!m_system) {
         return;
     }
-    constexpr int collisionSteps = 1;  // NOLINT(readability-identifier-naming)
+    constexpr int collisionSteps = 1;
     m_system->Update(dt, collisionSteps, m_tempAllocator.get(), m_jobSystem.get());
-    auto& bi = m_system->GetBodyInterface();
-    for (auto& s : m_synced) {
-        if (!s.ptr) {
-            continue;
-        }
-        JPH::Vec3 p = bi.GetCenterOfMassPosition(s.id);
-        JPH::Quat q = bi.GetRotation(s.id);
-        glm::vec3 pos(p.GetX(), p.GetY(), p.GetZ());
-        glm::quat rot(q.GetW(), q.GetX(), q.GetY(), q.GetZ());
-        glm::mat4 m = glm::mat4_cast(rot);
-        m[3] = glm::vec4(pos, 1.0f);
-        *s.ptr = m;
-    }
 }
 
 auto PhysicsWorld::createBox(const glm::vec3& halfExtents, const glm::vec3& pos, const glm::quat& rot, bool isStatic,
@@ -116,11 +103,11 @@ auto PhysicsWorld::getBodyTransform(JPH::BodyID id) const -> glm::mat4 {
     m[3] = glm::vec4(p.GetX(), p.GetY(), p.GetZ(), 1.0f);
     return m;
 }
-
-auto PhysicsWorld::addSynced(JPH::BodyID id, glm::mat4* ptr) -> void {
-    m_synced.push_back({.id = id, .ptr = ptr});
+auto PhysicsWorld::isActive(JPH::BodyID id) const -> bool {
+    if (!m_system)
+        return false;
+    return m_system->GetBodyInterface().IsActive(id);
 }
-
 auto PhysicsWorld::clearBodies() -> void {
     if (!m_inited || !m_system) {
         return;
@@ -136,7 +123,6 @@ auto PhysicsWorld::clearBodies() -> void {
         bi.DestroyBody(id);
     }
     m_allBodies.clear();
-    m_synced.clear();
 }
 
 auto PhysicsWorld::createSphere(float radius, const glm::vec3& pos, bool kinematic) -> JPH::BodyID {

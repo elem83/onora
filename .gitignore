@@ -1,6 +1,7 @@
 .cache/
 build/
 build_o3/
+dist/
 compile_commands.json
 *.spv
 imgui.ini

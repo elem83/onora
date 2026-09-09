@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "core/engine_cfg.h"
+
 #include <fstream>
 #include <print>
 #include <vector>
@@ -324,10 +326,10 @@ auto PostProcess::createPipelines() -> bool {
         ci.layout = layout;
         return vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &ci, nullptr, out) == VK_SUCCESS;
     };
-    VkShaderModule m0 = loadModule(SHADER_DIR "/ffx/ffx_cas.spv");
-    VkShaderModule m1 = loadModule(SHADER_DIR "/ffx/ffx_fsr_easu.spv");
-    VkShaderModule m2 = loadModule(SHADER_DIR "/ffx/ffx_fsr_rcas.spv");
-    VkShaderModule m3 = loadModule(SHADER_DIR "/ffx/ffx_lpm.spv");
+    VkShaderModule m0 = loadModule((onora::EngineCfg::shaderDir / "ffx" / "ffx_cas.spv").string().c_str());
+    VkShaderModule m1 = loadModule((onora::EngineCfg::shaderDir / "ffx" / "ffx_fsr_easu.spv").string().c_str());
+    VkShaderModule m2 = loadModule((onora::EngineCfg::shaderDir / "ffx" / "ffx_fsr_rcas.spv").string().c_str());
+    VkShaderModule m3 = loadModule((onora::EngineCfg::shaderDir / "ffx" / "ffx_lpm.spv").string().c_str());
     bool ok = true;
     if (m0) {
         ok &= mk(m0, m_casPipeLayout, &m_casPipeline);

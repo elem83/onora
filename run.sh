@@ -2,7 +2,6 @@
 set -e
 
 BUILD_DIR="${BUILD_DIR:-build_o3}"
-BIN="$BUILD_DIR/onora"
 
 configure() {
   set -- -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_CXX_COMPILER="${CXX:-clang++}" -DCMAKE_CXX_FLAGS="-O3" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -27,14 +26,19 @@ configure() {
 
 build() {
   [ -f "$BUILD_DIR/build.ninja" ] || configure
-  (cd "$BUILD_DIR" && ninja)
+  if [ -n "${1:-}" ]; then
+    (cd "$BUILD_DIR" && ninja "$1")
+  else
+    (cd "$BUILD_DIR" && ninja)
+  fi
   cp "$BUILD_DIR/compile_commands.json" .
 }
 
 run() {
-  build
+  _target="${1:-runtime_sponza}"
+  build "$_target"
   echo ""
-  ./"$BIN"
+  ./"$BUILD_DIR/$_target"
 }
 
 lint() {
@@ -61,20 +65,55 @@ fmt() {
 }
 fomt() { fmt; }
 
+export_game() {
+  _game="${1:-}"
+  case "$_game" in
+    sponza) _target="runtime_sponza"; _dist="dist/sponza" ;;
+    cubes)  _target="runtime_cubes";  _dist="dist/cubes" ;;
+    editor) _target="editor";         _dist="dist/editor" ;;
+    *) echo "Unknown game: $_game (expected sponza|cubes|editor)"; exit 1 ;;
+  esac
+  echo "[export] $_game -> $_dist"
+  build "$_target"
+  [ -f "$BUILD_DIR/build.ninja" ] || configure
+  (cd "$BUILD_DIR" && ninja shaders) >/dev/null
+  rm -rf "$_dist"
+  mkdir -p "$_dist/shaders/ffx" "$_dist/assets"
+  echo "[stage] copy exe"
+  cp "$BUILD_DIR/$_target" "$_dist/"
+  chmod +x "$_dist/$_target"
+  echo "[stage] copy assets"
+  cp -r assets/* "$_dist/assets/"
+  echo "[stage] copy shaders"
+  cp "$BUILD_DIR/shaders"/*.spv "$_dist/shaders/" 2>/dev/null || true
+  if [ -d "$BUILD_DIR/shaders/ffx" ]; then
+    cp "$BUILD_DIR/shaders/ffx"/*.spv "$_dist/shaders/ffx/" 2>/dev/null || true
+  fi
+  _count_assets=$(find "$_dist/assets" -type f | wc -l)
+  _count_shaders=$(find "$_dist/shaders" -type f | wc -l)
+  echo "[export] done $_dist (assets: $_count_assets files, shaders: $_count_shaders files)"
+  if command -v zip >/dev/null 2>&1; then
+    (cd "$_dist" && zip -qr "game.pak" assets shaders >/dev/null && echo "[pak] $_dist/game.pak created")
+  fi
+}
+
 clean() {
-  rm -rf "$BUILD_DIR"
+  rm -rf "$BUILD_DIR" dist
   echo "Cleaned."
 }
 
 case "${1:-run}" in
-  build)      build ;;
-  run)        run ;;
+  build)      build "${2:-}" ;;
+  run)        run "${2:-runtime_sponza}" ;;
   lint)       lint ;;
   fmt)        fmt ;;
   clean)      clean ;;
   configure)  configure ;;
+  editor)     run editor ;;
+  export)     export_game "${2:-}" ;;
   *)
-    echo "Usage: $0 {build|build_o3|run|lint|fmt|clean|configure}"
+    echo "Usage: $0 {build [target]|run [target]|editor|export {sponza|cubes}|lint|fmt|clean|configure}"
+    echo "  targets: editor, runtime_sponza, runtime_cubes, onora_core, shaders"
     exit 1
     ;;
 esac

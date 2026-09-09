@@ -41,7 +41,7 @@ auto SceneManager::clear(BufferManager& bufferManager) -> void {
     }
     m_meshes.clear();
     m_renderObjects.clear();
-    m_registry.clear();
+    registry().clear();
     m_loadedPath.clear();
     m_hasEnvironment = false;
 }
@@ -52,7 +52,7 @@ auto SceneManager::destroy(BufferManager& bufferManager) -> void {
 }
 
 auto SceneManager::applyTransformDesc(entt::entity e, const TransformDesc& td) -> void {
-    auto& tr = m_registry.get<TransformComponent>(e);
+    auto& tr = registry().get<TransformComponent>(e);
     if (td.matrix) {
         glm::mat4 m = glm::make_mat4(td.matrix->data());
         glm::vec3 skew;
@@ -178,40 +178,40 @@ auto SceneManager::createPrimitiveMesh(const MeshDesc& md, BufferManager& buffer
 auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity parent, BufferManager& bufferManager,
                                          TextureManager& texManager, MaterialManager& matManager, VkCommandBuffer cmd)
     -> entt::entity {
-    entt::entity e = m_registry.create();
-    m_registry.emplace<SceneOwnedTag>(e);
-    auto& tr = m_registry.emplace<TransformComponent>(e);
+    entt::entity e = registry().create();
+    registry().emplace<SceneOwnedTag>(e);
+    auto& tr = registry().emplace<TransformComponent>(e);
     tr.parent = parent;
     if (parent != entt::null) {
-        if (!m_registry.all_of<HierarchyComponent>(parent)) {
-            m_registry.emplace<HierarchyComponent>(parent);
+        if (!registry().all_of<HierarchyComponent>(parent)) {
+            registry().emplace<HierarchyComponent>(parent);
         }
-        m_registry.get<HierarchyComponent>(parent).children.push_back(e);
-        m_registry.emplace<HierarchyComponent>(e);
-        m_registry.get<HierarchyComponent>(e).parent = parent;
+        registry().get<HierarchyComponent>(parent).children.push_back(e);
+        registry().emplace<HierarchyComponent>(e);
+        registry().get<HierarchyComponent>(e).parent = parent;
     } else {
-        m_registry.emplace<HierarchyComponent>(e);
+        registry().emplace<HierarchyComponent>(e);
     }
     if (desc.name) {
-        m_registry.emplace<NameComponent>(e, *desc.name);
+        registry().emplace<NameComponent>(e, *desc.name);
     } else {
-        m_registry.emplace<NameComponent>(e, "entity");
+        registry().emplace<NameComponent>(e, "entity");
     }
     if (desc.transform) {
         applyTransformDesc(e, *desc.transform);
     }
     if (desc.tag) {
-        m_registry.emplace<TagComponent>(e, *desc.tag);
+        registry().emplace<TagComponent>(e, *desc.tag);
     }
     if (desc.light) {
         LightComponent lc;
         auto& ld = *desc.light;
         if (ld.type == "directional") {
-            lc.type = LightComponent::Type::Directional;
+            lc.type = LightComponent::Type::DIRECTIONAL;
         } else if (ld.type == "spot") {
-            lc.type = LightComponent::Type::Spot;
+            lc.type = LightComponent::Type::SPOT;
         } else {
-            lc.type = LightComponent::Type::Point;
+            lc.type = LightComponent::Type::POINT;
         }
         if (ld.color) {
             lc.color = toVec3(*ld.color);
@@ -225,7 +225,7 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         if (ld.range) {
             lc.range = *ld.range;
         }
-        m_registry.emplace<LightComponent>(e, lc);
+        registry().emplace<LightComponent>(e, lc);
     }
     if (desc.camera) {
         CameraComponent cc;
@@ -238,7 +238,7 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         if (desc.camera->farPlane) {
             cc.farPlane = *desc.camera->farPlane;
         }
-        m_registry.emplace<CameraComponent>(e, cc);
+        registry().emplace<CameraComponent>(e, cc);
         CameraController ctrl;
         if (desc.camera->yaw) {
             ctrl.yaw = *desc.camera->yaw;
@@ -261,29 +261,29 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
                 ctrl.mode = CameraController::Mode::FPS;
             }
         }
-        m_registry.emplace<CameraController>(e, ctrl);
+        registry().emplace<CameraController>(e, ctrl);
         bool makeActive = desc.camera->active.value_or(true);
         if (makeActive) {
-            auto viewActive = m_registry.view<ActiveCameraTag>();
+            auto viewActive = registry().view<ActiveCameraTag>();
             std::vector<entt::entity> toRemove;
             for (auto en : viewActive) {
                 toRemove.push_back(en);
             }
             for (auto en : toRemove) {
-                m_registry.remove<ActiveCameraTag>(en);
+                registry().remove<ActiveCameraTag>(en);
             }
-            m_registry.emplace<ActiveCameraTag>(e);
+            registry().emplace<ActiveCameraTag>(e);
         }
         glm::vec3 euler{glm::radians(ctrl.pitch), glm::radians(ctrl.yaw), 0.0f};
-        m_registry.get<TransformComponent>(e).rotation = glm::quat(euler);
+        registry().get<TransformComponent>(e).rotation = glm::quat(euler);
     }
     if (desc.rigidbody) {
         RigidbodyComponent rb;
         auto& rd = *desc.rigidbody;
         if (rd.shape == "sphere") {
-            rb.shape = RigidbodyComponent::Shape::Sphere;
+            rb.shape = RigidbodyComponent::Shape::SPHERE;
         } else {
-            rb.shape = RigidbodyComponent::Shape::Box;
+            rb.shape = RigidbodyComponent::Shape::BOX;
         }
         if (rd.halfExtents) {
             rb.halfExtents = toVec3(*rd.halfExtents);
@@ -306,8 +306,8 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         if (rd.mass) {
             rb.mass = *rd.mass;
         }
-        m_registry.emplace<RigidbodyComponent>(e, rb);
-        m_registry.emplace<PhysicsBodyComponent>(e);
+        registry().emplace<RigidbodyComponent>(e, rb);
+        registry().emplace<PhysicsBodyComponent>(e);
     }
     if (desc.mesh) {
         int meshIdx = -1;
@@ -321,9 +321,9 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
                 std::vector<entt::entity> gltfEntities;
                 gltfEntities.assign(gltf->nodes.size(), entt::null);
                 for (size_t i = 0; i < gltf->nodes.size(); i++) {
-                    entt::entity ge = m_registry.create();
-                    m_registry.emplace<SceneOwnedTag>(ge);
-                    auto& gtr = m_registry.emplace<TransformComponent>(ge);
+                    entt::entity ge = registry().create();
+                    registry().emplace<SceneOwnedTag>(ge);
+                    auto& gtr = registry().emplace<TransformComponent>(ge);
                     glm::vec3 s;
                     glm::quat q;
                     glm::vec3 t;
@@ -333,9 +333,9 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
                     gtr.position = t;
                     gtr.rotation = q;
                     gtr.scale = s;
-                    m_registry.emplace<NameComponent>(ge,
+                    registry().emplace<NameComponent>(ge,
                                                       gltf->nodes[i].name.empty() ? "gltf_node" : gltf->nodes[i].name);
-                    m_registry.emplace<HierarchyComponent>(ge);
+                    registry().emplace<HierarchyComponent>(ge);
                     gltfEntities[i] = ge;
                     if (gltf->nodes[i].meshIndex >= 0) {
                         int actualMesh = static_cast<int>(baseMesh + gltf->nodes[i].meshIndex);
@@ -347,7 +347,7 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
                             mrc.aabbMin = prim.aabbMin;
                             mrc.aabbMax = prim.aabbMax;
                             mrc.hasBounds = prim.hasBounds;
-                            m_registry.emplace<MeshRendererComponent>(ge, mrc);
+                            registry().emplace<MeshRendererComponent>(ge, mrc);
                             break;
                         }
                     }
@@ -355,16 +355,16 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
                 for (size_t i = 0; i < gltf->nodes.size(); i++) {
                     for (auto childIdx : gltf->nodes[i].children) {
                         auto p = gltfEntities[i], c = gltfEntities[childIdx];
-                        m_registry.get<TransformComponent>(c).parent = p;
-                        m_registry.get<HierarchyComponent>(c).parent = p;
-                        m_registry.get<HierarchyComponent>(p).children.push_back(c);
+                        registry().get<TransformComponent>(c).parent = p;
+                        registry().get<HierarchyComponent>(c).parent = p;
+                        registry().get<HierarchyComponent>(p).children.push_back(c);
                     }
                 }
                 for (auto rootIdx : gltf->rootNodes) {
                     auto re = gltfEntities[rootIdx];
-                    m_registry.get<TransformComponent>(re).parent = e;
-                    m_registry.get<HierarchyComponent>(re).parent = e;
-                    m_registry.get<HierarchyComponent>(e).children.push_back(re);
+                    registry().get<TransformComponent>(re).parent = e;
+                    registry().get<HierarchyComponent>(re).parent = e;
+                    registry().get<HierarchyComponent>(e).children.push_back(re);
                 }
                 meshIdx = -2;
             }
@@ -381,7 +381,7 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
                 mrc.aabbMax = md2.primitives[0].aabbMax;
                 mrc.hasBounds = md2.primitives[0].hasBounds;
             }
-            m_registry.emplace<MeshRendererComponent>(e, mrc);
+            registry().emplace<MeshRendererComponent>(e, mrc);
         } else if (meshIdx == -1 && desc.mesh->primitive) {
             int idx2 = createPrimitiveMesh(*desc.mesh, bufferManager, matManager, texManager, cmd);
             const auto& md2 = m_meshes[idx2];
@@ -393,7 +393,7 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
                 mrc.aabbMax = md2.primitives[0].aabbMax;
                 mrc.hasBounds = md2.primitives[0].hasBounds;
             }
-            m_registry.emplace<MeshRendererComponent>(e, mrc);
+            registry().emplace<MeshRendererComponent>(e, mrc);
         }
     }
     for (auto& child : desc.children) {
@@ -426,7 +426,7 @@ auto SceneManager::load(const std::string& path, BufferManager& bufferManager, T
         m_lastWriteTime = std::filesystem::last_write_time(path);
     } catch (...) {  // NOLINT(bugprone-empty-catch)
     }
-    std::println("SceneManager: loaded {} ({} entities, {} meshes)", path, m_registry.storage<entt::entity>().size(),
+    std::println("SceneManager: loaded {} ({} entities, {} meshes)", path, registry().storage<entt::entity>().size(),
                  m_meshes.size());
     return true;
 }
@@ -445,12 +445,12 @@ auto SceneManager::switchScene(const std::string& path, BufferManager& bufferMan
 }
 
 auto SceneManager::updateWorldTransforms() -> void {
-    ::updateWorldTransforms(m_registry);
+    ::updateWorldTransforms(registry());
 }
 
 auto SceneManager::buildRenderObjects(const MaterialManager* matManager) -> const std::vector<RenderObject>& {
     m_renderObjects.clear();
-    auto view = m_registry.view<TransformComponent, MeshRendererComponent>();
+    auto view = registry().view<TransformComponent, MeshRendererComponent>();
     for (auto e : view) {
         auto& tr = view.get<TransformComponent>(e);
         auto& mr = view.get<MeshRendererComponent>(e);
@@ -479,6 +479,9 @@ auto SceneManager::buildRenderObjects(const MaterialManager* matManager) -> cons
     return m_renderObjects;
 }
 
+auto SceneManager::enableHotReload(const std::string& path, const HotReloadContext& ctx) -> void {
+    enableHotReload(path, ctx.bufferManager, ctx.texManager, ctx.matManager, ctx.device, ctx.queue, ctx.pool);
+}
 auto SceneManager::enableHotReload(const std::string& path, BufferManager* bufferManager, TextureManager* texManager,
                                    MaterialManager* matManager, VkDevice device, VkQueue queue, VkCommandPool pool)
     -> void {
@@ -543,9 +546,9 @@ auto SceneManager::instantiatePrefab(const std::string& glbPath, const glm::mat4
     std::vector<entt::entity> entities;
     entities.assign(gltf->nodes.size(), entt::null);
     for (size_t i = 0; i < gltf->nodes.size(); i++) {
-        entt::entity e = m_registry.create();
-        m_registry.emplace<SceneOwnedTag>(e);
-        auto& tr = m_registry.emplace<TransformComponent>(e);
+        entt::entity e = registry().create();
+        registry().emplace<SceneOwnedTag>(e);
+        auto& tr = registry().emplace<TransformComponent>(e);
         glm::vec3 s;
         glm::quat q;
         glm::vec3 t;
@@ -555,8 +558,8 @@ auto SceneManager::instantiatePrefab(const std::string& glbPath, const glm::mat4
         tr.position = t;
         tr.rotation = q;
         tr.scale = s;
-        m_registry.emplace<NameComponent>(e, gltf->nodes[i].name);
-        m_registry.emplace<HierarchyComponent>(e);
+        registry().emplace<NameComponent>(e, gltf->nodes[i].name);
+        registry().emplace<HierarchyComponent>(e);
         if (gltf->nodes[i].meshIndex >= 0) {
             int actualMesh = static_cast<int>(baseMesh + gltf->nodes[i].meshIndex);
             const auto& md2 = m_meshes[actualMesh];
@@ -567,7 +570,7 @@ auto SceneManager::instantiatePrefab(const std::string& glbPath, const glm::mat4
                 mrc.aabbMin = prim.aabbMin;
                 mrc.aabbMax = prim.aabbMax;
                 mrc.hasBounds = prim.hasBounds;
-                m_registry.emplace<MeshRendererComponent>(e, mrc);
+                registry().emplace<MeshRendererComponent>(e, mrc);
                 break;
             }
         }
@@ -576,15 +579,15 @@ auto SceneManager::instantiatePrefab(const std::string& glbPath, const glm::mat4
     for (size_t i = 0; i < gltf->nodes.size(); i++) {
         for (auto childIdx : gltf->nodes[i].children) {
             auto p = entities[i], c = entities[childIdx];
-            m_registry.get<TransformComponent>(c).parent = p;
-            m_registry.get<HierarchyComponent>(c).parent = p;
-            m_registry.get<HierarchyComponent>(p).children.push_back(c);
+            registry().get<TransformComponent>(c).parent = p;
+            registry().get<HierarchyComponent>(c).parent = p;
+            registry().get<HierarchyComponent>(p).children.push_back(c);
         }
     }
     std::vector<entt::entity> roots;
     for (auto rootIdx : gltf->rootNodes) {
         auto re = entities[rootIdx];
-        auto& tr = m_registry.get<TransformComponent>(re);
+        auto& tr = registry().get<TransformComponent>(re);
         glm::vec3 s;
         glm::quat q;
         glm::vec3 t;

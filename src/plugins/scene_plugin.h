@@ -35,7 +35,7 @@ class ScenePlugin : public Plugin {
 
         auto* renderer = world.registry.ctx().get<Renderer*>();
         auto* sceneManager = world.registry.ctx().get<SceneManager*>();
-
+        sceneManager->setRegistry(world.registry);
         VkCommandBuffer cmd = renderer->beginSingleTimeCommands();
         bool ok = sceneManager->load(m_scenePath, renderer->getBufferManager(), renderer->getTextureManager(),
                                      renderer->getMaterialManager(), cmd);
@@ -47,9 +47,10 @@ class ScenePlugin : public Plugin {
 
         ensureActiveCamera(world.registry, false);
 
-        sceneManager->enableHotReload(m_scenePath, &renderer->getBufferManager(), &renderer->getTextureManager(),
-                                      &renderer->getMaterialManager(), renderer->getDevice(),
-                                      renderer->getGraphicsQueue(), renderer->getCommandPool());
+        HotReloadContext ctx{&renderer->getBufferManager(),   &renderer->getTextureManager(),
+                             &renderer->getMaterialManager(), renderer->getDevice(),
+                             renderer->getGraphicsQueue(),    renderer->getCommandPool()};
+        sceneManager->enableHotReload(m_scenePath, ctx);
 
         schedule.addSystem(Stage::PreUpdate, [path = m_scenePath](entt::registry& reg) {
             auto* sm = reg.ctx().get<SceneManager*>();

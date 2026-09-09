@@ -1,4 +1,5 @@
 #pragma once
+#include "core/components/all.h"
 #include "renderer/buffer_manager.h"
 #include "renderer/material_manager.h"
 #include "renderer/mesh_loader.h"
@@ -21,6 +22,15 @@ struct RenderObject {
     uint64_t sortKey{0};
 };
 
+struct HotReloadContext {
+    BufferManager* bufferManager{nullptr};
+    TextureManager* texManager{nullptr};
+    MaterialManager* matManager{nullptr};
+    VkDevice device{VK_NULL_HANDLE};
+    VkQueue queue{VK_NULL_HANDLE};
+    VkCommandPool pool{VK_NULL_HANDLE};
+};
+
 class SceneManager {
    public:
     SceneManager();
@@ -28,6 +38,16 @@ class SceneManager {
 
     SceneManager(const SceneManager&) = delete;
     auto operator=(const SceneManager&) -> SceneManager& = delete;
+
+    auto setRegistry(entt::registry& reg) -> void {
+        m_externalRegistry = &reg;
+    }
+    [[nodiscard]] auto registry() -> entt::registry& {
+        return m_externalRegistry ? *m_externalRegistry : m_registry;
+    }
+    [[nodiscard]] auto registry() const -> const entt::registry& {
+        return m_externalRegistry ? *m_externalRegistry : m_registry;
+    }
 
     auto load(const std::string& path, BufferManager& bufferManager, TextureManager& texManager,
               MaterialManager& matManager, VkCommandBuffer cmd) -> bool;
@@ -41,6 +61,7 @@ class SceneManager {
     auto updateWorldTransforms() -> void;
     auto buildRenderObjects(const MaterialManager* matManager) -> const std::vector<RenderObject>&;
 
+    auto enableHotReload(const std::string& path, const HotReloadContext& ctx) -> void;
     auto enableHotReload(const std::string& path, BufferManager* bufferManager, TextureManager* texManager,
                          MaterialManager* matManager, VkDevice device, VkQueue queue, VkCommandPool pool) -> void;
     auto disableHotReload() -> void;
@@ -52,13 +73,6 @@ class SceneManager {
         -> std::vector<entt::entity>;
 
     auto addMesh(MeshData&& mesh) -> uint32_t;
-
-    [[nodiscard]] auto getRegistry() -> entt::registry& {
-        return m_registry;
-    }
-    [[nodiscard]] auto getRegistry() const -> const entt::registry& {
-        return m_registry;
-    }
     [[nodiscard]] auto getMeshes() const -> const std::vector<MeshData>& {
         return m_meshes;
     }
@@ -84,6 +98,7 @@ class SceneManager {
                              TextureManager& texManager, VkCommandBuffer cmd) -> int;
 
     entt::registry m_registry;
+    entt::registry* m_externalRegistry{nullptr};
     std::vector<MeshData> m_meshes;
     std::vector<RenderObject> m_renderObjects;
     std::string m_loadedPath;

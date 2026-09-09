@@ -142,8 +142,11 @@ FetchContent_Declare(
     GIT_TAG        v5.1.0
 )
 set(ENABLE_OBJECT_STREAM OFF CACHE BOOL "" FORCE)
-set(USE_AVX OFF CACHE BOOL "" FORCE)
-set(USE_AVX2 OFF CACHE BOOL "" FORCE)
+set(USE_AVX ON CACHE BOOL "" FORCE)
+set(USE_AVX2 ON CACHE BOOL "" FORCE)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    add_compile_options(-mavx2 -mfma -mbmi -mpopcnt -mlzcnt)
+endif()
 FetchContent_GetProperties(jolt)
 if(NOT jolt_POPULATED)
     FetchContent_Populate(jolt)
@@ -248,8 +251,7 @@ endif()
 
 add_custom_target(shaders DEPENDS ${SPV_OUTPUTS})
 
-add_executable(onora
-    src/main.cpp
+add_library(onora_core STATIC
     src/core/application.cpp
     src/core/engine_cfg.cpp
     src/input/input.cpp
@@ -269,15 +271,25 @@ add_executable(onora
     src/resources/gltf_loader.cpp
     src/resources/primitive_mesh.cpp
     src/physics/physics.cpp
-    src/game/falling_cubes_game.cpp
 )
-
-target_include_directories(onora PRIVATE src)
-target_include_directories(onora SYSTEM PRIVATE
+target_include_directories(onora_core PUBLIC src)
+target_include_directories(onora_core SYSTEM PUBLIC
     ${cgltf_SOURCE_DIR}
     ${stb_SOURCE_DIR}
     ${FFX_INCLUDE}
 )
-target_compile_definitions(onora PRIVATE VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES "SHADER_DIR=\"${SHADER_OUT_DIR}\"" GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-target_link_libraries(onora PRIVATE glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui Threads::Threads Jolt EnTT::EnTT glaze::glaze)
-add_dependencies(onora shaders)
+target_include_directories(onora_core SYSTEM PUBLIC ${FFX_INCLUDE})
+target_compile_definitions(onora_core PUBLIC VERSION="${PROJECT_VERSION}${ONORA_VERSION_SUFFIX}" VK_NO_PROTOTYPES GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
+target_link_libraries(onora_core PUBLIC glfw volk volk_headers GPUOpen::VulkanMemoryAllocator glm::glm meshoptimizer imgui Threads::Threads Jolt EnTT::EnTT glaze::glaze)
+add_dependencies(onora_core shaders)
+
+add_executable(editor apps/editor/main.cpp)
+target_link_libraries(editor PRIVATE onora_core)
+
+add_executable(runtime_sponza apps/runtime_sponza/main.cpp games/sponza/plugin.cpp)
+target_link_libraries(runtime_sponza PRIVATE onora_core)
+target_include_directories(runtime_sponza PRIVATE src ${CMAKE_SOURCE_DIR})
+
+add_executable(runtime_cubes apps/runtime_cubes/main.cpp games/falling_cubes/plugin.cpp)
+target_link_libraries(runtime_cubes PRIVATE onora_core)
+target_include_directories(runtime_cubes PRIVATE src ${CMAKE_SOURCE_DIR})

@@ -89,8 +89,8 @@ class PhysicsWorld {
     auto applyImpulse(JPH::BodyID id, const glm::vec3& impulse) -> void;
     auto rayCast(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> JPH::BodyID;
     [[nodiscard]] auto getBodyTransform(JPH::BodyID id) const -> glm::mat4;
+    [[nodiscard]] auto isActive(JPH::BodyID id) const -> bool;
 
-    auto addSynced(JPH::BodyID id, glm::mat4* ptr) -> void;
     auto clearBodies() -> void;
 
    private:
@@ -100,11 +100,6 @@ class PhysicsWorld {
     std::unique_ptr<JPH::TempAllocatorImpl> m_tempAllocator;
     std::unique_ptr<JPH::JobSystemThreadPool> m_jobSystem;
     std::unique_ptr<JPH::PhysicsSystem> m_system;
-    struct Synced {
-        JPH::BodyID id;
-        glm::mat4* ptr;
-    };
-    std::vector<Synced> m_synced;
     std::vector<JPH::BodyID> m_allBodies;
     bool m_inited = false;
 };

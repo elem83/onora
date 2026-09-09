@@ -1,6 +1,6 @@
 #pragma once
+#include "core/components/all.h"
 #include "core/engine_cfg.h"
-#include "ecs/components.h"
 #include "ecs/plugin.h"
 #include "ecs/schedule.h"
 #include "ecs/world.h"
@@ -73,7 +73,7 @@ class RenderPlugin : public Plugin {
                 ld.lightCount = std::min<uint32_t>(static_cast<uint32_t>(lights.size()), 16u);
                 for (uint32_t i = 0; i < ld.lightCount; i++) {
                     auto& [l, pos] = lights[i];
-                    if (l.type == LightComponent::Type::Directional) {
+                    if (l.type == LightComponent::Type::DIRECTIONAL) {
                         glm::vec3 dir = glm::normalize(l.direction);
                         ld.lights[i].positionAndType = glm::vec4(dir, 0.0f);
                         ld.lights[i].colorAndIntensity = glm::vec4(l.color, l.intensity);
