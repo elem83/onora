@@ -30,9 +30,6 @@ struct AppContext {
     Renderer renderer;
     PhysicsWorld physics;
     SceneManager sceneManager;
-    bool physicsEnabled{false};
-    entt::entity camEntity{entt::null};
-    JPH::BodyID camBody{};
 };
 
 Application::Application() : m_context(std::make_unique<AppContext>()) {}
@@ -136,18 +133,10 @@ auto Application::run() -> int {
         schedule.runStage(world.registry, Stage::PreUpdate);
         schedule.runStage(world.registry, Stage::Update);
         schedule.runStage(world.registry, Stage::PostUpdate);
+        world.resource<FixedTime>().dt = fixedDt;
         while (accumulator >= fixedDt) {
             schedule.runStage(world.registry, Stage::FixedUpdate);
             accumulator -= fixedDt;
-        }
-
-        if (m_context->physicsEnabled && world.registry.valid(m_context->camEntity) &&
-            world.registry.all_of<TransformComponent>(m_context->camEntity)) {
-            auto& tr = world.registry.get<TransformComponent>(m_context->camEntity);
-            m_context->physics.moveKinematic(m_context->camBody, tr.position, tr.rotation);
-            m_context->physics.update(deltaTime);
-        } else if (m_context->physicsEnabled) {
-            m_context->physics.update(deltaTime);
         }
 
         schedule.runStage(world.registry, Stage::Render);
@@ -163,9 +152,7 @@ auto Application::run() -> int {
     onShutdown();
     m_context->sceneManager.destroy(m_context->renderer.getBufferManager());
     m_context->renderer.shutdown();
-    if (m_context->physicsEnabled) {
-        m_context->physics.shutdown();
-    }
+    m_context->physics.shutdown();
     m_context->window.shutdown();
     return 0;
 }

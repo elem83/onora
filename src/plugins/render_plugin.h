@@ -70,6 +70,10 @@ class RenderPlugin : public Plugin {
             }
             auto* sceneManager = reg.ctx().contains<SceneManager*>() ? reg.ctx().get<SceneManager*>() : nullptr;
             if (!lights.empty()) {
+                std::stable_sort(lights.begin(), lights.end(), [](auto& a, auto& b) {
+                    return a.first.type == LightComponent::Type::DIRECTIONAL &&
+                           b.first.type != LightComponent::Type::DIRECTIONAL;
+                });
                 ld.lightCount = std::min<uint32_t>(static_cast<uint32_t>(lights.size()), 16u);
                 for (uint32_t i = 0; i < ld.lightCount; i++) {
                     auto& [l, pos] = lights[i];
@@ -92,8 +96,8 @@ class RenderPlugin : public Plugin {
             } else {
                 ld.lightCount = 2;
                 ld.lights[0].positionAndType =
-                    glm::vec4(std::numbers::inv_sqrt3_v<float>, std::numbers::inv_sqrt3_v<float>,
-                              std::numbers::inv_sqrt3_v<float>, 0.0f);
+                    glm::vec4(-std::numbers::inv_sqrt3_v<float>, -std::numbers::inv_sqrt3_v<float>,
+                              -std::numbers::inv_sqrt3_v<float>, 0.0f);
                 ld.lights[0].colorAndIntensity = glm::vec4(1.0f, 1.0f, 1.0f, 3.0f);
                 ld.lights[0].directionAndRange =
                     glm::vec4(-std::numbers::inv_sqrt3_v<float>, -std::numbers::inv_sqrt3_v<float>,

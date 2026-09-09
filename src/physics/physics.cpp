@@ -108,6 +108,14 @@ auto PhysicsWorld::isActive(JPH::BodyID id) const -> bool {
         return false;
     return m_system->GetBodyInterface().IsActive(id);
 }
+auto PhysicsWorld::setBodyTransform(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void {
+    if (!m_system)
+        return;
+    auto& bi = m_system->GetBodyInterface();
+    bi.SetPositionAndRotationWhenChanged(id, JPH::Vec3(pos.x, pos.y, pos.z), JPH::Quat(rot.x, rot.y, rot.z, rot.w),
+                                         JPH::EActivation::Activate);
+    bi.SetLinearAndAngularVelocity(id, JPH::Vec3(0, 0, 0), JPH::Vec3(0, 0, 0));
+}
 auto PhysicsWorld::clearBodies() -> void {
     if (!m_inited || !m_system) {
         return;

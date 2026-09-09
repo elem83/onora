@@ -2195,7 +2195,21 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     CameraData camUpload = camera;
     {
         glm::vec3 dir = glm::vec3(0.0f, -1.0f, -0.3f);
-        if (lightData.lightCount > 0) {
+        bool foundDir = false;
+        for (uint32_t i = 0; i < lightData.lightCount; ++i) {
+            if (lightData.lights[i].positionAndType.w == 0.0f) {
+                glm::vec3 d = glm::vec3(lightData.lights[i].directionAndRange);
+                if (glm::length(d) < 0.001f) {
+                    d = glm::vec3(lightData.lights[i].positionAndType);
+                }
+                if (glm::length(d) > 0.001f) {
+                    dir = glm::normalize(d);
+                    foundDir = true;
+                    break;
+                }
+            }
+        }
+        if (!foundDir && lightData.lightCount > 0) {
             auto d = glm::vec3(lightData.lights[0].directionAndRange);
             if (glm::length(d) > 0.001f) {
                 dir = glm::normalize(d);
@@ -2208,20 +2222,40 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
         }
         glm::vec3 center = glm::vec3(0.0f, 0.0f, -2.0f);
         float s = 22.0f;
+        if (!objects.empty()) {
+            glm::vec3 bmin(1e9f), bmax(-1e9f);
+            bool hasB = false;
+            for (auto& o : objects) {
+                if (!o.mesh->hasBounds)
+                    continue;
+                glm::vec3 wmin, wmax;
+                worldAABB(o.mesh->aabbMin, o.mesh->aabbMax, o.transform, wmin, wmax);
+                bmin = glm::min(bmin, wmin);
+                bmax = glm::max(bmax, wmax);
+                hasB = true;
+            }
+            if (hasB) {
+                center = (bmin + bmax) * 0.5f;
+                glm::vec3 ext = (bmax - bmin) * 0.5f;
+                float r = glm::length(ext);
+                s = glm::clamp(r * 0.85f, 12.0f, 40.0f);
+            }
+        }
         glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f);
         if (fabs(glm::dot(dir, up)) > 0.98f) {
             up = glm::vec3(0.0f, 0.0f, 1.0f);
         }
-        glm::mat4 lightView = glm::lookAt(center - dir * 22.0f, center, up);
+        float dist = s * 1.5f + 12.0f;
+        glm::mat4 lightView = glm::lookAt(center - dir * dist, center, up);
         float texelSize = (2.0f * s) / static_cast<float>(SHADOW_MAP_SIZE);
         glm::vec4 lightSpaceCenter = lightView * glm::vec4(center, 1.0f);
         lightSpaceCenter.x = std::round(lightSpaceCenter.x / texelSize) * texelSize;
         lightSpaceCenter.y = std::round(lightSpaceCenter.y / texelSize) * texelSize;
         glm::vec4 worldSnapped = glm::inverse(lightView) * lightSpaceCenter;
         auto snappedCenter = glm::vec3(worldSnapped);
-        glm::vec3 snappedEye = snappedCenter - dir * 22.0f;
+        glm::vec3 snappedEye = snappedCenter - dir * dist;
         lightView = glm::lookAt(snappedEye, snappedCenter, up);
-        glm::mat4 lightProj = glm::ortho(-s, s, -s, s, 1.0f, 50.0f);
+        glm::mat4 lightProj = glm::ortho(-s, s, -s, s, 1.0f, dist * 2.2f);
         lightProj[1][1] *= -1.0f;
         camUpload.lightViewProj = lightProj * lightView;
         camUpload.lightDir = glm::vec4(dir, 0.0f);

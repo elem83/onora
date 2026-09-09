@@ -90,6 +90,7 @@ class PhysicsWorld {
     auto rayCast(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> JPH::BodyID;
     [[nodiscard]] auto getBodyTransform(JPH::BodyID id) const -> glm::mat4;
     [[nodiscard]] auto isActive(JPH::BodyID id) const -> bool;
+    auto setBodyTransform(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void;
 
     auto clearBodies() -> void;
 

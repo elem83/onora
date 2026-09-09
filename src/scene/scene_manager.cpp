@@ -474,8 +474,6 @@ auto SceneManager::buildRenderObjects(const MaterialManager* matManager) -> cons
             m_renderObjects.push_back(obj);
         }
     }
-    std::ranges::sort(m_renderObjects,
-                      [](const RenderObject& a, const RenderObject& b) -> bool { return a.sortKey < b.sortKey; });
     return m_renderObjects;
 }
 
