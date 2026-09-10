@@ -65,9 +65,13 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_CXX_SCANFOR_MODULES=OFF \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
             -DONORA_USE_CCACHE=OFF \
             -DONORA_USE_MOLD=OFF
+
+      - name: Build (generate modmaps for clang-tidy)
+        run: |
+          cmake --build build -j "$(nproc 2>/dev/null || echo 4)"
 
       - name: Run clang-tidy
         run: |
