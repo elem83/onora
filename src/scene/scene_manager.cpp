@@ -282,6 +282,10 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         auto& rd = *desc.rigidbody;
         if (rd.shape == "sphere") {
             rb.shape = RigidbodyComponent::Shape::SPHERE;
+        } else if (rd.shape == "capsule") {
+            rb.shape = RigidbodyComponent::Shape::CAPSULE;
+        } else if (rd.shape == "cylinder") {
+            rb.shape = RigidbodyComponent::Shape::CYLINDER;
         } else {
             rb.shape = RigidbodyComponent::Shape::BOX;
         }
@@ -291,11 +295,17 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         if (rd.radius) {
             rb.radius = *rd.radius;
         }
+        if (rd.height) {
+            rb.height = *rd.height;
+        }
         if (rd.isStatic) {
             rb.isStatic = *rd.isStatic;
         }
         if (rd.isKinematic) {
             rb.isKinematic = *rd.isKinematic;
+        }
+        if (rd.isSensor) {
+            rb.isSensor = *rd.isSensor;
         }
         if (rd.restitution) {
             rb.restitution = *rd.restitution;
@@ -306,8 +316,74 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         if (rd.mass) {
             rb.mass = *rd.mass;
         }
+        if (rd.linearDamping) {
+            rb.linearDamping = *rd.linearDamping;
+        }
+        if (rd.angularDamping) {
+            rb.angularDamping = *rd.angularDamping;
+        }
+        if (rd.gravityFactor) {
+            rb.gravityFactor = *rd.gravityFactor;
+        }
+        if (rd.allowSleeping) {
+            rb.allowSleeping = *rd.allowSleeping;
+        }
         registry().emplace<RigidbodyComponent>(e, rb);
         registry().emplace<PhysicsBodyComponent>(e);
+    }
+    if (desc.joint) {
+        PhysicsConstraintComponent cc;
+        auto& jd = *desc.joint;
+        if (jd.type == "point") {
+            cc.type = PhysicsConstraintComponent::Type::POINT;
+        } else if (jd.type == "hinge") {
+            cc.type = PhysicsConstraintComponent::Type::HINGE;
+        } else if (jd.type == "distance") {
+            cc.type = PhysicsConstraintComponent::Type::DISTANCE;
+        } else if (jd.type == "slider") {
+            cc.type = PhysicsConstraintComponent::Type::SLIDER;
+        } else if (jd.type == "cone") {
+            cc.type = PhysicsConstraintComponent::Type::CONE;
+        } else {
+            cc.type = PhysicsConstraintComponent::Type::FIXED;
+        }
+        if (jd.point1) {
+            cc.point1 = toVec3(*jd.point1);
+        }
+        if (jd.point2) {
+            cc.point2 = toVec3(*jd.point2);
+        }
+        if (jd.axis1) {
+            cc.axis1 = toVec3(*jd.axis1);
+        }
+        if (jd.axis2) {
+            cc.axis2 = toVec3(*jd.axis2);
+        }
+        if (jd.limitsMin) {
+            cc.limitsMin = *jd.limitsMin;
+        }
+        if (jd.limitsMax) {
+            cc.limitsMax = *jd.limitsMax;
+        }
+        if (jd.distanceMin) {
+            cc.distanceMin = *jd.distanceMin;
+        }
+        if (jd.distanceMax) {
+            cc.distanceMax = *jd.distanceMax;
+        }
+        if (jd.enableLimits) {
+            cc.enableLimits = *jd.enableLimits;
+        }
+        if (jd.connected) {
+            for (auto en : registry().view<NameComponent>()) {
+                if (registry().get<NameComponent>(en).name == *jd.connected) {
+                    cc.connected = en;
+                    break;
+                }
+            }
+        }
+        registry().emplace<PhysicsConstraintComponent>(e, cc);
+        registry().emplace<PhysicsConstraintHandle>(e);
     }
     if (desc.mesh) {
         int meshIdx = -1;

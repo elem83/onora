@@ -76,6 +76,7 @@ auto Application::run() -> int {
     world.emplaceResource<MouseCaptured>(MouseCaptured{true});
     world.emplaceResource<CameraData>(CameraData{});
     world.emplaceResource<LightData>(LightData{});
+    world.emplaceResource<glm::vec3>(glm::vec3(0, -9.81f, 0));
     m_context->sceneManager.setRegistry(world.registry);
     onInit();
 

@@ -18,7 +18,10 @@ class PhysicsPlugin : public Plugin {
             if (!pp || !*pp) {
                 return;
             }
-            auto* physics = *pp;
+            auto* phys = *pp;
+            if (auto* g = reg.ctx().find<glm::vec3>(); g) {
+                phys->setGravity(*g);
+            }
             for (auto e : reg.view<RigidbodyComponent, TransformComponent>()) {
                 bool hasPb = reg.all_of<PhysicsBodyComponent>(e);
                 if (hasPb && reg.get<PhysicsBodyComponent>(e).isValid) {
@@ -31,11 +34,25 @@ class PhysicsPlugin : public Plugin {
                 auto& tr = reg.get<TransformComponent>(e);
                 auto& pb = reg.get<PhysicsBodyComponent>(e);
                 JPH::BodyID bid;
-                if (rbc.shape == RigidbodyComponent::Shape::SPHERE) {
-                    bid = physics->createSphere(rbc.radius, tr.position, rbc.isKinematic);
-                } else {
-                    bid = physics->createBox(rbc.halfExtents, tr.position, tr.rotation, rbc.isStatic, rbc.restitution,
-                                             rbc.friction);
+                switch (rbc.shape) {
+                    case RigidbodyComponent::Shape::SPHERE:
+                        bid = phys->createSphereEx(rbc.radius, tr.position, tr.rotation, rbc.isStatic, rbc.isKinematic,
+                                                   rbc.isSensor, rbc.restitution, rbc.friction, rbc.gravityFactor);
+                        break;
+                    case RigidbodyComponent::Shape::CAPSULE:
+                        bid = phys->createCapsule(rbc.radius, rbc.height * 0.5f, tr.position, tr.rotation, rbc.isStatic,
+                                                  rbc.isSensor, rbc.restitution, rbc.friction);
+                        break;
+                    case RigidbodyComponent::Shape::CYLINDER:
+                        bid = phys->createCylinder(rbc.radius, rbc.height * 0.5f, tr.position, tr.rotation,
+                                                   rbc.isStatic, rbc.isSensor, rbc.restitution, rbc.friction);
+                        break;
+                    case RigidbodyComponent::Shape::BOX:
+                    default:
+                        bid = phys->createBoxEx(rbc.halfExtents, tr.position, tr.rotation, rbc.isStatic, rbc.isSensor,
+                                                rbc.mass, rbc.restitution, rbc.friction, rbc.linearDamping,
+                                                rbc.angularDamping, rbc.gravityFactor, rbc.allowSleeping);
+                        break;
                 }
                 pb.bodyId = bid.GetIndexAndSequenceNumber();
                 pb.isValid = true;
@@ -51,9 +68,46 @@ class PhysicsPlugin : public Plugin {
                 rb.radius = 0.4f;
                 rb.isKinematic = true;
                 reg.emplace<RigidbodyComponent>(e, rb);
-                auto bid = physics->createSphere(0.4f, tr.position, true);
+                auto bid = phys->createSphere(0.4f, tr.position, true);
                 pb.bodyId = bid.GetIndexAndSequenceNumber();
                 pb.isValid = true;
+            }
+            for (auto e : reg.view<PhysicsConstraintComponent, PhysicsBodyComponent>()) {
+                auto& cc = reg.get<PhysicsConstraintComponent>(e);
+                if (cc.connected == entt::null || !reg.all_of<PhysicsBodyComponent>(cc.connected)) {
+                    continue;
+                }
+                auto& pbA = reg.get<PhysicsBodyComponent>(e);
+                auto& pbB = reg.get<PhysicsBodyComponent>(cc.connected);
+                if (!pbA.isValid || !pbB.isValid) {
+                    continue;
+                }
+                JPH::BodyID a(pbA.bodyId), b(pbB.bodyId);
+                ConstraintHandle h;
+                switch (cc.type) {
+                    case PhysicsConstraintComponent::Type::POINT:
+                        h = phys->createPointConstraint(a, b, cc.point1, cc.point2);
+                        break;
+                    case PhysicsConstraintComponent::Type::HINGE:
+                        h = phys->createHingeConstraint(a, b, cc.point1, cc.axis1, cc.point2, cc.axis2,
+                                                        cc.enableLimits ? cc.limitsMin : -3.15f,
+                                                        cc.enableLimits ? cc.limitsMax : 3.15f);
+                        break;
+                    case PhysicsConstraintComponent::Type::DISTANCE:
+                        h = phys->createDistanceConstraint(a, b, cc.point1, cc.point2, cc.distanceMin, cc.distanceMax);
+                        break;
+                    case PhysicsConstraintComponent::Type::FIXED:
+                    default:
+                        h = phys->createFixedConstraint(a, b, cc.point1, glm::quat(1, 0, 0, 0), cc.point2,
+                                                        glm::quat(1, 0, 0, 0));
+                        break;
+                }
+                if (reg.all_of<PhysicsConstraintHandle>(e)) {
+                    reg.get<PhysicsConstraintHandle>(e).id = h.id;
+                    reg.get<PhysicsConstraintHandle>(e).isValid = h.id != 0xFFFFFFFFu;
+                } else {
+                    reg.emplace<PhysicsConstraintHandle>(e, h.id, h.id != 0xFFFFFFFFu);
+                }
             }
         });
         schedule.addSystem(Stage::PreUpdate, [](entt::registry& reg) -> void {
@@ -63,8 +117,7 @@ class PhysicsPlugin : public Plugin {
                 return;
             }
             float dt = time ? glm::clamp(time->dt, 1.0f / 240.0f, 1.0f / 30.0f) : 1.0f / 60.0f;
-            auto view = reg.view<TransformComponent, ActiveCameraTag>();
-            for (auto e : view) {
+            for (auto e : reg.view<TransformComponent, ActiveCameraTag>()) {
                 if (!reg.all_of<PhysicsBodyComponent>(e)) {
                     continue;
                 }
@@ -73,8 +126,7 @@ class PhysicsPlugin : public Plugin {
                     continue;
                 }
                 auto& tr = reg.get<TransformComponent>(e);
-                JPH::BodyID bid(pb.bodyId);
-                (*physics)->moveKinematic(bid, tr.position, tr.rotation, dt);
+                (*physics)->moveKinematic(JPH::BodyID(pb.bodyId), tr.position, tr.rotation, dt);
             }
         });
         schedule.addSystem(Stage::FixedUpdate, [](entt::registry& reg) -> void {
@@ -85,9 +137,9 @@ class PhysicsPlugin : public Plugin {
             }
             float step = dt ? dt->dt : 1.0f / 60.0f;
             (*physics)->update(step);
-            auto view = reg.view<TransformComponent, PhysicsBodyComponent, RigidbodyComponent>();
-            for (auto [e, tr, pb, rb] : view.each()) {
-                if (!pb.isValid || rb.isStatic) {
+            for (auto [e, tr, pb, rb] :
+                 reg.view<TransformComponent, PhysicsBodyComponent, RigidbodyComponent>().each()) {
+                if (!pb.isValid || rb.isStatic || rb.isKinematic) {
                     continue;
                 }
                 tr.world = (*physics)->getBodyTransform(JPH::BodyID(pb.bodyId));

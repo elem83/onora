@@ -1,5 +1,4 @@
 #pragma once
-
 #include "Jolt/Jolt.h"
 
 #include <Jolt/Core/Factory.h>
@@ -9,12 +8,14 @@
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Constraints/Constraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace Layers {  // NOLINT(readability-identifier-naming)
@@ -22,13 +23,11 @@ static constexpr JPH::ObjectLayer NON_MOVING = 0;
 static constexpr JPH::ObjectLayer MOVING = 1;
 static constexpr uint32_t NUM_LAYERS = 2;
 }  // namespace Layers
-
 namespace BroadPhaseLayers {  // NOLINT(readability-identifier-naming)
 static constexpr JPH::BroadPhaseLayer NON_MOVING(0);
 static constexpr JPH::BroadPhaseLayer MOVING(1);
 static constexpr uint32_t NUM_LAYERS = 2;
 }  // namespace BroadPhaseLayers
-
 class BPLayerInterface final : public JPH::BroadPhaseLayerInterface {
    public:
     [[nodiscard]] auto GetNumBroadPhaseLayers() const -> uint32_t override {
@@ -45,7 +44,6 @@ class BPLayerInterface final : public JPH::BroadPhaseLayerInterface {
     }
 #endif
 };
-
 class ObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLayerFilter {
    public:
     [[nodiscard]] auto ShouldCollide(JPH::ObjectLayer inLayer1, JPH::BroadPhaseLayer inLayer2) const -> bool override {
@@ -59,7 +57,6 @@ class ObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLayerF
         }
     }
 };
-
 class ObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter {
    public:
     [[nodiscard]] auto ShouldCollide(JPH::ObjectLayer inObject1, JPH::ObjectLayer inObject2) const -> bool override {
@@ -74,6 +71,10 @@ class ObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter {
     }
 };
 
+struct ConstraintHandle {
+    uint32_t id{0xFFFFFFFFu};
+};
+
 class PhysicsWorld {
    public:
     PhysicsWorld();
@@ -84,21 +85,72 @@ class PhysicsWorld {
 
     auto createBox(const glm::vec3& halfExtents, const glm::vec3& pos, const glm::quat& rot, bool isStatic,
                    float restitution = 0.6f, float friction = 0.5f) -> JPH::BodyID;
+    auto createBoxEx(const glm::vec3& halfExtents, const glm::vec3& pos, const glm::quat& rot, bool isStatic,
+                     bool isSensor, float mass, float restitution, float friction, float linearDamping,
+                     float angularDamping, float gravityFactor, bool allowSleeping) -> JPH::BodyID;
     auto createSphere(float radius, const glm::vec3& pos, bool kinematic = false) -> JPH::BodyID;
+    auto createSphereEx(float radius, const glm::vec3& pos, const glm::quat& rot, bool isStatic, bool isKinematic,
+                        bool isSensor, float restitution, float friction, float gravityFactor) -> JPH::BodyID;
+    auto createCapsule(float radius, float halfHeight, const glm::vec3& pos, const glm::quat& rot, bool isStatic,
+                       bool isSensor, float restitution, float friction) -> JPH::BodyID;
+    auto createCylinder(float radius, float halfHeight, const glm::vec3& pos, const glm::quat& rot, bool isStatic,
+                        bool isSensor, float restitution, float friction) -> JPH::BodyID;
     auto moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot, float dt = 1.0f / 60.0f) -> void;
     auto applyImpulse(JPH::BodyID id, const glm::vec3& impulse) -> void;
+    auto addForce(JPH::BodyID id, const glm::vec3& force) -> void;
+    auto addTorque(JPH::BodyID id, const glm::vec3& torque) -> void;
     auto rayCast(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> JPH::BodyID;
+    struct RayHit {
+        JPH::BodyID body;
+        glm::vec3 position{0};
+        glm::vec3 normal{0};
+        float fraction{0};
+        bool hit{false};
+    };
+    auto rayCastDetailed(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> RayHit;
+    auto overlapSphere(const glm::vec3& pos, float radius) -> std::vector<JPH::BodyID>;
     [[nodiscard]] auto getBodyTransform(JPH::BodyID id) const -> glm::mat4;
     [[nodiscard]] auto isActive(JPH::BodyID id) const -> bool;
     auto setBodyTransform(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void;
     auto setLinearVelocity(JPH::BodyID id, const glm::vec3& vel) -> void;
     [[nodiscard]] auto getLinearVelocity(JPH::BodyID id) const -> glm::vec3;
     [[nodiscard]] auto getBodyPosition(JPH::BodyID id) const -> glm::vec3;
-    auto removeBody(JPH::BodyID id) -> void;
+    auto getBodyRotation(JPH::BodyID id) const -> glm::quat;
+    auto setGravity(const glm::vec3& g) -> void;
+    auto getGravity() const -> glm::vec3;
+    auto setFriction(JPH::BodyID id, float friction) -> void;
+    auto setRestitution(JPH::BodyID id, float restitution) -> void;
+    auto setSensor(JPH::BodyID id, bool sensor) -> void;
+    auto isSensor(JPH::BodyID id) const -> bool;
+    auto setMass(JPH::BodyID id, float mass) -> void;
 
+    auto createFixedConstraint(JPH::BodyID a, JPH::BodyID b, const glm::vec3& posA, const glm::quat& rotA,
+                               const glm::vec3& posB, const glm::quat& rotB) -> ConstraintHandle;
+    auto createPointConstraint(JPH::BodyID a, JPH::BodyID b, const glm::vec3& pointA, const glm::vec3& pointB)
+        -> ConstraintHandle;
+    auto createHingeConstraint(JPH::BodyID a, JPH::BodyID b, const glm::vec3& pointA, const glm::vec3& hingeAxisA,
+                               const glm::vec3& pointB, const glm::vec3& hingeAxisB, float limitsMin, float limitsMax)
+        -> ConstraintHandle;
+    auto createDistanceConstraint(JPH::BodyID a, JPH::BodyID b, const glm::vec3& pointA, const glm::vec3& pointB,
+                                  float minDist, float maxDist) -> ConstraintHandle;
+    auto removeConstraint(ConstraintHandle h) -> void;
+
+    auto removeBody(JPH::BodyID id) -> void;
     auto clearBodies() -> void;
+    auto clearConstraints() -> void;
+
+    [[nodiscard]] auto bodyCount() const -> size_t {
+        return m_allBodies.size();
+    }
+    [[nodiscard]] auto constraintCount() const -> size_t {
+        return m_constraints.size();
+    }
 
    private:
+    auto createBodyInternal(JPH::Shape* shape, const glm::vec3& pos, const glm::quat& rot, JPH::EMotionType motion,
+                            JPH::ObjectLayer layer, bool isSensor, float restitution, float friction, float mass,
+                            float linearDamping, float angularDamping, float gravityFactor, bool allowSleeping)
+        -> JPH::BodyID;
     BPLayerInterface m_broadPhaseInterface{};
     ObjectVsBroadPhaseLayerFilter m_objectVsBroadPhaseFilter{};
     ObjectLayerPairFilter m_objectLayerPairFilter{};
@@ -106,5 +158,7 @@ class PhysicsWorld {
     std::unique_ptr<JPH::JobSystemThreadPool> m_jobSystem;
     std::unique_ptr<JPH::PhysicsSystem> m_system;
     std::vector<JPH::BodyID> m_allBodies;
+    std::unordered_map<uint32_t, JPH::Constraint*> m_constraints;
+    uint32_t m_nextConstraintId{0};
     bool m_inited = false;
 };

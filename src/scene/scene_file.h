@@ -41,11 +41,30 @@ struct RigidbodyDesc {
     std::string shape = "box";
     std::optional<std::array<float, 3>> halfExtents;
     std::optional<float> radius;
+    std::optional<float> height;
     std::optional<bool> isStatic;
     std::optional<bool> isKinematic;
+    std::optional<bool> isSensor;
     std::optional<float> restitution;
     std::optional<float> friction;
     std::optional<float> mass;
+    std::optional<float> linearDamping;
+    std::optional<float> angularDamping;
+    std::optional<float> gravityFactor;
+    std::optional<bool> allowSleeping;
+};
+struct JointDesc {
+    std::string type = "fixed";
+    std::optional<std::string> connected;
+    std::optional<std::array<float, 3>> point1;
+    std::optional<std::array<float, 3>> point2;
+    std::optional<std::array<float, 3>> axis1;
+    std::optional<std::array<float, 3>> axis2;
+    std::optional<float> limitsMin;
+    std::optional<float> limitsMax;
+    std::optional<float> distanceMin;
+    std::optional<float> distanceMax;
+    std::optional<bool> enableLimits;
 };
 
 struct CameraDesc {
@@ -66,6 +85,7 @@ struct EntityDesc {
     std::optional<MeshDesc> mesh;
     std::optional<LightDesc> light;
     std::optional<RigidbodyDesc> rigidbody;
+    std::optional<JointDesc> joint;
     std::optional<CameraDesc> camera;
     std::optional<std::string> tag;
     std::vector<EntityDesc> children;
@@ -115,9 +135,19 @@ template <>
 struct glz::meta<RigidbodyDesc> {
     using T = RigidbodyDesc;
     static constexpr auto value =  // NOLINT(readability-identifier-naming)
-        glz::object("shape", &T::shape, "halfExtents", &T::halfExtents, "radius", &T::radius, "isStatic", &T::isStatic,
-                    "isKinematic", &T::isKinematic, "restitution", &T::restitution, "friction", &T::friction, "mass",
-                    &T::mass);
+        glz::object("shape", &T::shape, "halfExtents", &T::halfExtents, "radius", &T::radius, "height", &T::height,
+                    "isStatic", &T::isStatic, "isKinematic", &T::isKinematic, "isSensor", &T::isSensor, "restitution",
+                    &T::restitution, "friction", &T::friction, "mass", &T::mass, "linearDamping", &T::linearDamping,
+                    "angularDamping", &T::angularDamping, "gravityFactor", &T::gravityFactor, "allowSleeping",
+                    &T::allowSleeping);
+};
+template <>
+struct glz::meta<JointDesc> {
+    using T = JointDesc;
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
+        glz::object("type", &T::type, "connected", &T::connected, "point1", &T::point1, "point2", &T::point2, "axis1",
+                    &T::axis1, "axis2", &T::axis2, "limitsMin", &T::limitsMin, "limitsMax", &T::limitsMax,
+                    "distanceMin", &T::distanceMin, "distanceMax", &T::distanceMax, "enableLimits", &T::enableLimits);
 };
 template <>
 struct glz::meta<CameraDesc> {
@@ -132,7 +162,7 @@ struct glz::meta<EntityDesc> {
     using T = EntityDesc;
     static constexpr auto value =  // NOLINT(readability-identifier-naming)
         glz::object("name", &T::name, "transform", &T::transform, "mesh", &T::mesh, "light", &T::light, "rigidbody",
-                    &T::rigidbody, "camera", &T::camera, "tag", &T::tag, "children", &T::children);
+                    &T::rigidbody, "joint", &T::joint, "camera", &T::camera, "tag", &T::tag, "children", &T::children);
 };
 template <>
 struct glz::meta<EnvironmentDesc> {
