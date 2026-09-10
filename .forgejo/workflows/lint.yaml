@@ -65,6 +65,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_SCANFOR_MODULES=OFF \
             -DONORA_USE_CCACHE=OFF \
             -DONORA_USE_MOLD=OFF
 
