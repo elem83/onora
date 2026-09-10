@@ -254,9 +254,9 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         }
         if (desc.camera->mode) {
             if (*desc.camera->mode == "orbit") {
-                ctrl.mode = CameraController::Mode::Orbit;
+                ctrl.mode = CameraController::Mode::ORBIT;
             } else if (*desc.camera->mode == "fixed" || *desc.camera->mode == "static") {
-                ctrl.mode = CameraController::Mode::Fixed;
+                ctrl.mode = CameraController::Mode::FIXED;
             } else {
                 ctrl.mode = CameraController::Mode::FPS;
             }

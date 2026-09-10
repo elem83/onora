@@ -7,6 +7,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <algorithm>
 #include <glm/gtc/matrix_transform.hpp>
 #include <print>
 
@@ -70,8 +71,8 @@ auto PhysicsWorld::update(float dt) -> void {
     if (!m_system) {
         return;
     }
-    constexpr int collisionSteps = 1;
-    m_system->Update(dt, collisionSteps, m_tempAllocator.get(), m_jobSystem.get());
+    constexpr int COLLISION_STEPS = 1;
+    m_system->Update(dt, COLLISION_STEPS, m_tempAllocator.get(), m_jobSystem.get());
 }
 
 auto PhysicsWorld::createBox(const glm::vec3& halfExtents, const glm::vec3& pos, const glm::quat& rot, bool isStatic,
@@ -85,8 +86,10 @@ auto PhysicsWorld::createBox(const glm::vec3& halfExtents, const glm::vec3& pos,
                                   isStatic ? Layers::NON_MOVING : Layers::MOVING);
     bcs.mRestitution = restitution;
     bcs.mFriction = friction;
-    bcs.mAllowSleeping = !isStatic;
-    bcs.mMotionQuality = JPH::EMotionQuality::Discrete;
+    bcs.mAllowSleeping = false;
+    bcs.mLinearDamping = 0.08f;
+    bcs.mAngularDamping = 0.55f;
+    bcs.mMotionQuality = JPH::EMotionQuality::LinearCast;
     auto& bi = m_system->GetBodyInterface();
     JPH::Body* body = bi.CreateBody(bcs);
     bi.AddBody(body->GetID(), isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
@@ -104,13 +107,15 @@ auto PhysicsWorld::getBodyTransform(JPH::BodyID id) const -> glm::mat4 {
     return m;
 }
 auto PhysicsWorld::isActive(JPH::BodyID id) const -> bool {
-    if (!m_system)
+    if (!m_system) {
         return false;
+    }
     return m_system->GetBodyInterface().IsActive(id);
 }
 auto PhysicsWorld::setBodyTransform(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void {
-    if (!m_system)
+    if (!m_system) {
         return;
+    }
     auto& bi = m_system->GetBodyInterface();
     bi.SetPositionAndRotationWhenChanged(id, JPH::Vec3(pos.x, pos.y, pos.z), JPH::Quat(rot.x, rot.y, rot.z, rot.w),
                                          JPH::EActivation::Activate);
@@ -152,12 +157,13 @@ auto PhysicsWorld::createSphere(float radius, const glm::vec3& pos, bool kinemat
     return body->GetID();
 }
 
-auto PhysicsWorld::moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void {
+auto PhysicsWorld::moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot, float dt) -> void {
     if (!m_system) {
         return;
     }
     JPH::Quat jq(rot.x, rot.y, rot.z, rot.w);
-    m_system->GetBodyInterface().MoveKinematic(id, JPH::Vec3(pos.x, pos.y, pos.z), jq, 1.0f / 60.0f);
+    m_system->GetBodyInterface().MoveKinematic(id, JPH::Vec3(pos.x, pos.y, pos.z), jq,
+                                               glm::clamp(dt, 1.0f / 240.0f, 1.0f / 30.0f));
 }
 
 auto PhysicsWorld::applyImpulse(JPH::BodyID id, const glm::vec3& impulse) -> void {
@@ -178,4 +184,38 @@ auto PhysicsWorld::rayCast(const glm::vec3& origin, const glm::vec3& dir, float 
         return hit.mBodyID;
     }
     return JPH::BodyID();
+}
+auto PhysicsWorld::setLinearVelocity(JPH::BodyID id, const glm::vec3& vel) -> void {
+    if (!m_system) {
+        return;
+    }
+    m_system->GetBodyInterface().SetLinearVelocity(id, JPH::Vec3(vel.x, vel.y, vel.z));
+}
+auto PhysicsWorld::getLinearVelocity(JPH::BodyID id) const -> glm::vec3 {
+    if (!m_system) {
+        return glm::vec3(0);
+    }
+    JPH::Vec3 v = m_system->GetBodyInterface().GetLinearVelocity(id);
+    return glm::vec3(v.GetX(), v.GetY(), v.GetZ());
+}
+auto PhysicsWorld::getBodyPosition(JPH::BodyID id) const -> glm::vec3 {
+    if (!m_system) {
+        return glm::vec3(0);
+    }
+    JPH::Vec3 p = m_system->GetBodyInterface().GetCenterOfMassPosition(id);
+    return glm::vec3(p.GetX(), p.GetY(), p.GetZ());
+}
+auto PhysicsWorld::removeBody(JPH::BodyID id) -> void {
+    if (!m_system || id.IsInvalid()) {
+        return;
+    }
+    auto& bi = m_system->GetBodyInterface();
+    if (bi.IsAdded(id)) {
+        bi.RemoveBody(id);
+    }
+    bi.DestroyBody(id);
+    auto it = std::ranges::find(m_allBodies, id);
+    if (it != m_allBodies.end()) {
+        m_allBodies.erase(it);
+    }
 }

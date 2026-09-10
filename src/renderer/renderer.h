@@ -15,7 +15,9 @@
 #include "../thread_pool.h"
 
 #include <array>
+#include <functional>
 #include <glm/mat4x4.hpp>
+#include <numbers>
 #include <vector>
 #include <vulkan/vulkan.h>
 
@@ -106,6 +108,9 @@ class Renderer {
     }
     [[nodiscard]] auto getProfiler() const -> const FrameProfiler& {
         return m_profiler;
+    }
+    auto setGameHudCallback(std::function<void()> cb) -> void {
+        m_gameHudCallback = std::move(cb);
     }
 
    private:
@@ -299,10 +304,14 @@ class Renderer {
     bool m_enableShadows = true;
     bool m_cacheShadows = false;
     bool m_shadowDirty = true;
-    float m_shadowBias = 0.0025f;
+    float m_shadowBias = 0.0009f;
     glm::mat4 m_prevLightViewProj{0.0f};
     glm::vec4 m_prevLightDir{0.0f};
     uint32_t m_prevShadowObjectsCount = 0;
+    glm::vec3 m_sunDir{-std::numbers::inv_sqrt3_v<float>, -std::numbers::inv_sqrt3_v<float>,
+                       -std::numbers::inv_sqrt3_v<float>};
+    bool m_sunOverride = false;
 
     FrameProfiler m_profiler;
+    std::function<void()> m_gameHudCallback;
 };

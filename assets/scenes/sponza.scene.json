@@ -2,8 +2,8 @@
   "name": "sponza",
   "environment": {
     "skyHdr": "assets/sky.hdr",
-    "ambient": [0.03, 0.03, 0.03],
-    "ambientIntensity": 1.0
+    "ambient": [0.035, 0.038, 0.042],
+    "ambientIntensity": 1.2
   },
   "entities": [
     {
@@ -33,21 +33,9 @@
       "name": "Sun",
       "light": {
         "type": "directional",
-        "color": [1.0, 1.0, 1.0],
-        "intensity": 3.0,
+        "color": [1.0, 0.98, 0.95],
+        "intensity": 2.2,
         "direction": [-0.577, -0.577, -0.577]
-      }
-    },
-    {
-      "name": "FillLight",
-      "transform": {
-        "position": [-2.0, 2.0, 2.0]
-      },
-      "light": {
-        "type": "point",
-        "color": [1.0, 0.8, 0.6],
-        "intensity": 5.0,
-        "range": 20.0
       }
     }
   ]

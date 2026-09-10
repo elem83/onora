@@ -12,7 +12,7 @@ struct World {
         return registry.ctx().get<T>();
     }
     template <typename T>
-    auto resource() const -> const T& {
+    [[nodiscard]] auto resource() const -> const T& {
         return registry.ctx().get<T>();
     }
     template <typename T>

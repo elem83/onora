@@ -47,12 +47,17 @@ class ScenePlugin : public Plugin {
 
         ensureActiveCamera(world.registry, false);
 
-        HotReloadContext ctx{&renderer->getBufferManager(),   &renderer->getTextureManager(),
-                             &renderer->getMaterialManager(), renderer->getDevice(),
-                             renderer->getGraphicsQueue(),    renderer->getCommandPool()};
+        HotReloadContext ctx{
+            .bufferManager = &renderer->getBufferManager(),
+            .texManager = &renderer->getTextureManager(),
+            .matManager = &renderer->getMaterialManager(),
+            .device = renderer->getDevice(),
+            .queue = renderer->getGraphicsQueue(),
+            .pool = renderer->getCommandPool(),
+        };
         sceneManager->enableHotReload(m_scenePath, ctx);
 
-        schedule.addSystem(Stage::PreUpdate, [path = m_scenePath](entt::registry& reg) {
+        schedule.addSystem(Stage::PreUpdate, [path = m_scenePath](entt::registry& reg) -> void {
             auto* sm = reg.ctx().get<SceneManager*>();
             if (sm->consumeHotReload()) {
                 auto* ren = reg.ctx().get<Renderer*>();

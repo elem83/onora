@@ -85,12 +85,16 @@ class PhysicsWorld {
     auto createBox(const glm::vec3& halfExtents, const glm::vec3& pos, const glm::quat& rot, bool isStatic,
                    float restitution = 0.6f, float friction = 0.5f) -> JPH::BodyID;
     auto createSphere(float radius, const glm::vec3& pos, bool kinematic = false) -> JPH::BodyID;
-    auto moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void;
+    auto moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot, float dt = 1.0f / 60.0f) -> void;
     auto applyImpulse(JPH::BodyID id, const glm::vec3& impulse) -> void;
     auto rayCast(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> JPH::BodyID;
     [[nodiscard]] auto getBodyTransform(JPH::BodyID id) const -> glm::mat4;
     [[nodiscard]] auto isActive(JPH::BodyID id) const -> bool;
     auto setBodyTransform(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot) -> void;
+    auto setLinearVelocity(JPH::BodyID id, const glm::vec3& vel) -> void;
+    [[nodiscard]] auto getLinearVelocity(JPH::BodyID id) const -> glm::vec3;
+    [[nodiscard]] auto getBodyPosition(JPH::BodyID id) const -> glm::vec3;
+    auto removeBody(JPH::BodyID id) -> void;
 
     auto clearBodies() -> void;
 

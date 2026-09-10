@@ -43,13 +43,13 @@ run() {
 
 lint() {
   [ -f "$BUILD_DIR/compile_commands.json" ] || configure
-  _src_abs="$(cd "$(dirname "$0")" && pwd)/src/"
+  _root_abs="$(cd "$(dirname "$0")" && pwd)/"
   set +e
   run-clang-tidy \
     -p "$BUILD_DIR" \
-    -header-filter="$_src_abs" \
+    -header-filter="$_root_abs(src|apps|games)/" \
     -warnings-as-errors='*' \
-    src/**/*.cpp 2>&1
+    src/**/*.cpp apps/**/*.cpp games/**/*.cpp 2>&1
   status=$?
   set -e
   if [ "$status" -eq 0 ]; then
@@ -61,18 +61,33 @@ lint() {
 }
 
 fmt() {
-  clang-format -i $(find src -name '*.h' -o -name '*.cpp')
+  clang-format -i $(find src apps games -type f \( -name '*.h' -o -name '*.cpp' \))
 }
 fomt() { fmt; }
 
 export_game() {
   _game="${1:-}"
-  case "$_game" in
-    sponza) _target="runtime_sponza"; _dist="dist/sponza" ;;
-    cubes)  _target="runtime_cubes";  _dist="dist/cubes" ;;
-    editor) _target="editor";         _dist="dist/editor" ;;
-    *) echo "Unknown game: $_game (expected sponza|cubes|editor)"; exit 1 ;;
-  esac
+  if [ -z "$_game" ]; then
+    _avail=$(grep -o 'add_executable([^ )]*' CMakeLists.txt 2>/dev/null | sed 's/add_executable(//' | sed 's/^runtime_//' | tr '\n' ' ' | sed 's/ $//')
+    echo "Usage: $0 export <game>"
+    echo "Available games: ${_avail:-sponza cubes chase editor}"
+    exit 1
+  fi
+  if [ "$_game" = "editor" ]; then
+    _target="editor"
+  else
+    _target="runtime_$_game"
+  fi
+  _dist="dist/$_game"
+  if ! grep -q "add_executable($_target[ )]" CMakeLists.txt 2>/dev/null; then
+    if grep -q "add_executable($_game[ )]" CMakeLists.txt 2>/dev/null; then
+      _target="$_game"
+    else
+      _avail=$(grep -o 'add_executable([^ )]*' CMakeLists.txt 2>/dev/null | sed 's/add_executable(//' | sed 's/^runtime_//' | tr '\n' ' ' | sed 's/ $//')
+      echo "Unknown game: $_game (available: ${_avail:-sponza cubes chase editor})"
+      exit 1
+    fi
+  fi
   echo "[export] $_game -> $_dist"
   build "$_target"
   [ -f "$BUILD_DIR/build.ninja" ] || configure
@@ -112,8 +127,8 @@ case "${1:-run}" in
   editor)     run editor ;;
   export)     export_game "${2:-}" ;;
   *)
-    echo "Usage: $0 {build [target]|run [target]|editor|export {sponza|cubes}|lint|fmt|clean|configure}"
-    echo "  targets: editor, runtime_sponza, runtime_cubes, onora_core, shaders"
+    echo "Usage: $0 {build [target]|run [target]|editor|export <game>|lint|fmt|clean|configure}"
+    echo "  targets: editor, runtime_sponza, runtime_cubes, runtime_chase, onora_core, shaders"
     exit 1
     ;;
 esac

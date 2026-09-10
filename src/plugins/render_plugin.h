@@ -19,7 +19,7 @@ class RenderPlugin : public Plugin {
    public:
     void build(World& world, Schedule& schedule) override {
         (void)world;
-        schedule.addSystem(Stage::Startup, [](entt::registry& reg) {
+        schedule.addSystem(Stage::Startup, [](entt::registry& reg) -> void {
             auto* renderer = reg.ctx().get<Renderer*>();
             auto* sceneManager = reg.ctx().get<SceneManager*>();
             auto* window = reg.ctx().get<Window*>();
@@ -44,7 +44,7 @@ class RenderPlugin : public Plugin {
             if (envTexOpt) {
                 renderer->getIblManager().precompute(cmd, *envTexOpt, renderer->getTextureManager(),
                                                      renderer->getCommandPool(), renderer->getGraphicsQueue(),
-                                                     [&]() { window->pollEvents(); });
+                                                     [&]() -> void { window->pollEvents(); });
             } else {
                 std::println(stderr, "warning: failed to load {}, IBL disabled", sky);
             }
@@ -54,7 +54,7 @@ class RenderPlugin : public Plugin {
             renderer->updateSkyboxDescriptor();
         });
 
-        schedule.addSystem(Stage::Render, [](entt::registry& reg) {
+        schedule.addSystem(Stage::Render, [](entt::registry& reg) -> void {
             auto& ld = reg.ctx().get<LightData>();
             ld = LightData{};
             ld.ambientAndIntensity = glm::vec4(0.03f, 0.03f, 0.03f, 1.0f);
@@ -70,7 +70,7 @@ class RenderPlugin : public Plugin {
             }
             auto* sceneManager = reg.ctx().contains<SceneManager*>() ? reg.ctx().get<SceneManager*>() : nullptr;
             if (!lights.empty()) {
-                std::stable_sort(lights.begin(), lights.end(), [](auto& a, auto& b) {
+                std::ranges::stable_sort(lights, [](auto& a, auto& b) -> bool {
                     return a.first.type == LightComponent::Type::DIRECTIONAL &&
                            b.first.type != LightComponent::Type::DIRECTIONAL;
                 });

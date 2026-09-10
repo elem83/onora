@@ -1,5 +1,9 @@
 #include "plugin.h"
+
 #include "components.h"
+
+#include <cstdlib>
+
 #include "core/components/all.h"
 #include "ecs/resources.h"
 #include "input/input.h"
@@ -8,15 +12,20 @@
 #include "renderer/renderer.h"
 #include "resources/primitive_mesh.h"
 #include "scene/scene_manager.h"
+
 #include <entt/entt.hpp>
+#include <limits>
 #include <random>
+#include <utility>
 
 namespace {
 uint32_t gSharedMesh{UINT32_MAX};
 uint32_t gSharedMat{UINT32_MAX};
 
 void ensureSharedMesh(SceneManager& scene, Renderer& renderer) {
-    if (gSharedMesh != UINT32_MAX) return;
+    if (gSharedMesh != UINT32_MAX) {
+        return;
+    }
     auto& buf = renderer.getBufferManager();
     auto& texMgr = renderer.getTextureManager();
     auto& matMgr = renderer.getMaterialManager();
@@ -28,7 +37,9 @@ void ensureSharedMesh(SceneManager& scene, Renderer& renderer) {
             bool cx = ((x / 64) % 2) == 0, cy = ((y / 64) % 2) == 0;
             bool checker = cx ^ cy;
             uint8_t r = checker ? 235 : 30, g = checker ? 64 : 30, b = checker ? 52 : 30;
-            if ((x % 64 == 0) || (y % 64 == 0)) r = g = b = 255;
+            if ((x % 64 == 0) || (y % 64 == 0)) {
+                r = g = b = 255;
+            }
             size_t idx = static_cast<size_t>(y) * W * 4 + static_cast<size_t>(x) * 4;
             px[idx + 0] = r;
             px[idx + 1] = g;
@@ -99,11 +110,14 @@ void spawnCubes(entt::registry& reg, SceneManager& scene, Renderer& renderer, Ph
 
 void triggerShake(entt::registry& reg, float intensity, float duration) {
     for (auto e : reg.view<TransformComponent, CameraController, ActiveCameraTag>()) {
-        if (reg.all_of<CameraShake>(e)) reg.remove<CameraShake>(e);
-        reg.emplace<CameraShake>(e, CameraShake{.intensity = intensity, .duration = duration, .elapsed = 0.0f, .frequency = 25.0f});
+        if (reg.all_of<CameraShake>(e)) {
+            reg.remove<CameraShake>(e);
+        }
+        reg.emplace<CameraShake>(
+            e, CameraShake{.intensity = intensity, .duration = duration, .elapsed = 0.0f, .frequency = 25.0f});
     }
 }
-}
+}  // namespace
 
 void FallingCubesPlugin::build(World& world, Schedule& schedule) {
     auto* scene = world.registry.ctx().get<SceneManager*>();
@@ -111,22 +125,33 @@ void FallingCubesPlugin::build(World& world, Schedule& schedule) {
     auto* physics = world.registry.ctx().get<PhysicsWorld*>();
     if (scene && renderer && physics) {
         uint32_t n = 10000;
-        if (auto* e = std::getenv("ONORA_CUBES")) n = static_cast<uint32_t>(std::atoi(e));
+        if (auto* e = std::getenv("ONORA_CUBES")) {
+            char* end = nullptr;
+            long val = std::strtol(e, &end, 10);
+            if (end != e && std::cmp_greater(val, 0) &&
+                std::cmp_less_equal(val, std::numeric_limits<uint32_t>::max())) {
+                n = static_cast<uint32_t>(val);
+            }
+        }
         spawnCubes(world.registry, *scene, *renderer, *physics, n);
     }
-    schedule.addSystem(Stage::Update, [](entt::registry& reg) {
+    schedule.addSystem(Stage::Update, [](entt::registry& reg) -> void {
         auto* physics = reg.ctx().find<PhysicsWorld*>();
         auto* input = reg.ctx().find<InputSystem*>();
         auto* keys = reg.ctx().find<KeybindManager*>();
         auto* mouse = reg.ctx().find<MouseCaptured>();
-        if (!physics || !input || !keys || !mouse) return;
+        if (!physics || !input || !keys || !mouse) {
+            return;
+        }
         bool mouseCaptured = (*mouse).captured;
         if ((*input)->isJustPressed((*keys)->resetKey())) {
             std::mt19937 rng{std::random_device{}()};
             std::uniform_real_distribution<float> d(-1.0f, 1.0f);
             for (auto e : reg.view<TransformComponent, RigidbodyComponent, PhysicsBodyComponent>()) {
                 auto& rb = reg.get<RigidbodyComponent>(e);
-                if (rb.isStatic) continue;
+                if (rb.isStatic) {
+                    continue;
+                }
                 auto& tr = reg.get<TransformComponent>(e);
                 glm::vec3 np(d(rng), 7.0f, d(rng));
                 tr.position = np;
@@ -138,19 +163,30 @@ void FallingCubesPlugin::build(World& world, Schedule& schedule) {
             }
         }
         entt::entity cam = entt::null;
-        for (auto e : reg.view<ActiveCameraTag>()) { cam = e; break; }
-        if (mouseCaptured && cam != entt::null && reg.valid(cam) && reg.all_of<TransformComponent>(cam) && reg.all_of<CameraController>(cam)) {
+        for (auto e : reg.view<ActiveCameraTag>()) {
+            cam = e;
+            break;
+        }
+        if (mouseCaptured && cam != entt::null && reg.valid(cam) && reg.all_of<TransformComponent>(cam) &&
+            reg.all_of<CameraController>(cam)) {
             auto& tr = reg.get<TransformComponent>(cam);
             auto& ctrl = reg.get<CameraController>(cam);
-            glm::vec3 front{cos(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch)), sin(glm::radians(ctrl.pitch)), sin(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch))};
+            glm::vec3 front{cos(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch)), sin(glm::radians(ctrl.pitch)),
+                            sin(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch))};
             front = glm::normalize(front);
             if ((*input)->isJustPressed((*keys)->primaryKey())) {
                 auto hit = (*physics)->rayCast(tr.position + front * 0.5f, front, 50.0f);
-                if (!hit.IsInvalid()) { (*physics)->applyImpulse(hit, front * 10.0f + glm::vec3(0, 2, 0)); triggerShake(reg, 0.4f, 0.25f); }
+                if (!hit.IsInvalid()) {
+                    (*physics)->applyImpulse(hit, front * 10.0f + glm::vec3(0, 2, 0));
+                    triggerShake(reg, 0.4f, 0.25f);
+                }
             }
             if ((*input)->isJustPressed((*keys)->secondaryKey())) {
                 auto hit = (*physics)->rayCast(tr.position + front * 0.5f, front, 50.0f);
-                if (!hit.IsInvalid()) { (*physics)->applyImpulse(hit, -front * 8.0f); triggerShake(reg, 0.2f, 0.2f); }
+                if (!hit.IsInvalid()) {
+                    (*physics)->applyImpulse(hit, -front * 8.0f);
+                    triggerShake(reg, 0.2f, 0.2f);
+                }
             }
         }
     });

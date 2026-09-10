@@ -18,4 +18,4 @@ namespace onora {
 auto createApplication(const std::filesystem::path&) -> Application* {
     return new SponzaApp();
 }
-}
+}  // namespace onora

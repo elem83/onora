@@ -242,7 +242,11 @@ float3 ACESFilm(float3 x) {
     float c = 2.43;
     float d = 0.59;
     float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    float3 c1 = clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    float luma = dot(c1, float3(0.2126, 0.7152, 0.0722));
+    c1 = lerp(float3(luma, luma, luma), c1, 0.78);
+    c1 *= float3(0.98, 1.0, 1.06);
+    return c1;
 }
 
 [shader("fragment")]
@@ -342,9 +346,10 @@ MeshFragmentOutput meshFragment(MeshFragmentInput input) {
             float distance = length(lightVec);
             L = normalize(lightVec);
             float range = light.directionAndRange.w;
-            attenuation = clamp(1.0 - pow(distance / range, 4.0), 0.0, 1.0);
-            attenuation = attenuation * attenuation;
-            radiance = light.colorAndIntensity.rgb * light.colorAndIntensity.a * attenuation;
+            float window = clamp(1.0 - pow(distance / range, 4.0), 0.0, 1.0);
+            window = window * window;
+            float att = 1.0 / max(distance * distance, 1.0);
+            radiance = light.colorAndIntensity.rgb * light.colorAndIntensity.a * att * window * 16.0;
         }
 
         float NdotL = max(dot(N, L), 0.0);
@@ -383,19 +388,25 @@ MeshFragmentOutput meshFragment(MeshFragmentInput input) {
     float3 F_ambient = fresnelSchlickRoughness(NdotV, F0, roughness);
     float3 kD_ambient = float3(1.0, 1.0, 1.0) - F_ambient;
 
-    float3 irradiance = irradianceMap.SampleLevel(N, 0).rgb;
+    float3 irradianceRaw = irradianceMap.SampleLevel(N, 0).rgb;
+    float3 irradiance = irradianceRaw * float3(0.94, 1.0, 1.08);
+    float lI = dot(irradiance, float3(0.2126, 0.7152, 0.0722));
+    irradiance = lerp(float3(lI, lI, lI), irradiance, 0.82);
     float3 diffuseIBL = kD_ambient * irradiance * diffuseColor;
 
     float3 R = reflect(-V, N);
-    float3 prefilteredColor = prefilteredMap.SampleLevel(R, roughness * MAX_REFLECTION_LOD).rgb;
+    float3 prefilteredRaw = prefilteredMap.SampleLevel(R, roughness * MAX_REFLECTION_LOD).rgb;
+    float3 prefilteredColor = prefilteredRaw * float3(0.94, 1.0, 1.08);
+    float lS = dot(prefilteredColor, float3(0.2126, 0.7152, 0.0722));
+    prefilteredColor = lerp(float3(lS, lS, lS), prefilteredColor, 0.82);
     float2 brdf = brdfLUT.SampleLevel(float2(NdotV, roughness), 0).rg;
     float3 specularIBL = prefilteredColor * (specularColor * brdf.x + brdf.y);
 
-    float3 ambient = diffuseIBL * ao + specularIBL;
-    ambient *= lerp(0.4, 1.0, cachedDirShadow);
+    float3 ambientScale = ld.ambientAndIntensity.rgb;
+    float3 ambient = (diffuseIBL * ao + specularIBL) * ambientScale * 4.2;
 
     float3 color = Lo + ambient + emissive;
-
+    color *= 0.88;
     color = ACESFilm(color);
 
     output.color = float4(color, baseColor.a);

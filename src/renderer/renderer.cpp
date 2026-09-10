@@ -2192,15 +2192,33 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
 
     vkResetFences(m_device, 1, &m_inFlightFences[m_currentFrame]);
 
+    LightData ldUpload = lightData;
+    if (m_sunOverride) {
+        glm::vec3 nd = glm::length(m_sunDir) > 0.001f ? glm::normalize(m_sunDir) : glm::vec3(0, -1, 0);
+        m_sunDir = nd;
+        for (uint32_t i = 0; i < ldUpload.lightCount; ++i) {
+            if (ldUpload.lights[i].positionAndType.w == 0.0f) {
+                ldUpload.lights[i].positionAndType = glm::vec4(nd, 0.0f);
+                ldUpload.lights[i].directionAndRange = glm::vec4(nd, 0.0f);
+                break;
+            }
+        }
+        if (ldUpload.lightCount == 0) {
+            ldUpload.lightCount = 1;
+            ldUpload.lights[0].positionAndType = glm::vec4(nd, 0.0f);
+            ldUpload.lights[0].colorAndIntensity = glm::vec4(1.0f, 0.98f, 0.95f, 2.2f);
+            ldUpload.lights[0].directionAndRange = glm::vec4(nd, 0.0f);
+        }
+    }
     CameraData camUpload = camera;
     {
         glm::vec3 dir = glm::vec3(0.0f, -1.0f, -0.3f);
         bool foundDir = false;
-        for (uint32_t i = 0; i < lightData.lightCount; ++i) {
-            if (lightData.lights[i].positionAndType.w == 0.0f) {
-                glm::vec3 d = glm::vec3(lightData.lights[i].directionAndRange);
+        for (uint32_t i = 0; i < ldUpload.lightCount; ++i) {
+            if (ldUpload.lights[i].positionAndType.w == 0.0f) {
+                auto d = glm::vec3(ldUpload.lights[i].directionAndRange);
                 if (glm::length(d) < 0.001f) {
-                    d = glm::vec3(lightData.lights[i].positionAndType);
+                    d = glm::vec3(ldUpload.lights[i].positionAndType);
                 }
                 if (glm::length(d) > 0.001f) {
                     dir = glm::normalize(d);
@@ -2209,12 +2227,12 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                 }
             }
         }
-        if (!foundDir && lightData.lightCount > 0) {
-            auto d = glm::vec3(lightData.lights[0].directionAndRange);
+        if (!foundDir && ldUpload.lightCount > 0) {
+            auto d = glm::vec3(ldUpload.lights[0].directionAndRange);
             if (glm::length(d) > 0.001f) {
                 dir = glm::normalize(d);
             } else {
-                auto p = glm::vec3(lightData.lights[0].positionAndType);
+                auto p = glm::vec3(ldUpload.lights[0].positionAndType);
                 if (glm::length(p) > 0.001f) {
                     dir = glm::normalize(p);
                 }
@@ -2226,8 +2244,9 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
             glm::vec3 bmin(1e9f), bmax(-1e9f);
             bool hasB = false;
             for (auto& o : objects) {
-                if (!o.mesh->hasBounds)
+                if (!o.mesh->hasBounds) {
                     continue;
+                }
                 glm::vec3 wmin, wmax;
                 worldAABB(o.mesh->aabbMin, o.mesh->aabbMax, o.transform, wmin, wmax);
                 bmin = glm::min(bmin, wmin);
@@ -2264,7 +2283,7 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     {
         CpuScopeTimer uploadTimer(m_profiler.cpuBufferUpload);
         memcpy(m_cameraMapped[m_currentFrame], &camUpload, sizeof(CameraData));
-        memcpy(m_lightMapped[m_currentFrame], &lightData, sizeof(LightData));
+        memcpy(m_lightMapped[m_currentFrame], &ldUpload, sizeof(LightData));
     }
 
     VkDescriptorSet curGlobalSet =
@@ -3175,6 +3194,17 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                 ImGui::Text("Render %ux%u", renderExtent.width, renderExtent.height);
             }
             ImGui::Checkbox("LPM", &m_ppSettings.enableLPM);
+            ImGui::Separator();
+            ImGui::Checkbox("Sun Override", &m_sunOverride);
+            if (m_sunOverride) {
+                ImGui::SliderFloat3("Sun Dir", &m_sunDir.x, -1.0f, 1.0f);
+                if (ImGui::Button("Normalize")) {
+                    m_sunDir = glm::normalize(m_sunDir);
+                }
+                ImGui::SameLine();
+                ImGui::Text("%.2f %.2f %.2f", m_sunDir.x, m_sunDir.y, m_sunDir.z);
+                m_shadowDirty = true;
+            }
             const char* msaaLabels[] = {"1x", "2x", "4x", "8x"};
             int curMsaa = 0;
             VkSampleCountFlagBits bits[] = {VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_2_BIT, VK_SAMPLE_COUNT_4_BIT,
@@ -3188,6 +3218,9 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                 setMsaaSamples(bits[curMsaa]);
             }
             ImGui::End();
+            if (m_gameHudCallback) {
+                m_gameHudCallback();
+            }
             ImGui::Render();
             ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
         }

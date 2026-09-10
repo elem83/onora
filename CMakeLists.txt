@@ -293,3 +293,7 @@ target_include_directories(runtime_sponza PRIVATE src ${CMAKE_SOURCE_DIR})
 add_executable(runtime_cubes apps/runtime_cubes/main.cpp games/falling_cubes/plugin.cpp)
 target_link_libraries(runtime_cubes PRIVATE onora_core)
 target_include_directories(runtime_cubes PRIVATE src ${CMAKE_SOURCE_DIR})
+
+add_executable(runtime_chase apps/runtime_chase/main.cpp games/cube_chase/plugin.cpp)
+target_link_libraries(runtime_chase PRIVATE onora_core)
+target_include_directories(runtime_chase PRIVATE src ${CMAKE_SOURCE_DIR})

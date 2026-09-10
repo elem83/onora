@@ -7,7 +7,7 @@ struct CameraComponent {
     float farPlane{100.0f};
 };
 struct CameraController {
-    enum class Mode : uint8_t { FPS = 0, Orbit = 1, Fixed = 2 };
+    enum class Mode : uint8_t { FPS = 0, ORBIT = 1, FIXED = 2 };
     float yaw{-90.0f};
     float pitch{0.0f};
     float speed{3.0f};

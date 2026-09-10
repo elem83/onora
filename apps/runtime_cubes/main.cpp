@@ -20,4 +20,4 @@ namespace onora {
 auto createApplication(const std::filesystem::path&) -> Application* {
     return new CubesApp();
 }
-}
+}  // namespace onora

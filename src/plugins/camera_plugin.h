@@ -12,6 +12,8 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+struct ChasePlayerTag {};
+
 inline auto getCameraFront(const CameraController& c) -> glm::vec3 {
     glm::vec3 f;
     f.x = static_cast<float>(cos(glm::radians(c.yaw)) * cos(glm::radians(c.pitch)));
@@ -30,20 +32,24 @@ inline auto getCameraProjection(const CameraComponent& cam, float aspect) -> glm
 }
 inline auto getActiveCamera(entt::registry& reg) -> entt::entity {
     auto view = reg.view<ActiveCameraTag>();
-    for (auto e : view)
+    for (auto e : view) {
         return e;
+    }
     auto camView = reg.view<CameraComponent>();
-    for (auto e : camView)
+    for (auto e : camView) {
         return e;
+    }
     return entt::null;
 }
 inline auto ensureActiveCamera(entt::registry& reg, bool isPhysics) -> entt::entity {
     auto e = getActiveCamera(reg);
     if (e != entt::null) {
-        if (!reg.all_of<CameraController>(e))
+        if (!reg.all_of<CameraController>(e)) {
             reg.emplace<CameraController>(e);
-        if (!reg.all_of<ActiveCameraTag>(e))
+        }
+        if (!reg.all_of<ActiveCameraTag>(e)) {
             reg.emplace<ActiveCameraTag>(e);
+        }
         return e;
     }
     e = reg.create();
@@ -66,31 +72,38 @@ inline void cameraControlSystem(entt::registry& reg) {
     auto* keys = reg.ctx().find<KeybindManager*>();
     auto* time = reg.ctx().find<Time>();
     auto* mouse = reg.ctx().find<MouseCaptured>();
-    if (!input || !keys || !time || !mouse)
+    if (!input || !keys || !time || !mouse) {
         return;
+    }
     float dt = (*time).dt;
     bool mouseCaptured = (*mouse).captured;
     auto view = reg.view<TransformComponent, CameraController, ActiveCameraTag>();
     for (auto e : view) {
+        if (reg.all_of<ChasePlayerTag>(e)) {
+            continue;
+        }
         auto& tr = view.get<TransformComponent>(e);
         auto& ctrl = view.get<CameraController>(e);
-        if (ctrl.mode == CameraController::Mode::Fixed)
+        if (ctrl.mode == CameraController::Mode::FIXED) {
             continue;
-        if (ctrl.mode == CameraController::Mode::Orbit) {
+        }
+        if (ctrl.mode == CameraController::Mode::ORBIT) {
             double mx, my;
             (*input)->getMouseDelta(mx, my);
             if (mouseCaptured && (mx != 0 || my != 0)) {
                 ctrl.yaw += static_cast<float>(mx) * ctrl.sensitivity;
                 ctrl.pitch += static_cast<float>(-my) * ctrl.sensitivity;
-                if (ctrl.pitch > 89.0f)
+                if (ctrl.pitch > 89.0f) {
                     ctrl.pitch = 89.0f;
-                if (ctrl.pitch < -89.0f)
+                }
+                if (ctrl.pitch < -89.0f) {
                     ctrl.pitch = -89.0f;
+                }
             }
             glm::vec3 front;
-            front.x = cos(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch));
-            front.y = sin(glm::radians(ctrl.pitch));
-            front.z = sin(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch));
+            front.x = static_cast<float>(cos(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch)));
+            front.y = static_cast<float>(sin(glm::radians(ctrl.pitch)));
+            front.z = static_cast<float>(sin(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch)));
             front = glm::normalize(front);
             tr.position = -front * 8.0f;
             tr.rotation = glm::quat(glm::vec3(glm::radians(ctrl.pitch), glm::radians(ctrl.yaw), 0.0f));
@@ -101,44 +114,54 @@ inline void cameraControlSystem(entt::registry& reg) {
         if (mouseCaptured && (mx != 0 || my != 0)) {
             ctrl.yaw += static_cast<float>(mx) * ctrl.sensitivity;
             ctrl.pitch += static_cast<float>(-my) * ctrl.sensitivity;
-            if (ctrl.pitch > 89.0f)
+            if (ctrl.pitch > 89.0f) {
                 ctrl.pitch = 89.0f;
-            if (ctrl.pitch < -89.0f)
+            }
+            if (ctrl.pitch < -89.0f) {
                 ctrl.pitch = -89.0f;
+            }
         }
         glm::vec3 front;
-        front.x = cos(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch));
-        front.y = sin(glm::radians(ctrl.pitch));
-        front.z = sin(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch));
+        front.x = static_cast<float>(cos(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch)));
+        front.y = static_cast<float>(sin(glm::radians(ctrl.pitch)));
+        front.z = static_cast<float>(sin(glm::radians(ctrl.yaw)) * cos(glm::radians(ctrl.pitch)));
         front = glm::normalize(front);
         glm::vec3 right = glm::normalize(glm::cross(front, glm::vec3(0, 1, 0)));
         glm::vec3 up{0, 1, 0};
         int fwd = 0, rgt = 0, upv = 0;
-        if ((*input)->isKeyDown((*keys)->moveForward()))
+        if ((*input)->isKeyDown((*keys)->moveForward())) {
             fwd += 1;
-        if ((*input)->isKeyDown((*keys)->moveBack()))
+        }
+        if ((*input)->isKeyDown((*keys)->moveBack())) {
             fwd -= 1;
-        if ((*input)->isKeyDown((*keys)->moveRight()))
+        }
+        if ((*input)->isKeyDown((*keys)->moveRight())) {
             rgt += 1;
-        if ((*input)->isKeyDown((*keys)->moveLeft()))
+        }
+        if ((*input)->isKeyDown((*keys)->moveLeft())) {
             rgt -= 1;
-        if ((*input)->isKeyDown((*keys)->moveUp()))
+        }
+        if ((*input)->isKeyDown((*keys)->moveUp())) {
             upv += 1;
-        if ((*input)->isKeyDown((*keys)->moveDown()))
+        }
+        if ((*input)->isKeyDown((*keys)->moveDown())) {
             upv -= 1;
+        }
         float vel = ctrl.speed * dt;
         tr.position += front * static_cast<float>(fwd) * vel;
         tr.position += right * static_cast<float>(rgt) * vel;
         tr.position += up * static_cast<float>(upv) * vel;
-        if (tr.position.y < -20.0f)
+        if (tr.position.y < -20.0f) {
             tr.position.y = -20.0f;
+        }
         tr.rotation = glm::quat(glm::vec3(glm::radians(ctrl.pitch), glm::radians(ctrl.yaw), 0.0f));
     }
 }
 inline void cameraShakeSystem(entt::registry& reg) {
     auto* time = reg.ctx().find<Time>();
-    if (!time)
+    if (!time) {
         return;
+    }
     float dt = (*time).dt;
     auto view = reg.view<TransformComponent, CameraShake, ActiveCameraTag>();
     for (auto e : view) {
@@ -160,8 +183,9 @@ inline void cameraShakeSystem(entt::registry& reg) {
 inline void updateCameraUBO(entt::registry& reg) {
     auto* rendererPtr = reg.ctx().find<Renderer*>();
     auto* cameraUboPtr = reg.ctx().find<CameraData>();
-    if (!rendererPtr || !cameraUboPtr)
+    if (!rendererPtr || !cameraUboPtr) {
         return;
+    }
     auto* renderer = *rendererPtr;
     float aspect = static_cast<float>(renderer->getSwapchainExtent().width) /
                    static_cast<float>(renderer->getSwapchainExtent().height);
@@ -171,13 +195,14 @@ inline void updateCameraUBO(entt::registry& reg) {
         auto& tr = reg.get<TransformComponent>(active);
         auto* ctrl = reg.all_of<CameraController>(active) ? &reg.get<CameraController>(active) : nullptr;
         auto* cam = reg.all_of<CameraComponent>(active) ? &reg.get<CameraComponent>(active) : nullptr;
-        if (ctrl)
+        if (ctrl) {
             cameraUBO.view = getCameraView(tr, *ctrl);
-        else
+        } else {
             cameraUBO.view = glm::lookAt(tr.position, tr.position + glm::vec3(0, 0, -1), glm::vec3(0, 1, 0));
-        if (cam)
+        }
+        if (cam) {
             cameraUBO.projection = getCameraProjection(*cam, aspect);
-        else {
+        } else {
             auto proj = glm::perspective(glm::radians(60.0f), aspect, 0.1f, 100.0f);
             proj[1][1] *= -1.0f;
             cameraUBO.projection = proj;

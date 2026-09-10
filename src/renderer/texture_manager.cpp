@@ -254,7 +254,7 @@ auto TextureManager::createDefaultTextures(VkCommandBuffer cmd) -> void {
         m_whiteTextureIndex = loadFromPixels(white, 1, 1, 4, cmd, true);
     }
     {
-        uint8_t neutralMR[4] = {128, 128, 255, 255};
+        uint8_t neutralMR[4] = {0, 255, 0, 255};
         m_neutralMRTextureIndex = loadFromPixels(neutralMR, 1, 1, 4, cmd, false);
     }
     {
