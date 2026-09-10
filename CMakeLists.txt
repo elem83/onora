@@ -145,7 +145,11 @@ set(ENABLE_OBJECT_STREAM OFF CACHE BOOL "" FORCE)
 set(USE_AVX ON CACHE BOOL "" FORCE)
 set(USE_AVX2 ON CACHE BOOL "" FORCE)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-    add_compile_options(-mavx2 -mfma -mbmi -mpopcnt -mlzcnt)
+    if(MSVC)
+        add_compile_options(/arch:AVX2 /favor:AMD64)
+    else()
+        add_compile_options(-mavx2 -mfma -mbmi -mpopcnt -mlzcnt)
+    endif()
 endif()
 FetchContent_GetProperties(jolt)
 if(NOT jolt_POPULATED)
@@ -155,11 +159,19 @@ if(NOT jolt_POPULATED)
     string(REPLACE "-Werror" "" CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
 endif()
 
-FetchContent_Declare(
-    fidelityfx
-    GIT_REPOSITORY https://github.com/DethRaid/FidelityFX-SDK-Linux.git
-    GIT_TAG        linux
-)
+if(WIN32)
+    FetchContent_Declare(
+        fidelityfx
+        GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git
+        GIT_TAG        v3.1.1
+    )
+else()
+    FetchContent_Declare(
+        fidelityfx
+        GIT_REPOSITORY https://github.com/DethRaid/FidelityFX-SDK-Linux.git
+        GIT_TAG        linux
+    )
+endif()
 FetchContent_GetProperties(fidelityfx)
 if(NOT fidelityfx_POPULATED)
     FetchContent_Populate(fidelityfx)

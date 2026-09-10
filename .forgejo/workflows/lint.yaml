@@ -71,7 +71,7 @@ jobs:
 
       - name: Run clang-tidy
         run: |
-          BUILD_DIR=build ./run.sh lint
+          BUILD_DIR=build python3 run.py lint
 
   build:
     runs-on: archlinux

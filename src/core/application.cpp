@@ -1,6 +1,12 @@
 #include "core/application.h"
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
 #include <csignal>
+#endif
 
 #include "core/components/all.h"
 #include "core/engine_cfg.h"
@@ -41,6 +47,17 @@ auto Application::getContext() -> AppContext& {
 }
 
 auto Application::run() -> int {
+#if defined(_WIN32)
+    SetConsoleCtrlHandler(
+        [](DWORD ctrlType) -> BOOL {
+            if (ctrlType == CTRL_C_EVENT || ctrlType == CTRL_BREAK_EVENT) {
+                gRunning.store(false);
+                return TRUE;
+            }
+            return FALSE;
+        },
+        FALSE);
+#else
     struct SigAct {
         SigAct() {
             struct sigaction sa{};
@@ -52,6 +69,7 @@ auto Application::run() -> int {
         }
     };
     static SigAct sSigAct;
+#endif
 
     if (!m_context->window.initialize(1280, 720, "Onora Engine")) {
         std::println(stderr, "Failed to initialize window");
