@@ -69,10 +69,6 @@ jobs:
             -DONORA_USE_CCACHE=OFF \
             -DONORA_USE_MOLD=OFF
 
-      - name: Build (generate modmaps for clang-tidy)
-        run: |
-          cmake --build build -j "$(nproc 2>/dev/null || echo 4)"
-
       - name: Run clang-tidy
         run: |
           BUILD_DIR=build ./run.sh lint
