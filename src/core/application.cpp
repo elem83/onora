@@ -76,7 +76,7 @@ auto Application::run() -> int {
         return 1;
     }
     m_context->window.setInputSystem(&m_context->input);
-    m_context->keybinds.load(EngineCfg::resourcesPath / "config" / "keybinds.json");
+    m_context->keybinds.load((EngineCfg::resourcesPath / "config" / "keybinds.json").string());
 
     if (!m_context->renderer.initialize(m_context->window.getNativeHandle())) {
         std::println(stderr, "Failed to initialize renderer");

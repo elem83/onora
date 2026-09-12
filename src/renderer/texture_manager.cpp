@@ -8,6 +8,10 @@
 #include <stb_image.h>
 #include <volk.h>
 
+#ifdef _MSC_VER
+typedef signed long long int __ssize_t;
+#endif
+
 auto TextureManager::init(VkDevice device, VkPhysicalDevice physicalDevice, VmaAllocator allocator) -> void {
     m_device = device;
     m_physicalDevice = physicalDevice;

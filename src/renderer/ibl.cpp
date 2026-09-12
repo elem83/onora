@@ -4,6 +4,7 @@
 
 #include "core/engine_cfg.h"
 
+#include <array>
 #include <fstream>
 #include <print>
 #include <volk.h>
