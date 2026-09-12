@@ -163,7 +163,7 @@ if(WIN32)
     FetchContent_Declare(
         fidelityfx
         GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git
-        GIT_TAG        v3.1.1
+        GIT_TAG        v1.1.4
     )
 else()
     FetchContent_Declare(
