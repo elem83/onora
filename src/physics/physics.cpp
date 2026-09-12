@@ -1,5 +1,7 @@
 #include "physics.h"
 
+#include <cmath>
+#include <cstdlib>
 #include <cstdarg>
 #include <cstdio>
 
@@ -225,7 +227,7 @@ auto PhysicsWorld::rayCast(const glm::vec3& origin, const glm::vec3& dir, float 
     return rayCastDetailed(origin, dir, maxDist).body;
 }
 auto PhysicsWorld::rayCastDetailed(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> RayHit {
-    RayHit out;
+    RayHit out{};
     if (!m_system) {
         return out;
     }
@@ -471,6 +473,36 @@ auto PhysicsWorld::clearConstraints() -> void {
         m_system->RemoveConstraint(c);
     }
     m_constraints.clear();
+}
+auto PhysicsWorld::debugCheckNaN(const char* stage) -> bool {
+    static bool enabled = [] {
+        const char* e = std::getenv("ONORA_PHYS_NAN_CHECK");
+        return e != nullptr && e[0] == '1';
+    }();
+    if (!enabled || !m_system) {
+        return true;
+    }
+    auto& bi = m_system->GetBodyInterface();
+    for (auto id : m_allBodies) {
+        if (id.IsInvalid() || !bi.IsAdded(id)) {
+            continue;
+        }
+        JPH::Vec3 p = bi.GetCenterOfMassPosition(id);
+        JPH::Vec3 v = bi.GetLinearVelocity(id);
+        JPH::Quat q = bi.GetRotation(id);
+        bool ok = std::isfinite(p.GetX()) && std::isfinite(p.GetY()) && std::isfinite(p.GetZ()) &&
+                  std::isfinite(v.GetX()) && std::isfinite(v.GetY()) && std::isfinite(v.GetZ()) &&
+                  std::isfinite(q.GetX()) && std::isfinite(q.GetY()) && std::isfinite(q.GetZ()) &&
+                  std::isfinite(q.GetW());
+        if (!ok) {
+            std::println(stderr, "[phys-nan] stage={} body={} motion={} active={} pos=({},{},{}) vel=({},{},{}) quat=({},{},{},{})",
+                         stage, id.GetIndexAndSequenceNumber(), static_cast<int>(bi.GetMotionType(id)),
+                         bi.IsActive(id), p.GetX(), p.GetY(), p.GetZ(), v.GetX(), v.GetY(), v.GetZ(), q.GetX(), q.GetY(),
+                         q.GetZ(), q.GetW());
+            return false;
+        }
+    }
+    return true;
 }
 auto PhysicsWorld::removeBody(JPH::BodyID id) -> void {
     if (!m_system || id.IsInvalid()) {

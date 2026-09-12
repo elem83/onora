@@ -8,6 +8,8 @@
 
 #include <entt/entt.hpp>
 
+#include <cstdlib>
+
 class PhysicsPlugin : public Plugin {
    public:
     void build(World& world, Schedule& schedule) override {
@@ -136,7 +138,13 @@ class PhysicsPlugin : public Plugin {
                 return;
             }
             float step = dt ? dt->dt : 1.0f / 60.0f;
+            if (!(*physics)->debugCheckNaN("pre")) {
+                std::abort();
+            }
             (*physics)->update(step);
+            if (!(*physics)->debugCheckNaN("post")) {
+                std::abort();
+            }
             for (auto [e, tr, pb, rb] :
                  reg.view<TransformComponent, PhysicsBodyComponent, RigidbodyComponent>().each()) {
                 if (!pb.isValid || rb.isStatic || rb.isKinematic) {

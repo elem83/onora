@@ -101,7 +101,7 @@ class PhysicsWorld {
     auto addTorque(JPH::BodyID id, const glm::vec3& torque) -> void;
     auto rayCast(const glm::vec3& origin, const glm::vec3& dir, float maxDist) -> JPH::BodyID;
     struct RayHit {
-        JPH::BodyID body;
+        JPH::BodyID body{JPH::BodyID::cInvalidBodyID};
         glm::vec3 position{0};
         glm::vec3 normal{0};
         float fraction{0};
@@ -138,6 +138,7 @@ class PhysicsWorld {
     auto removeBody(JPH::BodyID id) -> void;
     auto clearBodies() -> void;
     auto clearConstraints() -> void;
+    auto debugCheckNaN(const char* stage) -> bool;
 
     [[nodiscard]] auto bodyCount() const -> size_t {
         return m_allBodies.size();

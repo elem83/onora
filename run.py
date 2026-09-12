@@ -7,8 +7,10 @@ import glob as globmod
 from pathlib import Path
 
 BUILD_DIR = os.environ.get("BUILD_DIR", "build_o3")
+DEBUG_BUILD_DIR = os.environ.get("DEBUG_BUILD_DIR", "build")
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / BUILD_DIR
+DEBUG_BUILD = ROOT / DEBUG_BUILD_DIR
 
 
 def run(cmd, cwd=None, **kwargs):
@@ -16,14 +18,18 @@ def run(cmd, cwd=None, **kwargs):
     return subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd or ROOT, **kwargs)
 
 
-def configure():
+def configure(debug=False):
+    build_dir = DEBUG_BUILD_DIR if debug else BUILD_DIR
     cmake_args = [
         "-S", ".",
-        "-B", BUILD_DIR,
+        "-B", build_dir,
         "-G", "Ninja",
-        "-DCMAKE_CXX_FLAGS=-O3",
         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
     ]
+    if debug:
+        cmake_args.append("-DCMAKE_BUILD_TYPE=Debug")
+    else:
+        cmake_args.append("-DCMAKE_CXX_FLAGS=-O3")
 
     cxx = os.environ.get("CXX")
     if cxx:
@@ -62,14 +68,15 @@ def configure():
     return run(["cmake"] + cmake_args)
 
 
-def build(target=None):
-    if not (BUILD / "build.ninja").exists():
-        configure()
+def build(target=None, debug=False):
+    build_path = DEBUG_BUILD if debug else BUILD
+    if not (build_path / "build.ninja").exists():
+        configure(debug)
     ninja_args = ["ninja"]
     if target:
         ninja_args.append(target)
-    run(ninja_args, cwd=BUILD)
-    src = BUILD / "compile_commands.json"
+    run(ninja_args, cwd=build_path)
+    src = build_path / "compile_commands.json"
     dst = ROOT / "compile_commands.json"
     if src.exists():
         shutil.copy2(src, dst)
@@ -215,6 +222,7 @@ def main():
 
     commands = {
         "build": lambda: build(arg),
+        "build_debug": lambda: build(arg, debug=True),
         "run": lambda: run_target(arg or "runtime_sponza"),
         "editor": lambda: run_target("editor"),
         "lint": lint,
@@ -229,7 +237,7 @@ def main():
         if result is not None and result != 0:
             sys.exit(1)
     else:
-        print(f"Usage: {sys.argv[0]} {{build [target]|run [target]|editor|export <game>|lint|fmt|clean|configure}}")
+        print(f"Usage: {sys.argv[0]} {{build [target]|build_debug [target]|run [target]|editor|export <game>|lint|fmt|clean|configure}}")
         print("  targets: editor, runtime_sponza, runtime_cubes, runtime_chase, onora_core, shaders")
         sys.exit(1)
 
