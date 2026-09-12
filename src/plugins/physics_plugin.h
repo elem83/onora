@@ -1,4 +1,6 @@
 #pragma once
+#include <cstdlib>
+
 #include "core/components/all.h"
 #include "ecs/plugin.h"
 #include "ecs/resources.h"
@@ -7,8 +9,6 @@
 #include "physics/physics.h"
 
 #include <entt/entt.hpp>
-
-#include <cstdlib>
 
 class PhysicsPlugin : public Plugin {
    public:

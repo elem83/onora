@@ -1,9 +1,9 @@
 #include "physics.h"
 
 #include <cmath>
-#include <cstdlib>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -495,10 +495,11 @@ auto PhysicsWorld::debugCheckNaN(const char* stage) -> bool {
                   std::isfinite(q.GetX()) && std::isfinite(q.GetY()) && std::isfinite(q.GetZ()) &&
                   std::isfinite(q.GetW());
         if (!ok) {
-            std::println(stderr, "[phys-nan] stage={} body={} motion={} active={} pos=({},{},{}) vel=({},{},{}) quat=({},{},{},{})",
-                         stage, id.GetIndexAndSequenceNumber(), static_cast<int>(bi.GetMotionType(id)),
-                         bi.IsActive(id), p.GetX(), p.GetY(), p.GetZ(), v.GetX(), v.GetY(), v.GetZ(), q.GetX(), q.GetY(),
-                         q.GetZ(), q.GetW());
+            std::println(
+                stderr,
+                "[phys-nan] stage={} body={} motion={} active={} pos=({},{},{}) vel=({},{},{}) quat=({},{},{},{})",
+                stage, id.GetIndexAndSequenceNumber(), static_cast<int>(bi.GetMotionType(id)), bi.IsActive(id),
+                p.GetX(), p.GetY(), p.GetZ(), v.GetX(), v.GetY(), v.GetZ(), q.GetX(), q.GetY(), q.GetZ(), q.GetW());
             return false;
         }
     }
