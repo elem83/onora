@@ -1,6 +1,6 @@
 # Onora Engine
 
-[![lint](http://REMOVED:3000/element83/onora-engine/actions/workflows/lint.yaml/badge.svg?branch=main)](http://REMOVED:3000/element83/onora-engine/actions)
+[![lint](https://git.element83.org/element83/onora-engine/actions/workflows/lint.yaml/badge.svg?branch=main)](http://REMOVED:3000/element83/onora-engine/actions)
 
 (Not implemented yet. Just ideas)
 

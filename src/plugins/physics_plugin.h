@@ -1,6 +1,4 @@
 #pragma once
-#include <cstdlib>
-
 #include "core/components/all.h"
 #include "ecs/plugin.h"
 #include "ecs/resources.h"
@@ -141,13 +139,7 @@ class PhysicsPlugin : public Plugin {
                 return;
             }
             float step = dt ? dt->dt : 1.0f / 60.0f;
-            if (!(*physics)->debugCheckNaN("pre")) {
-                std::abort();
-            }
             (*physics)->update(step);
-            if (!(*physics)->debugCheckNaN("post")) {
-                std::abort();
-            }
             emitContactEvents(reg, **physics);
             for (auto [e, tr, pb, rb] :
                  reg.view<TransformComponent, PhysicsBodyComponent, RigidbodyComponent>().each()) {

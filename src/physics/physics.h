@@ -189,7 +189,6 @@ class PhysicsWorld {
     auto drainContacts() -> std::vector<RawContact> {
         return m_contactRecorder.takeContacts();
     }
-    auto debugCheckNaN(const char* stage) -> bool;
 
     [[nodiscard]] auto bodyCount() const -> size_t {
         return m_allBodies.size();

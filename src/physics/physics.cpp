@@ -1,9 +1,7 @@
 #include "physics.h"
 
-#include <cmath>
 #include <cstdarg>
 #include <cstdio>
-#include <cstdlib>
 
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -28,26 +26,6 @@ static auto joltTrace(const char* fmt, ...) -> void {
 static auto joltAssert(const char* expr, const char* msg, const char* file, uint32_t line) -> bool {
     std::println(stderr, "Jolt assert {}:{} {} {}", file, line, expr, msg ? msg : "");
     return true;
-}
-static auto physCheckWriter(const char* site, const glm::vec3& v) -> void {
-    static bool enabled = [] {
-        const char* e = std::getenv("ONORA_PHYS_NAN_CHECK");
-        return e != nullptr && e[0] == '1';
-    }();
-    if (enabled && (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))) {
-        std::println(stderr, "[phys-nan] writer={} vec=({},{},{})", site, v.x, v.y, v.z);
-        std::abort();
-    }
-}
-static auto physCheckWriter(const char* site, const glm::quat& q) -> void {
-    static bool enabled = [] {
-        const char* e = std::getenv("ONORA_PHYS_NAN_CHECK");
-        return e != nullptr && e[0] == '1';
-    }();
-    if (enabled && (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w))) {
-        std::println(stderr, "[phys-nan] writer={} quat=({},{},{},{})", site, q.x, q.y, q.z, q.w);
-        std::abort();
-    }
 }
 PhysicsWorld::PhysicsWorld() = default;
 PhysicsWorld::~PhysicsWorld() {
@@ -152,8 +130,6 @@ auto PhysicsWorld::createBodyInternal(JPH::Shape* shape, const glm::vec3& pos, c
                                       JPH::EMotionType motion, JPH::ObjectLayer layer, bool isSensor, float restitution,
                                       float friction, float mass, float linearDamping, float angularDamping,
                                       float gravityFactor, bool allowSleeping) -> JPH::BodyID {
-    physCheckWriter("createBody-pos", pos);
-    physCheckWriter("createBody-rot", rot);
     JPH::Quat jq(rot.x, rot.y, rot.z, rot.w);
     JPH::BodyCreationSettings bcs(shape, JPH::Vec3(pos.x, pos.y, pos.z), jq, motion, layer);
     bcs.mRestitution = restitution;
@@ -248,8 +224,6 @@ auto PhysicsWorld::setBodyTransform(JPH::BodyID id, const glm::vec3& pos, const 
     if (!m_system) {
         return;
     }
-    physCheckWriter("setBodyTransform-pos", pos);
-    physCheckWriter("setBodyTransform-rot", rot);
     auto& bi = m_system->GetBodyInterface();
     bi.SetPositionAndRotationWhenChanged(id, JPH::Vec3(pos.x, pos.y, pos.z), JPH::Quat(rot.x, rot.y, rot.z, rot.w),
                                          JPH::EActivation::Activate);
@@ -276,8 +250,6 @@ auto PhysicsWorld::moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm
     if (!m_system) {
         return;
     }
-    physCheckWriter("moveKinematic-pos", pos);
-    physCheckWriter("moveKinematic-rot", rot);
     JPH::Quat jq(rot.x, rot.y, rot.z, rot.w);
     m_system->GetBodyInterface().MoveKinematic(id, JPH::Vec3(pos.x, pos.y, pos.z), jq,
                                                glm::clamp(dt, 1.0f / 240.0f, 1.0f / 30.0f));
@@ -349,7 +321,6 @@ auto PhysicsWorld::setLinearVelocity(JPH::BodyID id, const glm::vec3& vel) -> vo
     if (!m_system) {
         return;
     }
-    physCheckWriter("setLinearVelocity", vel);
     m_system->GetBodyInterface().SetLinearVelocity(id, JPH::Vec3(vel.x, vel.y, vel.z));
 }
 auto PhysicsWorld::getLinearVelocity(JPH::BodyID id) const -> glm::vec3 {
@@ -551,37 +522,6 @@ auto PhysicsWorld::clearConstraints() -> void {
         m_system->RemoveConstraint(c);
     }
     m_constraints.clear();
-}
-auto PhysicsWorld::debugCheckNaN(const char* stage) -> bool {
-    static bool enabled = [] {
-        const char* e = std::getenv("ONORA_PHYS_NAN_CHECK");
-        return e != nullptr && e[0] == '1';
-    }();
-    if (!enabled || !m_system) {
-        return true;
-    }
-    auto& bi = m_system->GetBodyInterface();
-    for (auto id : m_allBodies) {
-        if (id.IsInvalid() || !bi.IsAdded(id)) {
-            continue;
-        }
-        JPH::Vec3 p = bi.GetCenterOfMassPosition(id);
-        JPH::Vec3 v = bi.GetLinearVelocity(id);
-        JPH::Quat q = bi.GetRotation(id);
-        bool ok = std::isfinite(p.GetX()) && std::isfinite(p.GetY()) && std::isfinite(p.GetZ()) &&
-                  std::isfinite(v.GetX()) && std::isfinite(v.GetY()) && std::isfinite(v.GetZ()) &&
-                  std::isfinite(q.GetX()) && std::isfinite(q.GetY()) && std::isfinite(q.GetZ()) &&
-                  std::isfinite(q.GetW());
-        if (!ok) {
-            std::println(
-                stderr,
-                "[phys-nan] stage={} body={} motion={} active={} pos=({},{},{}) vel=({},{},{}) quat=({},{},{},{})",
-                stage, id.GetIndexAndSequenceNumber(), static_cast<int>(bi.GetMotionType(id)), bi.IsActive(id),
-                p.GetX(), p.GetY(), p.GetZ(), v.GetX(), v.GetY(), v.GetZ(), q.GetX(), q.GetY(), q.GetZ(), q.GetW());
-            return false;
-        }
-    }
-    return true;
 }
 auto PhysicsWorld::removeBody(JPH::BodyID id) -> void {
     if (!m_system || id.IsInvalid()) {
