@@ -309,3 +309,9 @@ target_include_directories(runtime_cubes PRIVATE src ${CMAKE_SOURCE_DIR})
 add_executable(runtime_chase apps/runtime_chase/main.cpp games/cube_chase/plugin.cpp)
 target_link_libraries(runtime_chase PRIVATE onora_core)
 target_include_directories(runtime_chase PRIVATE src ${CMAKE_SOURCE_DIR})
+
+add_executable(scene_test apps/scene_test/main.cpp)
+target_link_libraries(scene_test PRIVATE onora_core)
+
+add_executable(events_test apps/events_test/main.cpp)
+target_link_libraries(events_test PRIVATE onora_core)

@@ -75,6 +75,9 @@ inline void cameraControlSystem(entt::registry& reg) {
     if (!input || !keys || !time || !mouse) {
         return;
     }
+    if (auto* paused = reg.ctx().find<SimPaused>(); paused != nullptr && paused->paused) {
+        return;
+    }
     float dt = (*time).dt;
     bool mouseCaptured = (*mouse).captured;
     auto view = reg.view<TransformComponent, CameraController, ActiveCameraTag>();
@@ -160,6 +163,9 @@ inline void cameraControlSystem(entt::registry& reg) {
 inline void cameraShakeSystem(entt::registry& reg) {
     auto* time = reg.ctx().find<Time>();
     if (!time) {
+        return;
+    }
+    if (auto* paused = reg.ctx().find<SimPaused>(); paused != nullptr && paused->paused) {
         return;
     }
     float dt = (*time).dt;

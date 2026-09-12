@@ -110,6 +110,7 @@ void spawnOne(entt::registry& reg, SceneManager& scene, Renderer& renderer, Phys
     auto bid = physics.createBox(rb.halfExtents, pos, tr.rotation, false, rb.restitution, rb.friction);
     pb.bodyId = bid.GetIndexAndSequenceNumber();
     pb.isValid = true;
+    physics.setBodyEntity(bid, e);
 }
 
 void destroyEnemy(entt::registry& reg, PhysicsWorld& physics, entt::entity e) {
@@ -577,6 +578,7 @@ void CubeChasePlugin::build(World& world, Schedule& schedule) {
                 auto nb = phy.createBox(rb.halfExtents, np, tr.rotation, false, 0.32f, 0.22f);
                 npb.bodyId = nb.GetIndexAndSequenceNumber();
                 npb.isValid = true;
+                phy.setBodyEntity(nb, ne);
                 s.enemiesAlive++;
                 if (s.health <= 0) {
                     s.health = 0;

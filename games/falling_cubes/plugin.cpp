@@ -105,6 +105,7 @@ void spawnCubes(entt::registry& reg, SceneManager& scene, Renderer& renderer, Ph
         auto bid = physics.createBox(rb.halfExtents, pos, rot, false, rb.restitution, rb.friction);
         pb.bodyId = bid.GetIndexAndSequenceNumber();
         pb.isValid = true;
+        physics.setBodyEntity(bid, e);
     }
 }
 

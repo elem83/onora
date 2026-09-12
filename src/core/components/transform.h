@@ -25,6 +25,10 @@ struct HierarchyComponent {
     std::vector<entt::entity> children;
 };
 struct SceneOwnedTag {};
+struct DontDestroyOnLoadTag {};
+struct IdComponent {
+    uint64_t id{0};
+};
 struct TagComponent {
     std::string tag;
 };

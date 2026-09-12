@@ -29,6 +29,26 @@ static auto joltAssert(const char* expr, const char* msg, const char* file, uint
     std::println(stderr, "Jolt assert {}:{} {} {}", file, line, expr, msg ? msg : "");
     return true;
 }
+static auto physCheckWriter(const char* site, const glm::vec3& v) -> void {
+    static bool enabled = [] {
+        const char* e = std::getenv("ONORA_PHYS_NAN_CHECK");
+        return e != nullptr && e[0] == '1';
+    }();
+    if (enabled && (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))) {
+        std::println(stderr, "[phys-nan] writer={} vec=({},{},{})", site, v.x, v.y, v.z);
+        std::abort();
+    }
+}
+static auto physCheckWriter(const char* site, const glm::quat& q) -> void {
+    static bool enabled = [] {
+        const char* e = std::getenv("ONORA_PHYS_NAN_CHECK");
+        return e != nullptr && e[0] == '1';
+    }();
+    if (enabled && (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w))) {
+        std::println(stderr, "[phys-nan] writer={} quat=({},{},{},{})", site, q.x, q.y, q.z, q.w);
+        std::abort();
+    }
+}
 PhysicsWorld::PhysicsWorld() = default;
 PhysicsWorld::~PhysicsWorld() {
     shutdown();
@@ -52,6 +72,7 @@ auto PhysicsWorld::init() -> bool {
                                                              std::thread::hardware_concurrency() - 1);
     m_system = std::make_unique<JPH::PhysicsSystem>();
     m_system->Init(20000, 0, 65536, 20480, m_broadPhaseInterface, m_objectVsBroadPhaseFilter, m_objectLayerPairFilter);
+    m_system->SetContactListener(&m_contactRecorder);
     m_system->SetGravity(JPH::Vec3(0, -9.81f, 0));
     m_inited = true;
     std::println("PhysicsWorld: init ok");
@@ -71,6 +92,55 @@ auto PhysicsWorld::shutdown() -> void {
     JPH::Factory::sInstance = nullptr;
     m_inited = false;
 }
+auto ContactRecorder::record(RawContact::Kind kind, const JPH::Body& inBody1, const JPH::Body& inBody2,
+                             const JPH::ContactManifold& inManifold) -> void {
+    RawContact contact;
+    contact.kind = kind;
+    contact.bodyA = inBody1.GetID();
+    contact.bodyB = inBody2.GetID();
+    contact.sensor = inBody1.IsSensor() || inBody2.IsSensor();
+    const auto& n = inManifold.mWorldSpaceNormal;
+    contact.normal = glm::vec3(n.GetX(), n.GetY(), n.GetZ());
+    if (!inManifold.mRelativeContactPointsOn1.empty()) {
+        const auto p = inManifold.GetWorldSpaceContactPointOn2(0);
+        contact.point =
+            glm::vec3(static_cast<float>(p.GetX()), static_cast<float>(p.GetY()), static_cast<float>(p.GetZ()));
+    } else {
+        const auto p = inBody1.GetPosition();
+        contact.point =
+            glm::vec3(static_cast<float>(p.GetX()), static_cast<float>(p.GetY()), static_cast<float>(p.GetZ()));
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_pending.push_back(contact);
+}
+
+void ContactRecorder::OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) {
+    RawContact contact;
+    contact.kind = RawContact::Kind::Removed;
+    contact.bodyA = inSubShapePair.GetBody1ID();
+    contact.bodyB = inSubShapePair.GetBody2ID();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_pending.push_back(contact);
+}
+
+auto PhysicsWorld::setBodyEntity(JPH::BodyID id, entt::entity e) -> void {
+    if (!m_system || id.IsInvalid()) {
+        return;
+    }
+    m_system->GetBodyInterface().SetUserData(id, static_cast<uint64_t>(static_cast<uint32_t>(e)) + 1u);
+}
+
+auto PhysicsWorld::getBodyEntity(JPH::BodyID id) const -> entt::entity {
+    if (!m_system || id.IsInvalid()) {
+        return entt::null;
+    }
+    uint64_t userData = m_system->GetBodyInterface().GetUserData(id);
+    if (userData == 0) {
+        return entt::null;
+    }
+    return static_cast<entt::entity>(static_cast<uint32_t>(userData - 1u));
+}
+
 auto PhysicsWorld::update(float dt) -> void {
     if (!m_system) {
         return;
@@ -82,6 +152,8 @@ auto PhysicsWorld::createBodyInternal(JPH::Shape* shape, const glm::vec3& pos, c
                                       JPH::EMotionType motion, JPH::ObjectLayer layer, bool isSensor, float restitution,
                                       float friction, float mass, float linearDamping, float angularDamping,
                                       float gravityFactor, bool allowSleeping) -> JPH::BodyID {
+    physCheckWriter("createBody-pos", pos);
+    physCheckWriter("createBody-rot", rot);
     JPH::Quat jq(rot.x, rot.y, rot.z, rot.w);
     JPH::BodyCreationSettings bcs(shape, JPH::Vec3(pos.x, pos.y, pos.z), jq, motion, layer);
     bcs.mRestitution = restitution;
@@ -176,6 +248,8 @@ auto PhysicsWorld::setBodyTransform(JPH::BodyID id, const glm::vec3& pos, const 
     if (!m_system) {
         return;
     }
+    physCheckWriter("setBodyTransform-pos", pos);
+    physCheckWriter("setBodyTransform-rot", rot);
     auto& bi = m_system->GetBodyInterface();
     bi.SetPositionAndRotationWhenChanged(id, JPH::Vec3(pos.x, pos.y, pos.z), JPH::Quat(rot.x, rot.y, rot.z, rot.w),
                                          JPH::EActivation::Activate);
@@ -185,6 +259,7 @@ auto PhysicsWorld::clearBodies() -> void {
     if (!m_inited || !m_system) {
         return;
     }
+    m_contactRecorder.clearContacts();
     auto& bi = m_system->GetBodyInterface();
     for (auto id : m_allBodies) {
         if (id.IsInvalid()) {
@@ -201,6 +276,8 @@ auto PhysicsWorld::moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm
     if (!m_system) {
         return;
     }
+    physCheckWriter("moveKinematic-pos", pos);
+    physCheckWriter("moveKinematic-rot", rot);
     JPH::Quat jq(rot.x, rot.y, rot.z, rot.w);
     m_system->GetBodyInterface().MoveKinematic(id, JPH::Vec3(pos.x, pos.y, pos.z), jq,
                                                glm::clamp(dt, 1.0f / 240.0f, 1.0f / 30.0f));
@@ -272,6 +349,7 @@ auto PhysicsWorld::setLinearVelocity(JPH::BodyID id, const glm::vec3& vel) -> vo
     if (!m_system) {
         return;
     }
+    physCheckWriter("setLinearVelocity", vel);
     m_system->GetBodyInterface().SetLinearVelocity(id, JPH::Vec3(vel.x, vel.y, vel.z));
 }
 auto PhysicsWorld::getLinearVelocity(JPH::BodyID id) const -> glm::vec3 {

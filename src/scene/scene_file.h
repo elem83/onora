@@ -56,6 +56,7 @@ struct RigidbodyDesc {
 struct JointDesc {
     std::string type = "fixed";
     std::optional<std::string> connected;
+    std::optional<uint64_t> connectedId;
     std::optional<std::array<float, 3>> point1;
     std::optional<std::array<float, 3>> point2;
     std::optional<std::array<float, 3>> axis1;
@@ -79,7 +80,15 @@ struct CameraDesc {
     std::optional<std::string> mode;
 };
 
+struct PortalDesc {
+    std::string targetScene;
+    std::optional<std::string> targetSpawn;
+    std::optional<bool> makeActive;
+    std::optional<bool> additive;
+};
+
 struct EntityDesc {
+    std::optional<uint64_t> id;
     std::optional<std::string> name;
     std::optional<TransformDesc> transform;
     std::optional<MeshDesc> mesh;
@@ -87,6 +96,7 @@ struct EntityDesc {
     std::optional<RigidbodyDesc> rigidbody;
     std::optional<JointDesc> joint;
     std::optional<CameraDesc> camera;
+    std::optional<PortalDesc> portal;
     std::optional<std::string> tag;
     std::vector<EntityDesc> children;
 };
@@ -145,9 +155,10 @@ template <>
 struct glz::meta<JointDesc> {
     using T = JointDesc;
     static constexpr auto value =  // NOLINT(readability-identifier-naming)
-        glz::object("type", &T::type, "connected", &T::connected, "point1", &T::point1, "point2", &T::point2, "axis1",
-                    &T::axis1, "axis2", &T::axis2, "limitsMin", &T::limitsMin, "limitsMax", &T::limitsMax,
-                    "distanceMin", &T::distanceMin, "distanceMax", &T::distanceMax, "enableLimits", &T::enableLimits);
+        glz::object("type", &T::type, "connected", &T::connected, "connectedId", &T::connectedId, "point1", &T::point1,
+                    "point2", &T::point2, "axis1", &T::axis1, "axis2", &T::axis2, "limitsMin", &T::limitsMin,
+                    "limitsMax", &T::limitsMax, "distanceMin", &T::distanceMin, "distanceMax", &T::distanceMax,
+                    "enableLimits", &T::enableLimits);
 };
 template <>
 struct glz::meta<CameraDesc> {
@@ -158,11 +169,19 @@ struct glz::meta<CameraDesc> {
                     &T::mode);
 };
 template <>
+struct glz::meta<PortalDesc> {
+    using T = PortalDesc;
+    static constexpr auto value =  // NOLINT(readability-identifier-naming)
+        glz::object("targetScene", &T::targetScene, "targetSpawn", &T::targetSpawn, "makeActive", &T::makeActive,
+                    "additive", &T::additive);
+};
+template <>
 struct glz::meta<EntityDesc> {
     using T = EntityDesc;
     static constexpr auto value =  // NOLINT(readability-identifier-naming)
-        glz::object("name", &T::name, "transform", &T::transform, "mesh", &T::mesh, "light", &T::light, "rigidbody",
-                    &T::rigidbody, "joint", &T::joint, "camera", &T::camera, "tag", &T::tag, "children", &T::children);
+        glz::object("id", &T::id, "name", &T::name, "transform", &T::transform, "mesh", &T::mesh, "light", &T::light,
+                    "rigidbody", &T::rigidbody, "joint", &T::joint, "camera", &T::camera, "portal", &T::portal, "tag",
+                    &T::tag, "children", &T::children);
 };
 template <>
 struct glz::meta<EnvironmentDesc> {

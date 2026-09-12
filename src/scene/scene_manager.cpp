@@ -1,16 +1,21 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "scene_manager.h"
 
+#include "core/engine_cfg.h"
 #include "ecs/transform_system.h"
+#include "physics/physics.h"
 #include "resources/gltf_loader.h"
 #include "resources/primitive_mesh.h"
 
 #include <filesystem>
+#include <functional>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 #include <print>
+#include <random>
+#include <unordered_map>
 
 namespace {
 auto toVec3(const std::array<float, 3>& a) -> glm::vec3 {
@@ -22,6 +27,53 @@ auto toVec4(const std::array<float, 4>& a) -> glm::vec4 {
 auto toQuat(const std::array<float, 4>& a) -> glm::quat {
     return {a[3], a[0], a[1], a[2]};
 }
+auto fromVec3(glm::vec3 v) -> std::array<float, 3> {
+    return {v.x, v.y, v.z};
+}
+auto fromQuatXyzw(glm::quat q) -> std::array<float, 4> {
+    return {q.x, q.y, q.z, q.w};
+}
+auto rigidbodyShapeToString(RigidbodyComponent::Shape s) -> std::string {
+    switch (s) {
+        case RigidbodyComponent::Shape::SPHERE:
+            return "sphere";
+        case RigidbodyComponent::Shape::CAPSULE:
+            return "capsule";
+        case RigidbodyComponent::Shape::CYLINDER:
+            return "cylinder";
+        case RigidbodyComponent::Shape::BOX:
+        default:
+            return "box";
+    }
+}
+auto jointTypeToString(PhysicsConstraintComponent::Type t) -> std::string {
+    switch (t) {
+        case PhysicsConstraintComponent::Type::POINT:
+            return "point";
+        case PhysicsConstraintComponent::Type::HINGE:
+            return "hinge";
+        case PhysicsConstraintComponent::Type::DISTANCE:
+            return "distance";
+        case PhysicsConstraintComponent::Type::SLIDER:
+            return "slider";
+        case PhysicsConstraintComponent::Type::CONE:
+            return "cone";
+        case PhysicsConstraintComponent::Type::FIXED:
+        default:
+            return "fixed";
+    }
+}
+auto cameraModeToString(CameraController::Mode m) -> std::string {
+    switch (m) {
+        case CameraController::Mode::ORBIT:
+            return "orbit";
+        case CameraController::Mode::FIXED:
+            return "fixed";
+        case CameraController::Mode::FPS:
+        default:
+            return "fps";
+    }
+}
 }  // namespace
 
 SceneManager::SceneManager() {
@@ -32,7 +84,199 @@ SceneManager::~SceneManager() {
     disableHotReload();
 }
 
+auto SceneManager::generateId() -> uint64_t {
+    thread_local std::mt19937_64 rng{std::random_device{}()};
+    for (int i = 0; i < 64; i++) {
+        uint64_t id = rng();
+        if (id == 0) {
+            continue;
+        }
+        if (findById(id) == entt::null) {
+            return id;
+        }
+    }
+    uint64_t fallback = ++m_lastIssuedId;
+    if (fallback == 0) {
+        fallback = ++m_lastIssuedId;
+    }
+    return fallback;
+}
+
+auto SceneManager::findById(uint64_t id) const -> entt::entity {
+    auto view = registry().view<IdComponent>();
+    for (auto e : view) {
+        if (view.get<IdComponent>(e).id == id) {
+            return e;
+        }
+    }
+    return entt::null;
+}
+
+auto SceneManager::findByName(const std::string& name) const -> entt::entity {
+    auto view = registry().view<NameComponent>();
+    for (auto e : view) {
+        if (view.get<NameComponent>(e).name == name) {
+            return e;
+        }
+    }
+    return entt::null;
+}
+
+auto SceneManager::findByTag(const std::string& tag) const -> entt::entity {
+    auto view = registry().view<TagComponent>();
+    for (auto e : view) {
+        if (view.get<TagComponent>(e).tag == tag) {
+            return e;
+        }
+    }
+    return entt::null;
+}
+
+auto SceneManager::findAllByTag(const std::string& tag) const -> std::vector<entt::entity> {
+    std::vector<entt::entity> out;
+    auto view = registry().view<TagComponent>();
+    for (auto e : view) {
+        if (view.get<TagComponent>(e).tag == tag) {
+            out.push_back(e);
+        }
+    }
+    return out;
+}
+
+auto SceneManager::getId(entt::entity e) const -> std::optional<uint64_t> {
+    if (!registry().valid(e) || !registry().all_of<IdComponent>(e)) {
+        return std::nullopt;
+    }
+    return registry().get<IdComponent>(e).id;
+}
+
+auto SceneManager::resolvePendingJoints() -> void {
+    for (auto& pending : m_pendingJoints) {
+        if (!registry().valid(pending.e) || !registry().all_of<PhysicsConstraintComponent>(pending.e)) {
+            continue;
+        }
+        entt::entity target = entt::null;
+        if (pending.id) {
+            target = findById(*pending.id);
+        }
+        if (target == entt::null && pending.name) {
+            target = findByName(*pending.name);
+        }
+        if (target != entt::null) {
+            registry().get<PhysicsConstraintComponent>(pending.e).connected = target;
+        } else if (pending.id || pending.name) {
+            std::println(stderr, "SceneManager: joint target not found for entity, leaving unconnected");
+        }
+    }
+    m_pendingJoints.clear();
+}
+
+auto SceneManager::destroyEntity(entt::entity e, PhysicsWorld* physics) -> void {
+    if (!registry().valid(e)) {
+        return;
+    }
+    if (physics == nullptr) {
+        if (auto* pp = registry().ctx().find<PhysicsWorld*>(); pp != nullptr && *pp != nullptr) {
+            physics = *pp;
+        }
+    }
+    if (physics != nullptr) {
+        if (registry().all_of<PhysicsBodyComponent>(e)) {
+            auto& pb = registry().get<PhysicsBodyComponent>(e);
+            if (pb.isValid) {
+                physics->removeBody(JPH::BodyID(pb.bodyId));
+                pb.isValid = false;
+            }
+        }
+        if (registry().all_of<PhysicsConstraintHandle>(e)) {
+            auto& handle = registry().get<PhysicsConstraintHandle>(e);
+            if (handle.isValid) {
+                physics->removeConstraint(ConstraintHandle{handle.id});
+                handle.isValid = false;
+            }
+        }
+        for (auto other : registry().view<PhysicsConstraintComponent, PhysicsConstraintHandle>()) {
+            if (other == e) {
+                continue;
+            }
+            auto& cc = registry().get<PhysicsConstraintComponent>(other);
+            if (cc.connected == e) {
+                auto& handle = registry().get<PhysicsConstraintHandle>(other);
+                if (handle.isValid) {
+                    physics->removeConstraint(ConstraintHandle{handle.id});
+                    handle.isValid = false;
+                }
+                cc.connected = entt::null;
+            }
+        }
+    }
+    if (registry().all_of<TransformComponent>(e)) {
+        auto parent = registry().get<TransformComponent>(e).parent;
+        if (parent != entt::null && registry().valid(parent) && registry().all_of<HierarchyComponent>(parent)) {
+            auto& siblings = registry().get<HierarchyComponent>(parent).children;
+            std::erase(siblings, e);
+        }
+    }
+    if (registry().all_of<HierarchyComponent>(e)) {
+        for (auto child : registry().get<HierarchyComponent>(e).children) {
+            if (!registry().valid(child)) {
+                continue;
+            }
+            if (registry().all_of<TransformComponent>(child)) {
+                registry().get<TransformComponent>(child).parent = entt::null;
+            }
+            if (registry().all_of<HierarchyComponent>(child)) {
+                registry().get<HierarchyComponent>(child).parent = entt::null;
+            }
+        }
+    }
+    registry().destroy(e);
+}
+
+auto SceneManager::pruneDeadHierarchyLinks() -> void {
+    for (auto e : registry().view<HierarchyComponent>()) {
+        auto& children = registry().get<HierarchyComponent>(e).children;
+        std::erase_if(children, [this](entt::entity c) { return !registry().valid(c); });
+    }
+}
+
+auto SceneManager::invalidatePhysicsHandles() -> void {
+    for (auto e : registry().view<PhysicsBodyComponent>()) {
+        auto& pb = registry().get<PhysicsBodyComponent>(e);
+        pb.isValid = false;
+        pb.bodyId = 0xFFFFFFFFu;
+    }
+    for (auto e : registry().view<PhysicsConstraintHandle>()) {
+        auto& handle = registry().get<PhysicsConstraintHandle>(e);
+        handle.isValid = false;
+        handle.id = 0xFFFFFFFFu;
+    }
+}
+
 auto SceneManager::clear(BufferManager& bufferManager) -> void {
+    PhysicsWorld* physics = nullptr;
+    if (auto* pp = registry().ctx().find<PhysicsWorld*>(); pp != nullptr) {
+        physics = *pp;
+    }
+    clear(physics, bufferManager, true);
+}
+
+auto SceneManager::clear(PhysicsWorld& physics, BufferManager& bufferManager) -> void {
+    clear(&physics, bufferManager, true);
+}
+
+auto SceneManager::clear(PhysicsWorld* physics, BufferManager& bufferManager, bool preservePersistent) -> void {
+    std::vector<entt::entity> owned;
+    for (auto e : registry().view<SceneOwnedTag>()) {
+        if (preservePersistent && registry().all_of<DontDestroyOnLoadTag>(e)) {
+            continue;
+        }
+        owned.push_back(e);
+    }
+    for (auto e : owned) {
+        destroyEntity(e, physics);
+    }
+    pruneDeadHierarchyLinks();
     for (auto& mesh : m_meshes) {
         for (auto& prim : mesh.primitives) {
             bufferManager.destroyBuffer(prim.vertexBuffer);
@@ -40,15 +284,65 @@ auto SceneManager::clear(BufferManager& bufferManager) -> void {
         }
     }
     m_meshes.clear();
+    m_meshOwners.clear();
+    m_freeMeshes.clear();
     m_renderObjects.clear();
+    m_pendingJoints.clear();
+    if (preservePersistent) {
+        for (auto e : registry().view<MeshRendererComponent>()) {
+            auto& mrc = registry().get<MeshRendererComponent>(e);
+            mrc.meshIndex = -1;
+        }
+        for (auto e : registry().view<DontDestroyOnLoadTag>()) {
+            if (registry().all_of<BelongsToScene>(e)) {
+                registry().get<BelongsToScene>(e).scene = INVALID_SCENE;
+            }
+        }
+    }
+    m_scenes.clear();
+    m_activeScene = INVALID_SCENE;
+    if (auto* active = registry().ctx().find<ActiveScene>(); active != nullptr) {
+        active->handle = INVALID_SCENE;
+    }
+    m_loadedPath.clear();
+    m_hasEnvironment = false;
+}
+
+auto SceneManager::clearAll(BufferManager& bufferManager) -> void {
+    PhysicsWorld* physics = nullptr;
+    if (auto* pp = registry().ctx().find<PhysicsWorld*>(); pp != nullptr) {
+        physics = *pp;
+    }
+    clearAll(physics, bufferManager);
+}
+
+auto SceneManager::clearAll(PhysicsWorld* physics, BufferManager& bufferManager) -> void {
+    if (physics != nullptr) {
+        physics->clearConstraints();
+        physics->clearBodies();
+        invalidatePhysicsHandles();
+    }
+    for (auto& mesh : m_meshes) {
+        for (auto& prim : mesh.primitives) {
+            bufferManager.destroyBuffer(prim.vertexBuffer);
+            bufferManager.destroyBuffer(prim.indexBuffer);
+        }
+    }
+    m_meshes.clear();
+    m_meshOwners.clear();
+    m_freeMeshes.clear();
+    m_renderObjects.clear();
+    m_pendingJoints.clear();
     registry().clear();
+    m_scenes.clear();
+    m_activeScene = INVALID_SCENE;
     m_loadedPath.clear();
     m_hasEnvironment = false;
 }
 
 auto SceneManager::destroy(BufferManager& bufferManager) -> void {
     disableHotReload();
-    clear(bufferManager);
+    clearAll(bufferManager);
 }
 
 auto SceneManager::applyTransformDesc(entt::entity e, const TransformDesc& td) -> void {
@@ -170,16 +464,33 @@ auto SceneManager::createPrimitiveMesh(const MeshDesc& md, BufferManager& buffer
     }
     primData.hasBounds = true;
     data.primitives.push_back(primData);
-    int outIdx = static_cast<int>(m_meshes.size());
-    m_meshes.push_back(std::move(data));
+    int outIdx = static_cast<int>(allocMeshSlot());
+    m_meshes[outIdx] = std::move(data);
     return outIdx;
 }
 
+auto SceneManager::allocMeshSlot() -> uint32_t {
+    if (!m_freeMeshes.empty()) {
+        uint32_t idx = m_freeMeshes.back();
+        m_freeMeshes.pop_back();
+        m_meshes[idx].primitives.clear();
+        if (idx < m_meshOwners.size()) {
+            m_meshOwners[idx] = INVALID_SCENE;
+        }
+        return idx;
+    }
+    uint32_t idx = static_cast<uint32_t>(m_meshes.size());
+    m_meshes.emplace_back();
+    m_meshOwners.push_back(INVALID_SCENE);
+    return idx;
+}
+
 auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity parent, BufferManager& bufferManager,
-                                         TextureManager& texManager, MaterialManager& matManager, VkCommandBuffer cmd)
-    -> entt::entity {
+                                         TextureManager& texManager, MaterialManager& matManager, VkCommandBuffer cmd,
+                                         SceneHandle scene) -> entt::entity {
     entt::entity e = registry().create();
     registry().emplace<SceneOwnedTag>(e);
+    registry().emplace<BelongsToScene>(e, scene);
     auto& tr = registry().emplace<TransformComponent>(e);
     tr.parent = parent;
     if (parent != entt::null) {
@@ -191,6 +502,11 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         registry().get<HierarchyComponent>(e).parent = parent;
     } else {
         registry().emplace<HierarchyComponent>(e);
+    }
+    if (desc.id && *desc.id != 0 && findById(*desc.id) == entt::null) {
+        registry().emplace<IdComponent>(e, *desc.id);
+    } else {
+        registry().emplace<IdComponent>(e, generateId());
     }
     if (desc.name) {
         registry().emplace<NameComponent>(e, *desc.name);
@@ -374,31 +690,41 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         if (jd.enableLimits) {
             cc.enableLimits = *jd.enableLimits;
         }
-        if (jd.connected) {
-            for (auto en : registry().view<NameComponent>()) {
-                if (registry().get<NameComponent>(en).name == *jd.connected) {
-                    cc.connected = en;
-                    break;
-                }
-            }
-        }
         registry().emplace<PhysicsConstraintComponent>(e, cc);
         registry().emplace<PhysicsConstraintHandle>(e);
+        m_pendingJoints.push_back(PendingJoint{.e = e, .id = jd.connectedId, .name = jd.connected});
+    }
+    if (desc.portal) {
+        PortalComponent pc;
+        pc.targetScene = desc.portal->targetScene;
+        pc.targetSpawn = desc.portal->targetSpawn.value_or("");
+        pc.makeActive = desc.portal->makeActive.value_or(true);
+        pc.additive = desc.portal->additive.value_or(false);
+        registry().emplace<PortalComponent>(e, pc);
     }
     if (desc.mesh) {
         int meshIdx = -1;
         if (desc.mesh->model) {
             auto gltf = GltfLoader::load(*desc.mesh->model, bufferManager, texManager, matManager, cmd);
             if (gltf) {
-                auto baseMesh = static_cast<uint32_t>(m_meshes.size());
+                registry().emplace<MeshModelRef>(e, *desc.mesh->model);
+                std::vector<int> meshSlots;
+                meshSlots.reserve(gltf->meshes.size());
                 for (auto& md : gltf->meshes) {
-                    m_meshes.push_back(std::move(md));
+                    uint32_t slot = allocMeshSlot();
+                    m_meshes[slot] = std::move(md);
+                    if (slot < m_meshOwners.size()) {
+                        m_meshOwners[slot] = scene;
+                    }
+                    meshSlots.push_back(static_cast<int>(slot));
                 }
                 std::vector<entt::entity> gltfEntities;
                 gltfEntities.assign(gltf->nodes.size(), entt::null);
                 for (size_t i = 0; i < gltf->nodes.size(); i++) {
                     entt::entity ge = registry().create();
                     registry().emplace<SceneOwnedTag>(ge);
+                    registry().emplace<BelongsToScene>(ge, scene);
+                    registry().emplace<IdComponent>(ge, generateId());
                     auto& gtr = registry().emplace<TransformComponent>(ge);
                     glm::vec3 s;
                     glm::quat q;
@@ -413,8 +739,9 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
                                                       gltf->nodes[i].name.empty() ? "gltf_node" : gltf->nodes[i].name);
                     registry().emplace<HierarchyComponent>(ge);
                     gltfEntities[i] = ge;
-                    if (gltf->nodes[i].meshIndex >= 0) {
-                        int actualMesh = static_cast<int>(baseMesh + gltf->nodes[i].meshIndex);
+                    if (gltf->nodes[i].meshIndex >= 0 &&
+                        static_cast<size_t>(gltf->nodes[i].meshIndex) < meshSlots.size()) {
+                        int actualMesh = meshSlots[static_cast<size_t>(gltf->nodes[i].meshIndex)];
                         const auto& md2 = m_meshes[actualMesh];
                         for (auto& prim : md2.primitives) {
                             MeshRendererComponent mrc;
@@ -446,6 +773,22 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
             }
         } else if (desc.mesh->primitive) {
             meshIdx = createPrimitiveMesh(*desc.mesh, bufferManager, matManager, texManager, cmd);
+            if (meshIdx >= 0) {
+                if (static_cast<size_t>(meshIdx) < m_meshOwners.size()) {
+                    m_meshOwners[static_cast<size_t>(meshIdx)] = scene;
+                }
+                MeshPrimitiveRef ref;
+                ref.primitive = *desc.mesh->primitive;
+                if (desc.mesh->halfExtents) {
+                    ref.halfExtents = toVec3(*desc.mesh->halfExtents);
+                }
+                if (desc.mesh->halfExtents2) {
+                    ref.halfExtents2 = {(*desc.mesh->halfExtents2)[0], (*desc.mesh->halfExtents2)[1]};
+                } else {
+                    ref.halfExtents2 = {ref.halfExtents.x, ref.halfExtents.z};
+                }
+                registry().emplace<MeshPrimitiveRef>(e, ref);
+            }
         }
         if (meshIdx >= 0) {
             const auto& md2 = m_meshes[meshIdx];
@@ -460,6 +803,20 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
             registry().emplace<MeshRendererComponent>(e, mrc);
         } else if (meshIdx == -1 && desc.mesh->primitive) {
             int idx2 = createPrimitiveMesh(*desc.mesh, bufferManager, matManager, texManager, cmd);
+            if (idx2 >= 0 && static_cast<size_t>(idx2) < m_meshOwners.size()) {
+                m_meshOwners[static_cast<size_t>(idx2)] = scene;
+            }
+            MeshPrimitiveRef ref;
+            ref.primitive = *desc.mesh->primitive;
+            if (desc.mesh->halfExtents) {
+                ref.halfExtents = toVec3(*desc.mesh->halfExtents);
+            }
+            if (desc.mesh->halfExtents2) {
+                ref.halfExtents2 = {(*desc.mesh->halfExtents2)[0], (*desc.mesh->halfExtents2)[1]};
+            } else {
+                ref.halfExtents2 = {ref.halfExtents.x, ref.halfExtents.z};
+            }
+            registry().emplace<MeshPrimitiveRef>(e, ref);
             const auto& md2 = m_meshes[idx2];
             MeshRendererComponent mrc;
             mrc.meshIndex = idx2;
@@ -473,7 +830,7 @@ auto SceneManager::createEntityRecursive(const EntityDesc& desc, entt::entity pa
         }
     }
     for (auto& child : desc.children) {
-        createEntityRecursive(child, e, bufferManager, texManager, matManager, cmd);
+        createEntityRecursive(child, e, bufferManager, texManager, matManager, cmd, scene);
     }
     return e;
 }
@@ -486,25 +843,249 @@ auto SceneManager::load(const std::string& path, BufferManager& bufferManager, T
         std::println(stderr, "SceneManager: load failed {}: {}", path, err);
         return false;
     }
-    clear(bufferManager);
-    m_loadedPath = path;
-    if (file.environment) {
-        m_environment = *file.environment;
-        m_hasEnvironment = true;
+    return loadFromData(file, path, bufferManager, texManager, matManager, cmd);
+}
+
+auto SceneManager::loadFromData(const SceneFile& file, const std::string& path, BufferManager& bufferManager,
+                                TextureManager& texManager, MaterialManager& matManager, VkCommandBuffer cmd) -> bool {
+    return loadFromDataImpl(file, path, bufferManager, texManager, matManager, cmd, false, true, true) != INVALID_SCENE;
+}
+
+auto SceneManager::loadFromDataImpl(const SceneFile& file, const std::string& path, BufferManager& bufferManager,
+                                    TextureManager& texManager, MaterialManager& matManager, VkCommandBuffer cmd,
+                                    bool additive, bool makeActive, bool simulate) -> SceneHandle {
+    if (!additive) {
+        clear(bufferManager);
     }
-    (void)file.gravity;
+    SceneHandle handle = m_nextHandle++;
+    if (handle == INVALID_SCENE) {
+        handle = m_nextHandle++;
+    }
     for (auto& ent : file.entities) {
-        createEntityRecursive(ent, entt::null, bufferManager, texManager, matManager, cmd);
+        createEntityRecursive(ent, entt::null, bufferManager, texManager, matManager, cmd, handle);
     }
+    resolvePendingJoints();
     updateWorldTransforms();
     buildRenderObjects(&matManager);
+    SceneInfo info;
+    info.handle = handle;
+    info.path = path;
+    info.name = file.name.empty() ? std::filesystem::path(path).stem().string() : file.name;
+    info.loaded = true;
+    info.simulate = simulate;
+    if (file.environment) {
+        info.environment = *file.environment;
+        info.hasEnvironment = true;
+    }
+    info.gravity = file.gravity;
+    size_t owned = 0;
+    for (auto owner : m_meshOwners) {
+        if (owner == handle) {
+            owned++;
+        }
+    }
+    info.meshCount = owned;
+    m_scenes.push_back(info);
+    if (makeActive || m_activeScene == INVALID_SCENE) {
+        setActiveScene(handle);
+    }
     try {
         m_lastWriteTime = std::filesystem::last_write_time(path);
     } catch (...) {  // NOLINT(bugprone-empty-catch)
     }
-    std::println("SceneManager: loaded {} ({} entities, {} meshes)", path, registry().storage<entt::entity>().size(),
-                 m_meshes.size());
+    std::println("SceneManager: loaded {} as scene {} ({} entities, {} meshes)", path, handle,
+                 registry().storage<entt::entity>().size(), m_meshes.size());
+    return handle;
+}
+
+auto SceneManager::loadAdditive(const std::string& path, BufferManager& bufferManager, TextureManager& texManager,
+                                MaterialManager& matManager, VkCommandBuffer cmd, bool makeActive, bool simulate)
+    -> SceneHandle {
+    SceneFile file;
+    std::string err;
+    if (!loadSceneFile(path, file, err)) {
+        std::println(stderr, "SceneManager: loadAdditive failed {}: {}", path, err);
+        return INVALID_SCENE;
+    }
+    return loadFromDataImpl(file, path, bufferManager, texManager, matManager, cmd, true, makeActive, simulate);
+}
+
+auto SceneManager::unloadScene(SceneHandle handle, PhysicsWorld* physics, BufferManager& bufferManager) -> bool {
+    auto it = std::ranges::find_if(m_scenes, [handle](const SceneInfo& s) { return s.handle == handle; });
+    if (it == m_scenes.end()) {
+        std::println(stderr, "SceneManager: unloadScene unknown handle {}", handle);
+        return false;
+    }
+    std::vector<entt::entity> owned;
+    for (auto e : registry().view<BelongsToScene>()) {
+        if (registry().get<BelongsToScene>(e).scene != handle) {
+            continue;
+        }
+        if (registry().all_of<DontDestroyOnLoadTag>(e)) {
+            registry().get<BelongsToScene>(e).scene = INVALID_SCENE;
+            continue;
+        }
+        owned.push_back(e);
+    }
+    for (auto e : owned) {
+        destroyEntity(e, physics);
+    }
+    pruneDeadHierarchyLinks();
+    std::vector<uint32_t> freed;
+    for (uint32_t i = 0; i < static_cast<uint32_t>(m_meshOwners.size()); i++) {
+        if (m_meshOwners[i] != handle) {
+            continue;
+        }
+        bool referenced = false;
+        for (auto e : registry().view<MeshRendererComponent>()) {
+            if (registry().get<MeshRendererComponent>(e).meshIndex == static_cast<int>(i)) {
+                referenced = true;
+                break;
+            }
+        }
+        if (referenced) {
+            std::println("SceneManager: keeping mesh {} of unloaded scene {} (still referenced)", i, handle);
+            m_meshOwners[i] = INVALID_SCENE;
+            continue;
+        }
+        for (auto& prim : m_meshes[i].primitives) {
+            bufferManager.destroyBuffer(prim.vertexBuffer);
+            bufferManager.destroyBuffer(prim.indexBuffer);
+        }
+        m_meshes[i].primitives.clear();
+        m_meshOwners[i] = INVALID_SCENE;
+        m_freeMeshes.push_back(i);
+        freed.push_back(i);
+    }
+    if (!freed.empty()) {
+        for (auto e : registry().view<MeshRendererComponent>()) {
+            auto& mrc = registry().get<MeshRendererComponent>(e);
+            if (std::ranges::find(freed, static_cast<uint32_t>(mrc.meshIndex)) != freed.end()) {
+                mrc.meshIndex = -1;
+            }
+        }
+    }
+    m_scenes.erase(it);
+    if (m_activeScene == handle) {
+        m_activeScene = INVALID_SCENE;
+        for (const auto& s : m_scenes) {
+            if (s.loaded && (m_activeScene == INVALID_SCENE || s.handle < m_activeScene)) {
+                m_activeScene = s.handle;
+            }
+        }
+        if (m_activeScene != INVALID_SCENE) {
+            setActiveScene(m_activeScene);
+        } else {
+            m_loadedPath.clear();
+            m_hasEnvironment = false;
+        }
+    }
+    updateWorldTransforms();
+    std::println("SceneManager: unloaded scene {}", handle);
     return true;
+}
+
+auto SceneManager::applySceneEnvironment(const SceneInfo& info) -> void {
+    if (info.hasEnvironment) {
+        m_environment = info.environment;
+        m_hasEnvironment = true;
+    } else {
+        m_hasEnvironment = false;
+    }
+    m_loadedPath = info.path;
+    if (info.gravity) {
+        if (auto* g = registry().ctx().find<glm::vec3>(); g != nullptr) {
+            *g = toVec3(*info.gravity);
+        }
+    }
+}
+
+auto SceneManager::resolveSkyPath(const std::string& sky) const -> std::string {
+    if (std::filesystem::exists(sky)) {
+        return sky;
+    }
+    return (onora::EngineCfg::resourcesPath / sky).string();
+}
+
+auto SceneManager::setActiveScene(SceneHandle handle) -> std::optional<std::string> {
+    const SceneInfo* info = getSceneInfo(handle);
+    if (info == nullptr) {
+        std::println(stderr, "SceneManager: setActiveScene unknown handle {}", handle);
+        return std::nullopt;
+    }
+    m_activeScene = handle;
+    applySceneEnvironment(*info);
+    auto& ctx = registry().ctx();
+    if (ctx.contains<ActiveScene>()) {
+        ctx.get<ActiveScene>().handle = handle;
+    } else {
+        ctx.emplace<ActiveScene>(ActiveScene{handle});
+    }
+    if (info->hasEnvironment && info->environment.skyHdr) {
+        return resolveSkyPath(*info->environment.skyHdr);
+    }
+    return std::nullopt;
+}
+
+auto SceneManager::activeScene() const -> SceneHandle {
+    return m_activeScene;
+}
+
+auto SceneManager::sceneSimulates(SceneHandle handle) const -> bool {
+    if (handle == INVALID_SCENE) {
+        return true;
+    }
+    const SceneInfo* info = getSceneInfo(handle);
+    return info == nullptr ? false : info->simulate;
+}
+
+auto SceneManager::setSceneSimulate(SceneHandle handle, bool simulate) -> void {
+    for (auto& s : m_scenes) {
+        if (s.handle == handle) {
+            s.simulate = simulate;
+            return;
+        }
+    }
+}
+
+auto SceneManager::sceneSimulatesEntity(entt::entity e) const -> bool {
+    if (!registry().valid(e)) {
+        return false;
+    }
+    if (registry().all_of<BelongsToScene>(e)) {
+        return sceneSimulates(registry().get<BelongsToScene>(e).scene);
+    }
+    return true;
+}
+
+auto SceneManager::findSceneByPath(const std::string& path) const -> SceneHandle {
+    for (const auto& s : m_scenes) {
+        if (s.path == path || s.name == path) {
+            return s.handle;
+        }
+    }
+    return INVALID_SCENE;
+}
+
+auto SceneManager::getSceneInfo(SceneHandle handle) const -> const SceneInfo* {
+    for (const auto& s : m_scenes) {
+        if (s.handle == handle) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
+auto SceneManager::loadedSceneCount() const -> size_t {
+    return m_scenes.size();
+}
+
+auto SceneManager::requestSceneLoad(const std::string& path, bool additive, bool makeActive, bool simulate) -> void {
+    auto& ctx = registry().ctx();
+    if (!ctx.contains<SceneRequestQueue>()) {
+        ctx.emplace<SceneRequestQueue>();
+    }
+    ctx.get<SceneRequestQueue>().pending.push_back(SceneLoadRequest{path, additive, makeActive, simulate});
 }
 
 auto SceneManager::loadAsync(const std::string& path, BufferManager& bufferManager, TextureManager& texManager,
@@ -516,8 +1097,265 @@ auto SceneManager::loadAsync(const std::string& path, BufferManager& bufferManag
 
 auto SceneManager::switchScene(const std::string& path, BufferManager& bufferManager, TextureManager& texManager,
                                MaterialManager& matManager, VkCommandBuffer cmd) -> bool {
+    PhysicsWorld* physics = nullptr;
+    if (auto* pp = registry().ctx().find<PhysicsWorld*>(); pp != nullptr) {
+        physics = *pp;
+    }
+    if (physics != nullptr) {
+        return switchScene(path, *physics, bufferManager, texManager, matManager, cmd);
+    }
     clear(bufferManager);
     return load(path, bufferManager, texManager, matManager, cmd);
+}
+
+auto SceneManager::switchScene(const std::string& path, PhysicsWorld& physics, BufferManager& bufferManager,
+                               TextureManager& texManager, MaterialManager& matManager, VkCommandBuffer cmd) -> bool {
+    clear(&physics, bufferManager, true);
+    SceneFile file;
+    std::string err;
+    if (!loadSceneFile(path, file, err)) {
+        std::println(stderr, "SceneManager: switch failed {}: {}", path, err);
+        return false;
+    }
+    return loadFromData(file, path, bufferManager, texManager, matManager, cmd);
+}
+
+auto SceneManager::serializeEntity(entt::entity e, const MaterialManager* matManager) const -> EntityDesc {
+    EntityDesc out;
+    if (registry().all_of<IdComponent>(e)) {
+        out.id = registry().get<IdComponent>(e).id;
+    }
+    if (registry().all_of<NameComponent>(e)) {
+        out.name = registry().get<NameComponent>(e).name;
+    }
+    if (registry().all_of<TransformComponent>(e)) {
+        const auto& tr = registry().get<TransformComponent>(e);
+        TransformDesc td;
+        td.position = fromVec3(tr.position);
+        td.rotation = fromQuatXyzw(tr.rotation);
+        td.scale = fromVec3(tr.scale);
+        out.transform = td;
+    }
+    if (registry().all_of<TagComponent>(e)) {
+        out.tag = registry().get<TagComponent>(e).tag;
+    }
+    if (registry().all_of<LightComponent>(e)) {
+        const auto& lc = registry().get<LightComponent>(e);
+        LightDesc ld;
+        switch (lc.type) {
+            case LightComponent::Type::DIRECTIONAL:
+                ld.type = "directional";
+                break;
+            case LightComponent::Type::SPOT:
+                ld.type = "spot";
+                break;
+            case LightComponent::Type::POINT:
+            default:
+                ld.type = "point";
+                break;
+        }
+        ld.color = fromVec3(lc.color);
+        ld.intensity = lc.intensity;
+        ld.direction = fromVec3(lc.direction);
+        ld.range = lc.range;
+        out.light = ld;
+    }
+    if (registry().all_of<CameraComponent>(e)) {
+        const auto& cc = registry().get<CameraComponent>(e);
+        CameraDesc cd;
+        cd.fov = cc.fov;
+        cd.nearPlane = cc.nearPlane;
+        cd.farPlane = cc.farPlane;
+        if (registry().all_of<CameraController>(e)) {
+            const auto& ctrl = registry().get<CameraController>(e);
+            cd.yaw = ctrl.yaw;
+            cd.pitch = ctrl.pitch;
+            cd.speed = ctrl.speed;
+            cd.sensitivity = ctrl.sensitivity;
+            cd.mode = cameraModeToString(ctrl.mode);
+        }
+        cd.active = registry().all_of<ActiveCameraTag>(e);
+        out.camera = cd;
+    }
+    if (registry().all_of<PortalComponent>(e)) {
+        const auto& pc = registry().get<PortalComponent>(e);
+        PortalDesc pd;
+        pd.targetScene = pc.targetScene;
+        pd.targetSpawn = pc.targetSpawn;
+        pd.makeActive = pc.makeActive;
+        pd.additive = pc.additive;
+        out.portal = pd;
+    }
+    if (registry().all_of<RigidbodyComponent>(e)) {
+        const auto& rb = registry().get<RigidbodyComponent>(e);
+        RigidbodyDesc rd;
+        rd.shape = rigidbodyShapeToString(rb.shape);
+        rd.halfExtents = fromVec3(rb.halfExtents);
+        rd.radius = rb.radius;
+        rd.height = rb.height;
+        rd.isStatic = rb.isStatic;
+        rd.isKinematic = rb.isKinematic;
+        rd.isSensor = rb.isSensor;
+        rd.restitution = rb.restitution;
+        rd.friction = rb.friction;
+        rd.mass = rb.mass;
+        rd.linearDamping = rb.linearDamping;
+        rd.angularDamping = rb.angularDamping;
+        rd.gravityFactor = rb.gravityFactor;
+        rd.allowSleeping = rb.allowSleeping;
+        out.rigidbody = rd;
+    }
+    if (registry().all_of<PhysicsConstraintComponent>(e)) {
+        const auto& cc = registry().get<PhysicsConstraintComponent>(e);
+        JointDesc jd;
+        jd.type = jointTypeToString(cc.type);
+        if (cc.connected != entt::null && registry().valid(cc.connected) &&
+            registry().all_of<IdComponent>(cc.connected)) {
+            jd.connectedId = registry().get<IdComponent>(cc.connected).id;
+        }
+        if (cc.connected != entt::null && registry().valid(cc.connected) &&
+            registry().all_of<NameComponent>(cc.connected)) {
+            jd.connected = registry().get<NameComponent>(cc.connected).name;
+        }
+        jd.point1 = fromVec3(cc.point1);
+        jd.point2 = fromVec3(cc.point2);
+        jd.axis1 = fromVec3(cc.axis1);
+        jd.axis2 = fromVec3(cc.axis2);
+        jd.limitsMin = cc.limitsMin;
+        jd.limitsMax = cc.limitsMax;
+        jd.distanceMin = cc.distanceMin;
+        jd.distanceMax = cc.distanceMax;
+        jd.enableLimits = cc.enableLimits;
+        out.joint = jd;
+    }
+    if (registry().all_of<MeshModelRef>(e)) {
+        MeshDesc md;
+        md.model = registry().get<MeshModelRef>(e).path;
+        out.mesh = md;
+    } else if (registry().all_of<MeshPrimitiveRef>(e)) {
+        const auto& ref = registry().get<MeshPrimitiveRef>(e);
+        MeshDesc md;
+        md.primitive = ref.primitive;
+        if (ref.primitive == "plane") {
+            md.halfExtents2 = std::array<float, 2>{ref.halfExtents2.x, ref.halfExtents2.y};
+        } else {
+            md.halfExtents = fromVec3(ref.halfExtents);
+        }
+        if (registry().all_of<MeshRendererComponent>(e) && matManager != nullptr) {
+            const auto& mrc = registry().get<MeshRendererComponent>(e);
+            if (mrc.materialIndex < matManager->getMaterialCount()) {
+                const auto& mat = matManager->getMaterial(mrc.materialIndex);
+                MaterialDesc matDesc;
+                matDesc.albedoFactor = std::array<float, 4>{mat.albedoFactor.x, mat.albedoFactor.y, mat.albedoFactor.z,
+                                                            mat.albedoFactor.w};
+                matDesc.metallic = mat.metallicFactor;
+                matDesc.roughness = mat.roughnessFactor;
+                matDesc.alphaCutoff = mat.alphaCutoff;
+                if (mat.alphaMode == AlphaMode::BLEND) {
+                    matDesc.alphaMode = "blend";
+                }
+                md.material = matDesc;
+            }
+        }
+        out.mesh = md;
+    }
+    if (registry().all_of<HierarchyComponent>(e)) {
+        for (auto child : registry().get<HierarchyComponent>(e).children) {
+            if (!registry().valid(child)) {
+                continue;
+            }
+            out.children.push_back(serializeEntity(child, matManager));
+        }
+    }
+    return out;
+}
+
+auto SceneManager::serializeScene(SceneHandle handle, const MaterialManager* matManager) const -> SceneFile {
+    SceneFile file;
+    const SceneInfo* info = getSceneInfo(handle);
+    if (info != nullptr) {
+        file.name = info->name;
+        if (info->hasEnvironment) {
+            file.environment = info->environment;
+        }
+        file.gravity = info->gravity;
+    } else {
+        file.name = m_loadedPath.empty() ? "scene" : std::filesystem::path(m_loadedPath).stem().string();
+        if (m_hasEnvironment) {
+            file.environment = m_environment;
+        }
+        if (auto* g = registry().ctx().find<glm::vec3>(); g != nullptr) {
+            file.gravity = std::array<float, 3>{(*g).x, (*g).y, (*g).z};
+        }
+    }
+    auto belongsTo = [this](entt::entity e) -> SceneHandle {
+        if (registry().all_of<BelongsToScene>(e)) {
+            return registry().get<BelongsToScene>(e).scene;
+        }
+        return INVALID_SCENE;
+    };
+    auto view = registry().view<TransformComponent>();
+    for (auto e : view) {
+        if (belongsTo(e) != handle) {
+            continue;
+        }
+        const auto& tr = view.get<TransformComponent>(e);
+        if (tr.parent != entt::null && registry().valid(tr.parent)) {
+            continue;
+        }
+        if (registry().all_of<MeshRendererComponent>(e) && !registry().all_of<MeshModelRef>(e) &&
+            !registry().all_of<MeshPrimitiveRef>(e)) {
+            continue;
+        }
+        file.entities.push_back(serializeEntity(e, matManager));
+    }
+    return file;
+}
+
+auto SceneManager::serializeAllScenes(const MaterialManager* matManager) const -> std::vector<SceneSnapshot> {
+    std::vector<SceneSnapshot> out;
+    for (const auto& s : m_scenes) {
+        out.push_back(SceneSnapshot{s.path, serializeScene(s.handle, matManager), s.simulate});
+    }
+    SceneFile loose = serializeScene(INVALID_SCENE, matManager);
+    if (!loose.entities.empty()) {
+        out.push_back(SceneSnapshot{"", std::move(loose), true});
+    }
+    return out;
+}
+
+auto SceneManager::serialize(const MaterialManager* matManager) const -> SceneFile {
+    SceneFile file;
+    file.name = m_loadedPath.empty() ? "scene" : std::filesystem::path(m_loadedPath).stem().string();
+    if (m_hasEnvironment) {
+        file.environment = m_environment;
+    }
+    if (auto* g = registry().ctx().find<glm::vec3>(); g != nullptr) {
+        file.gravity = std::array<float, 3>{(*g).x, (*g).y, (*g).z};
+    }
+    auto view = registry().view<TransformComponent>();
+    for (auto e : view) {
+        const auto& tr = view.get<TransformComponent>(e);
+        if (tr.parent != entt::null && registry().valid(tr.parent)) {
+            continue;
+        }
+        if (registry().all_of<MeshRendererComponent>(e) && !registry().all_of<MeshModelRef>(e) &&
+            !registry().all_of<MeshPrimitiveRef>(e)) {
+            continue;
+        }
+        file.entities.push_back(serializeEntity(e, matManager));
+    }
+    return file;
+}
+
+auto SceneManager::save(const std::string& path, const MaterialManager* matManager) const -> bool {
+    SceneFile file = serialize(matManager);
+    std::string err;
+    if (!saveSceneFile(path, file, err)) {
+        std::println(stderr, "SceneManager: save failed {}: {}", path, err);
+        return false;
+    }
+    return true;
 }
 
 auto SceneManager::updateWorldTransforms() -> void {
@@ -613,15 +1451,23 @@ auto SceneManager::instantiatePrefab(const std::string& glbPath, const glm::mat4
     if (!gltf) {
         return {};
     }
-    auto baseMesh = static_cast<uint32_t>(m_meshes.size());
+    std::vector<int> meshSlots;
+    meshSlots.reserve(gltf->meshes.size());
     for (auto& md : gltf->meshes) {
-        m_meshes.push_back(std::move(md));
+        uint32_t slot = allocMeshSlot();
+        m_meshes[slot] = std::move(md);
+        if (slot < m_meshOwners.size()) {
+            m_meshOwners[slot] = m_activeScene;
+        }
+        meshSlots.push_back(static_cast<int>(slot));
     }
     std::vector<entt::entity> entities;
     entities.assign(gltf->nodes.size(), entt::null);
     for (size_t i = 0; i < gltf->nodes.size(); i++) {
         entt::entity e = registry().create();
         registry().emplace<SceneOwnedTag>(e);
+        registry().emplace<BelongsToScene>(e, m_activeScene);
+        registry().emplace<IdComponent>(e, generateId());
         auto& tr = registry().emplace<TransformComponent>(e);
         glm::vec3 s;
         glm::quat q;
@@ -632,10 +1478,10 @@ auto SceneManager::instantiatePrefab(const std::string& glbPath, const glm::mat4
         tr.position = t;
         tr.rotation = q;
         tr.scale = s;
-        registry().emplace<NameComponent>(e, gltf->nodes[i].name);
+        registry().emplace<NameComponent>(e, gltf->nodes[i].name.empty() ? "prefab_node" : gltf->nodes[i].name);
         registry().emplace<HierarchyComponent>(e);
-        if (gltf->nodes[i].meshIndex >= 0) {
-            int actualMesh = static_cast<int>(baseMesh + gltf->nodes[i].meshIndex);
+        if (gltf->nodes[i].meshIndex >= 0 && static_cast<size_t>(gltf->nodes[i].meshIndex) < meshSlots.size()) {
+            int actualMesh = meshSlots[static_cast<size_t>(gltf->nodes[i].meshIndex)];
             const auto& md2 = m_meshes[actualMesh];
             for (auto& prim : md2.primitives) {
                 MeshRendererComponent mrc;
@@ -671,12 +1517,89 @@ auto SceneManager::instantiatePrefab(const std::string& glbPath, const glm::mat4
         tr.position += t;
         roots.push_back(re);
     }
+    if (!roots.empty()) {
+        registry().emplace_or_replace<MeshModelRef>(roots[0], glbPath);
+    }
     updateWorldTransforms();
     return roots;
 }
 
+auto SceneManager::instantiateScene(const std::string& scenePath, BufferManager& bufferManager,
+                                    TextureManager& texManager, MaterialManager& matManager, VkCommandBuffer cmd)
+    -> entt::entity {
+    SceneFile file;
+    std::string err;
+    if (!loadSceneFile(scenePath, file, err)) {
+        std::println(stderr, "SceneManager: instantiate failed {}: {}", scenePath, err);
+        return entt::null;
+    }
+    std::unordered_map<uint64_t, uint64_t> remap;
+    std::function<void(EntityDesc&)> freshIds = [&](EntityDesc& d) -> void {
+        uint64_t fresh = generateId();
+        if (d.id) {
+            remap[*d.id] = fresh;
+        }
+        d.id = fresh;
+        for (auto& c : d.children) {
+            freshIds(c);
+        }
+    };
+    for (auto& ent : file.entities) {
+        freshIds(ent);
+    }
+    std::function<void(EntityDesc&)> remapJoints = [&](EntityDesc& d) -> void {
+        if (d.joint && d.joint->connectedId) {
+            auto it = remap.find(*d.joint->connectedId);
+            if (it != remap.end()) {
+                d.joint->connectedId = it->second;
+            } else {
+                d.joint->connectedId.reset();
+            }
+        }
+        for (auto& c : d.children) {
+            remapJoints(c);
+        }
+    };
+    for (auto& ent : file.entities) {
+        remapJoints(ent);
+    }
+    SceneHandle handle = m_nextHandle++;
+    if (handle == INVALID_SCENE) {
+        handle = m_nextHandle++;
+    }
+    SceneInfo info;
+    info.handle = handle;
+    info.path = scenePath;
+    info.name = file.name.empty() ? std::filesystem::path(scenePath).stem().string() : file.name;
+    info.loaded = true;
+    info.simulate = true;
+    if (file.environment) {
+        info.environment = *file.environment;
+        info.hasEnvironment = true;
+    }
+    info.gravity = file.gravity;
+    entt::entity first = entt::null;
+    for (auto& ent : file.entities) {
+        entt::entity e = createEntityRecursive(ent, entt::null, bufferManager, texManager, matManager, cmd, handle);
+        if (first == entt::null) {
+            first = e;
+        }
+    }
+    size_t owned = 0;
+    for (auto owner : m_meshOwners) {
+        if (owner == handle) {
+            owned++;
+        }
+    }
+    info.meshCount = owned;
+    m_scenes.push_back(info);
+    resolvePendingJoints();
+    updateWorldTransforms();
+    return first;
+}
+
 auto SceneManager::addMesh(MeshData&& mesh) -> uint32_t {
-    auto idx = static_cast<uint32_t>(m_meshes.size());
-    m_meshes.push_back(std::move(mesh));
+    uint32_t idx = allocMeshSlot();
+    m_meshes[idx] = std::move(mesh);
     return idx;
 }

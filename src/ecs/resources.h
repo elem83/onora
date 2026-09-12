@@ -18,3 +18,6 @@ struct MouseCaptured {
 struct ShouldExit {
     bool exit{false};
 };
+struct SimPaused {
+    bool paused{false};
+};

@@ -6,15 +6,18 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Constraints/Constraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -73,6 +76,49 @@ class ObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter {
 
 struct ConstraintHandle {
     uint32_t id{0xFFFFFFFFu};
+};
+
+struct RawContact {
+    enum class Kind : uint8_t { Added = 0, Persisted = 1, Removed = 2 };
+    Kind kind{Kind::Added};
+    JPH::BodyID bodyA;
+    JPH::BodyID bodyB;
+    glm::vec3 point{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    bool sensor{false};
+};
+
+class ContactRecorder final : public JPH::ContactListener {
+   public:
+    auto OnContactValidate(const JPH::Body&, const JPH::Body&, JPH::RVec3Arg, const JPH::CollideShapeResult&)
+        -> JPH::ValidateResult override {
+        return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+    }
+    void OnContactAdded(const JPH::Body& inBody1, const JPH::Body& inBody2, const JPH::ContactManifold& inManifold,
+                        JPH::ContactSettings&) override {
+        record(RawContact::Kind::Added, inBody1, inBody2, inManifold);
+    }
+    void OnContactPersisted(const JPH::Body& inBody1, const JPH::Body& inBody2, const JPH::ContactManifold& inManifold,
+                            JPH::ContactSettings&) override {
+        record(RawContact::Kind::Persisted, inBody1, inBody2, inManifold);
+    }
+    void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override;
+    auto takeContacts() -> std::vector<RawContact> {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        std::vector<RawContact> out;
+        out.swap(m_pending);
+        return out;
+    }
+    auto clearContacts() -> void {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_pending.clear();
+    }
+
+   private:
+    auto record(RawContact::Kind kind, const JPH::Body& inBody1, const JPH::Body& inBody2,
+                const JPH::ContactManifold& inManifold) -> void;
+    std::mutex m_mutex;
+    std::vector<RawContact> m_pending;
 };
 
 class PhysicsWorld {
@@ -138,6 +184,11 @@ class PhysicsWorld {
     auto removeBody(JPH::BodyID id) -> void;
     auto clearBodies() -> void;
     auto clearConstraints() -> void;
+    auto setBodyEntity(JPH::BodyID id, entt::entity e) -> void;
+    [[nodiscard]] auto getBodyEntity(JPH::BodyID id) const -> entt::entity;
+    auto drainContacts() -> std::vector<RawContact> {
+        return m_contactRecorder.takeContacts();
+    }
     auto debugCheckNaN(const char* stage) -> bool;
 
     [[nodiscard]] auto bodyCount() const -> size_t {
@@ -161,5 +212,6 @@ class PhysicsWorld {
     std::vector<JPH::BodyID> m_allBodies;
     std::unordered_map<uint32_t, JPH::Constraint*> m_constraints;
     uint32_t m_nextConstraintId{0};
+    ContactRecorder m_contactRecorder;
     bool m_inited = false;
 };

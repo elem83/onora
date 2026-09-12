@@ -6,6 +6,7 @@
 #include "ecs/resources.h"
 #include "ecs/schedule.h"
 #include "ecs/world.h"
+#include "physics/contact_events.h"
 #include "physics/physics.h"
 
 #include <entt/entt.hpp>
@@ -58,6 +59,7 @@ class PhysicsPlugin : public Plugin {
                 }
                 pb.bodyId = bid.GetIndexAndSequenceNumber();
                 pb.isValid = true;
+                phys->setBodyEntity(bid, e);
             }
             for (auto e : reg.view<ActiveCameraTag, TransformComponent>()) {
                 if (reg.all_of<PhysicsBodyComponent>(e)) {
@@ -73,6 +75,7 @@ class PhysicsPlugin : public Plugin {
                 auto bid = phys->createSphere(0.4f, tr.position, true);
                 pb.bodyId = bid.GetIndexAndSequenceNumber();
                 pb.isValid = true;
+                phys->setBodyEntity(bid, e);
             }
             for (auto e : reg.view<PhysicsConstraintComponent, PhysicsBodyComponent>()) {
                 auto& cc = reg.get<PhysicsConstraintComponent>(e);
@@ -145,6 +148,7 @@ class PhysicsPlugin : public Plugin {
             if (!(*physics)->debugCheckNaN("post")) {
                 std::abort();
             }
+            emitContactEvents(reg, **physics);
             for (auto [e, tr, pb, rb] :
                  reg.view<TransformComponent, PhysicsBodyComponent, RigidbodyComponent>().each()) {
                 if (!pb.isValid || rb.isStatic || rb.isKinematic) {
