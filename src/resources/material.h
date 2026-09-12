@@ -12,7 +12,7 @@ static constexpr uint32_t MAX_BINDLESS_TEXTURES = 4096;
 
 using MaterialHandle = uint32_t;
 
-enum class AlphaMode : std::uint8_t { OPAQUE = 0, MASK = 1, BLEND = 2 };
+enum class AlphaMode : std::uint8_t { OPAQUE_ = 0, MASK = 1, BLEND = 2 };  // NOLINT(readability-identifier-naming)
 
 struct PbrMaterial {
     uint32_t albedoTexture = INVALID_TEXTURE_INDEX;
@@ -30,7 +30,7 @@ struct PbrMaterial {
     glm::vec3 emissiveFactor = {0.0f, 0.0f, 0.0f};
     float emissiveStrength = 1.0f;
     float transmissionFactor = 0.0f;
-    AlphaMode alphaMode = AlphaMode::OPAQUE;
+    AlphaMode alphaMode = AlphaMode::OPAQUE_;
     float alphaCutoff = 0.5f;
 };
 

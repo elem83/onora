@@ -49,7 +49,7 @@ auto MaterialManager::getMaterial(MaterialHandle handle) const -> const PbrMater
 
 auto MaterialManager::getAlphaMode(MaterialHandle handle) const -> AlphaMode {
     if (handle >= m_materials.size()) {
-        return AlphaMode::OPAQUE;
+        return AlphaMode::OPAQUE_;
     }
     return m_materials[handle].alphaMode;
 }

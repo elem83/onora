@@ -162,7 +162,7 @@ auto GltfLoader::load(const std::string& path, BufferManager& bufferManager, Tex
                 pbrMat.alphaMode = AlphaMode::BLEND;
                 break;
             default:
-                pbrMat.alphaMode = AlphaMode::OPAQUE;
+                pbrMat.alphaMode = AlphaMode::OPAQUE_;
                 break;
         }
         if (pbrMat.transmissionFactor > 0.01f) {
