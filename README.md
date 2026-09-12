@@ -24,3 +24,24 @@ TODO:
 - split engine
 - add docs after split
 
+## Requirements
+
+- CMake >= 3.28
+- Ninja
+- Clang
+- slangc (required)
+- glslc (required for FidelityFX FSR1/CAS/LPM)
+- git + git-lfs
+- Python 3 (for run.py)
+- CCache (optional)
+- mold (optional)
+- clang-tidy, clang-format (optional, for lint/fmt)
+- zip (optional, for exporting game.pak)
+
+Linux (GLFW sysdeps):
+- libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev libwayland-dev
+
+Windows:
+- VS2022 C++ workload, configure from Developer Prompt
+- git config --system core.longpaths true
+
