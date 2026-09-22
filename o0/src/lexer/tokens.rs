@@ -31,6 +31,7 @@ pub enum Token {
     End,                // end\b
     SelfLower,          // self\b
     SelfUpper,          // Self\b
+    Query,              // query\b
     Assign,             // =
     Eq,                 // ==
     Bang,               // !
@@ -73,7 +74,7 @@ pub enum Token {
     RBracket,           // \]
     LBrace,             // \{
     RBrace,             // \}
-    At,                 // @
+    Hashtag,            // #
     Question,           // \?
     Lifetime(StringId), // '[A-Za-z_][A-Za-z0-9_]* (not followed by ')
 }
@@ -113,6 +114,7 @@ pub enum Kind {
     End,
     SelfLower,
     SelfUpper,
+    Query,
     Assign,
     Eq,
     Bang,
@@ -155,7 +157,7 @@ pub enum Kind {
     RBracket,
     LBrace,
     RBrace,
-    At,
+    Hashtag,
     Question,
     Lifetime,
     Eof,
@@ -205,6 +207,7 @@ impl Token {
             Token::End => Kind::End,
             Token::SelfLower => Kind::SelfLower,
             Token::SelfUpper => Kind::SelfUpper,
+            Token::Query => Kind::Query,
             Token::Assign => Kind::Assign,
             Token::Eq => Kind::Eq,
             Token::Bang => Kind::Bang,
@@ -247,7 +250,7 @@ impl Token {
             Token::RBracket => Kind::RBracket,
             Token::LBrace => Kind::LBrace,
             Token::RBrace => Kind::RBrace,
-            Token::At => Kind::At,
+            Token::Hashtag => Kind::Hashtag,
             Token::Question => Kind::Question,
             Token::Lifetime(_) => Kind::Lifetime,
         }
@@ -288,42 +291,30 @@ pub struct Lexed {
     pub toks: Box<[Tok]>,
     pub spans: Box<[Span]>,
     pub nums: Box<[u64]>,
-    pub nl: Box<[bool]>,
 }
 
 impl Lexed {
-    pub fn new(
-        mut toks: Vec<Token>,
-        mut spans: Vec<Span>,
-        mut nls: Vec<bool>,
-        file: FileId,
-        end: u32,
-    ) -> Self {
+    pub fn new(mut toks: Vec<Token>, mut spans: Vec<Span>, file: FileId, end: u32) -> Self {
         debug_assert_eq!(toks.len(), spans.len());
-        debug_assert_eq!(toks.len(), nls.len());
         let n = toks.len();
         let mut kinds = Vec::with_capacity(n + N_SENTINEL);
         let mut nums = Vec::with_capacity(n + N_SENTINEL);
         let mut out_spans = Vec::with_capacity(n + N_SENTINEL);
-        let mut out_nl = Vec::with_capacity(n + N_SENTINEL);
-        for ((t, sp), nl) in toks.drain(..).zip(spans.drain(..)).zip(nls.drain(..)) {
+        for (t, sp) in toks.drain(..).zip(spans.drain(..)) {
             kinds.push(Tok::new(t.kind()));
             nums.push(t.payload());
             out_spans.push(sp);
-            out_nl.push(nl);
         }
         let eof = Span::new(file, end, 0);
         for _ in 0..N_SENTINEL {
             kinds.push(Tok::new(Kind::Eof));
             nums.push(0);
             out_spans.push(eof);
-            out_nl.push(false);
         }
         Self {
             toks: kinds.into_boxed_slice(),
             spans: out_spans.into_boxed_slice(),
             nums: nums.into_boxed_slice(),
-            nl: out_nl.into_boxed_slice(),
         }
     }
 

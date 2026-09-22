@@ -51,6 +51,10 @@ pub struct Path<'a> {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TypeKind<'a> {
     Never,
+    Ref {
+        elem: &'a Type<'a>,
+        mutable: bool,
+    },
     Path {
         path: Path<'a>,
         args: &'a [Type<'a>],
@@ -59,6 +63,17 @@ pub enum TypeKind<'a> {
         elem: &'a Type<'a>,
         len: Option<u64>,
     },
+    Query(&'a QueryType<'a>),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct QueryType<'a> {
+    /// components that are captured (`Entity` is a component trust)
+    pub components: &'a [Type<'a>],
+    /// components that must be on the entity for this query to capture it, but aren't being captured (`with <ty>`)
+    pub with: &'a [Path<'a>],
+    /// components that must not be on the entity for this query to capture it (`without <ty>`)
+    pub without: &'a [Path<'a>],
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -154,6 +169,12 @@ pub enum ExprKind<'a> {
     Index {
         base: &'a Expr<'a>,
         index: &'a Expr<'a>,
+        kind: AccessKind,
+    },
+    TupleIndex {
+        base: &'a Expr<'a>,
+        index: u64,
+        kind: AccessKind,
     },
     Array(&'a [Expr<'a>]),
     StructLit(&'a StructLit<'a>),
@@ -305,9 +326,16 @@ pub struct Field<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TupleField<'a> {
+    pub ty: &'a Type<'a>,
+    pub attributes: &'a [Attribute<'a>],
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Variant<'a> {
     pub name: Ident,
-    pub fields: &'a [Field<'a>],
+    pub fields: &'a [TupleField<'a>],
     pub attributes: &'a [Attribute<'a>],
     pub span: Span,
 }

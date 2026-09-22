@@ -62,7 +62,7 @@ const ITEM_SYNC: u128 = Kind::Fn.bit()
     | Kind::Enum.bit()
     | Kind::Extern.bit()
     | Kind::Use.bit()
-    | Kind::At.bit()
+    | Kind::Hashtag.bit()
     | Kind::Eof.bit();
 
 const EXPR_SYNC: u128 = Kind::Semi.bit()
@@ -80,9 +80,12 @@ pub struct Scratch<'a> {
     attrs: Vec<Attribute<'a>>,
     params: Vec<Param<'a>>,
     fields: Vec<Field<'a>>,
+    tuple_fields: Vec<TupleField<'a>>,
     field_inits: Vec<FieldInit<'a>>,
     variants: Vec<Variant<'a>>,
     types: Vec<Type<'a>>,
+    query_with_paths: Vec<Path<'a>>,
+    query_without_paths: Vec<Path<'a>>,
     idents: Vec<Ident>,
     imports: Vec<UseImport>,
     items: Vec<ASTNode<'a>>,
@@ -96,9 +99,12 @@ impl<'a> Scratch<'a> {
             attrs: Vec::new(),
             params: Vec::new(),
             fields: Vec::new(),
+            tuple_fields: Vec::new(),
             field_inits: Vec::new(),
             variants: Vec::new(),
             types: Vec::new(),
+            query_with_paths: Vec::new(),
+            query_without_paths: Vec::new(),
             idents: Vec::new(),
             imports: Vec::new(),
             items: Vec::new(),
@@ -154,11 +160,6 @@ impl<'a> Parser<'a> {
     #[inline(always)]
     fn span_at(&self, n: usize) -> Span {
         self.lexed.spans[self.pos + n]
-    }
-
-    #[inline(always)]
-    fn nl(&self) -> bool {
-        self.lexed.nl[self.pos]
     }
 
     #[inline(always)]
@@ -272,6 +273,14 @@ impl<'a> Parser<'a> {
         out
     }
 
+    fn drain_tuple_fields(&mut self, mark: usize) -> &'a [TupleField<'a>] {
+        let out = self
+            .bump
+            .alloc_slice_copy(&self.scratch.tuple_fields[mark..]);
+        self.scratch.tuple_fields.truncate(mark);
+        out
+    }
+
     fn drain_variants(&mut self, mark: usize) -> &'a [Variant<'a>] {
         let out = self.bump.alloc_slice_copy(&self.scratch.variants[mark..]);
         self.scratch.variants.truncate(mark);
@@ -281,6 +290,22 @@ impl<'a> Parser<'a> {
     fn drain_types(&mut self, mark: usize) -> &'a [Type<'a>] {
         let out = self.bump.alloc_slice_copy(&self.scratch.types[mark..]);
         self.scratch.types.truncate(mark);
+        out
+    }
+
+    fn drain_query_with_paths(&mut self, mark: usize) -> &'a [Path<'a>] {
+        let out = self
+            .bump
+            .alloc_slice_copy(&self.scratch.query_with_paths[mark..]);
+        self.scratch.query_with_paths.truncate(mark);
+        out
+    }
+
+    fn drain_query_without_paths(&mut self, mark: usize) -> &'a [Path<'a>] {
+        let out = self
+            .bump
+            .alloc_slice_copy(&self.scratch.query_without_paths[mark..]);
+        self.scratch.query_without_paths.truncate(mark);
         out
     }
 
@@ -339,7 +364,7 @@ impl<'a> Parser<'a> {
         let mark = self.pos;
         let k = self.k();
         let kind = match k {
-            Kind::Fn => ASTNodeKind::Function(self.function(attrs, false)),
+            Kind::Fn => ASTNodeKind::Function(self.function(attrs)),
             Kind::Struct => ASTNodeKind::Struct(self.struct_def(attrs)),
             Kind::Enum => ASTNodeKind::Enum(self.enum_def(attrs)),
             Kind::Extern => ASTNodeKind::Extern(self.extern_def()),
@@ -368,7 +393,8 @@ impl<'a> Parser<'a> {
 
     fn attributes(&mut self) -> &'a [Attribute<'a>] {
         let mark = self.scratch.attrs.len();
-        while self.eat(Kind::At) {
+        while self.eat(Kind::Hashtag) {
+            self.expect(Kind::LBracket);
             let amark = self.pos - 1;
             let name = self.parse_ident_or_dummy();
             let args = if self.eat(Kind::LParen) {
@@ -382,6 +408,7 @@ impl<'a> Parser<'a> {
                 span: self.span_since(amark),
             };
             self.scratch.attrs.push(attr);
+            self.expect(Kind::RBracket);
         }
         self.drain_attrs(mark)
     }
@@ -470,7 +497,7 @@ impl<'a> Parser<'a> {
         self.drain_idents(mark)
     }
 
-    fn function(&mut self, attrs: &'a [Attribute<'a>], is_method: bool) -> Function<'a> {
+    fn function(&mut self, attrs: &'a [Attribute<'a>]) -> Function<'a> {
         let mark = self.pos;
         self.expect(Kind::Fn);
         let name = self.parse_ident_or_dummy();
@@ -482,10 +509,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let body = self.fn_body();
-        if !is_method {
-            self.eat(Kind::End);
-        }
+        let body = self.block_expr();
         Function {
             name,
             generics,
@@ -494,15 +518,6 @@ impl<'a> Parser<'a> {
             body: &*self.alloc(body) as &Expr<'a>,
             attributes: attrs,
             span: self.span_since(mark),
-        }
-    }
-
-    fn fn_body(&mut self) -> Expr<'a> {
-        let k = self.k();
-        match k {
-            Kind::Do => self.do_block_expr(),
-            Kind::LBrace => self.block_expr(),
-            _ => self.expr(),
         }
     }
 
@@ -547,16 +562,17 @@ impl<'a> Parser<'a> {
         self.expect(Kind::Struct);
         let name = self.parse_ident_or_dummy();
         let generics = self.opt_generics();
+        self.expect(Kind::LBrace);
         let fmark = self.scratch.fields.len();
         let mmark = self.scratch.fns.len();
         loop {
             let k = self.k();
-            if k == Kind::End {
+            if k == Kind::RBrace {
                 self.pos += 1;
                 break;
             }
             if k == Kind::Eof {
-                self.expect(Kind::End);
+                self.expect(Kind::RBrace);
                 break;
             }
             if k == Kind::Comma || k == Kind::Semi {
@@ -566,7 +582,7 @@ impl<'a> Parser<'a> {
             let p0 = self.pos;
             let fattrs = self.attributes();
             if self.k() == Kind::Fn {
-                let f = self.function(fattrs, true);
+                let f = self.function(fattrs);
                 self.scratch.fns.push(f);
             } else {
                 let fmark0 = self.pos;
@@ -579,10 +595,7 @@ impl<'a> Parser<'a> {
                     attributes: fattrs,
                     span: self.span_since(fmark0),
                 });
-                if !(self.eat(Kind::Comma)
-                    || self.nl()
-                    || matches!(self.k(), Kind::End | Kind::Eof | Kind::Fn | Kind::At))
-                {
+                if !(self.eat(Kind::Comma) || matches!(self.k(), Kind::RBrace | Kind::Eof)) {
                     self.expected(Kind::Comma);
                 }
             }
@@ -609,23 +622,28 @@ impl<'a> Parser<'a> {
         let name = self.parse_ident_or_dummy();
         let generics = self.opt_generics();
         let vmark = self.scratch.variants.len();
+        self.expect(Kind::LBrace);
         loop {
             let k = self.k();
-            if k == Kind::End {
-                self.pos += 1;
-                break;
+            match k {
+                Kind::RBrace => {
+                    self.pos += 1;
+                    break;
+                }
+                Kind::Eof => {
+                    self.expect(Kind::End);
+                    break;
+                }
+                Kind::Comma => {
+                    self.pos += 1;
+                    continue;
+                }
+                _ => {}
             }
-            if k == Kind::Eof {
-                self.expect(Kind::End);
-                break;
-            }
-            if k == Kind::Comma || k == Kind::Semi {
-                self.pos += 1;
-                continue;
-            }
+
             let p0 = self.pos;
             let vattrs = self.attributes();
-            if self.k() == Kind::End || self.k() == Kind::Eof {
+            if self.k() == Kind::RBrace || self.k() == Kind::Eof {
                 continue;
             }
             let vmark0 = self.pos;
@@ -637,11 +655,8 @@ impl<'a> Parser<'a> {
                         break;
                     }
                     let fmark0 = self.pos;
-                    let fname = self.parse_ident_or_dummy();
-                    self.expect(Kind::Colon);
                     let ty = self.parse_type();
-                    self.scratch.fields.push(Field {
-                        name: fname,
+                    self.scratch.tuple_fields.push(TupleField {
                         ty: &*self.alloc(ty) as &Type<'a>,
                         attributes: &[],
                         span: self.span_since(fmark0),
@@ -651,7 +666,7 @@ impl<'a> Parser<'a> {
                         break;
                     }
                 }
-                self.drain_fields(fmark)
+                self.drain_tuple_fields(fmark)
             } else {
                 &[]
             };
@@ -661,7 +676,7 @@ impl<'a> Parser<'a> {
                 attributes: vattrs,
                 span: self.span_since(vmark0),
             });
-            if !(self.eat(Kind::Comma) || self.nl() || matches!(self.k(), Kind::End | Kind::Eof)) {
+            if !(self.eat(Kind::Comma) || matches!(self.k(), Kind::RBrace | Kind::Eof)) {
                 self.expected(Kind::Comma);
             }
             if self.pos == p0 {
@@ -792,9 +807,62 @@ impl<'a> Parser<'a> {
                 };
                 self.expect(Kind::RBracket);
                 TypeKind::Array {
-                    elem: &*self.alloc(elem) as &Type<'a>,
+                    elem: self.alloc(elem),
                     len,
                 }
+            }
+            Kind::Amp => {
+                self.pos += 1;
+                let mutable = self.eat(Kind::Mut);
+                let elem = self.parse_type_inner();
+                TypeKind::Ref {
+                    elem: self.alloc(elem),
+                    mutable,
+                }
+            }
+            Kind::Query => {
+                self.pos += 1;
+                self.expect(Kind::LParen);
+
+                let tmark = self.scratch.types.len();
+                let wmark = self.scratch.query_with_paths.len();
+                let womark = self.scratch.query_without_paths.len();
+                loop {
+                    if self.eat(Kind::RParen) {
+                        break;
+                    } else if self.eat(Kind::Eof) {
+                        self.expect(Kind::RParen);
+                        break;
+                    }
+
+                    match self.k() {
+                        Kind::Plus => {
+                            self.pos += 1;
+                            let p = self.parse_path_or_dummy_type();
+                            self.scratch.query_with_paths.push(p);
+                        }
+                        Kind::Minus => {
+                            self.pos += 1;
+                            let p = self.parse_path_or_dummy_type();
+                            self.scratch.query_without_paths.push(p);
+                        }
+                        _ => {
+                            let t = self.parse_type();
+                            self.scratch.types.push(t);
+                        }
+                    }
+
+                    if !(self.eat(Kind::Comma) || matches!(self.k(), Kind::RParen | Kind::Eof)) {
+                        self.expect(Kind::Comma);
+                    }
+                }
+
+                let qty = QueryType {
+                    components: self.drain_types(tmark),
+                    with: self.drain_query_with_paths(wmark),
+                    without: self.drain_query_without_paths(womark),
+                };
+                TypeKind::Query(self.alloc(qty))
             }
             _ => {
                 let path = self.parse_path_or_dummy_type();
@@ -1013,34 +1081,36 @@ impl<'a> Parser<'a> {
                         attributes: &[],
                     };
                 }
-                Kind::LBracket => {
-                    self.pos += 1;
-                    let index = self.expr();
-                    self.expect(Kind::RBracket);
-                    e = Expr {
-                        span: self.span_since(mark),
-                        kind: ExprKind::Index {
-                            base: &*self.alloc(e) as &Expr<'a>,
-                            index: &*self.alloc(index) as &Expr<'a>,
-                        },
-                        attributes: &[],
-                    };
-                }
                 Kind::Dot => {
                     self.pos += 1;
-                    let dirty = self.eat(Kind::Amp);
-                    let field = self.parse_ident_or_dummy();
+                    let kind = if self.eat(Kind::Amp) {
+                        AccessKind::Dirty
+                    } else {
+                        AccessKind::Clean
+                    };
+
+                    let base = self.alloc(e);
+                    let ekind = match self.k() {
+                        Kind::LBracket => {
+                            self.pos += 1;
+                            let index = self.expr();
+                            self.expect(Kind::RBracket);
+                            let index = self.alloc(index);
+                            ExprKind::Index { base, index, kind }
+                        }
+                        Kind::Int if self.lexed.int(self.pos) >= 0 => {
+                            let index = self.lexed.int(self.pos) as u64;
+                            self.pos += 1;
+                            ExprKind::TupleIndex { base, index, kind }
+                        }
+                        _ => {
+                            let field = self.parse_ident_or_dummy();
+                            ExprKind::Access { base, kind, field }
+                        }
+                    };
                     e = Expr {
                         span: self.span_since(mark),
-                        kind: ExprKind::Access {
-                            base: &*self.alloc(e) as &Expr<'a>,
-                            kind: if dirty {
-                                AccessKind::Dirty
-                            } else {
-                                AccessKind::Clean
-                            },
-                            field,
-                        },
+                        kind: ekind,
                         attributes: &[],
                     };
                 }
@@ -1254,88 +1324,19 @@ impl<'a> Parser<'a> {
     fn brace_block_inner(&mut self) -> &'a Block<'a> {
         let mark = self.pos;
         self.expect(Kind::LBrace);
-        let exprs = self.stmt_list(false);
-        self.expect(Kind::RBrace);
-        &*self.alloc(Block {
-            exprs,
-            span: self.span_since(mark),
-        }) as &Block<'a>
-    }
 
-    fn do_block_inner(&mut self) -> &'a Block<'a> {
-        let mark = self.pos;
-        self.expect(Kind::Do);
-        let exprs = self.stmt_list(true);
-        let e = self.do_tail(mark, exprs);
-        match e.kind {
-            ExprKind::Block(b) => b,
-            _ => &*self.alloc(Block {
-                exprs: self.bump.alloc_slice_copy(&[e]),
-                span: e.span,
-            }) as &Block<'a>,
-        }
-    }
-
-    fn do_block_expr(&mut self) -> Expr<'a> {
-        let mark = self.pos;
-        self.expect(Kind::Do);
-        let exprs = self.stmt_list(true);
-        self.do_tail(mark, exprs)
-    }
-
-    fn do_tail(&mut self, mark: usize, exprs: &'a [Expr<'a>]) -> Expr<'a> {
-        if self.eat(Kind::End) {
-            let span = self.span_since(mark);
-            return Expr {
-                span,
-                kind: ExprKind::Block(&*self.alloc(Block { exprs, span }) as &Block<'a>),
-                attributes: &[],
-            };
-        }
-        if self.eat(Kind::While) {
-            let cond = self.parse_cond();
-            let span = self.span_since(mark);
-            let body = &*self.alloc(Block { exprs, span }) as &Block<'a>;
-            return Expr {
-                span,
-                kind: ExprKind::While(&*self.alloc(WhileExpr {
-                    label: None,
-                    cond: &*self.alloc(cond) as &Expr<'a>,
-                    body,
-                    do_first: true,
-                }) as &WhileExpr<'a>),
-                attributes: &[],
-            };
-        }
-        self.expect(Kind::End);
-        let span = self.span_since(mark);
-        Expr {
-            span,
-            kind: ExprKind::Block(&*self.alloc(Block { exprs, span }) as &Block<'a>),
-            attributes: &[],
-        }
-    }
-
-    fn stmt_list(&mut self, allow_while_end: bool) -> &'a [Expr<'a>] {
-        let mark = self.scratch.exprs.len();
-        let mut count = 0usize;
+        let expr_mark = self.scratch.exprs.len();
         loop {
             while self.eat(Kind::Semi) {}
             let k = self.k();
-            if k == Kind::RBrace || k == Kind::End || k == Kind::Eof {
-                break;
-            }
-            if allow_while_end && k == Kind::While && count > 0 && self.is_do_while_end() {
+            if matches!(k, Kind::RBrace | Kind::Eof) {
                 break;
             }
             let p0 = self.pos;
             let e = self.expr();
             self.scratch.exprs.push(e);
-            count += 1;
             if !(self.eat(Kind::Semi)
-                || self.nl()
-                || matches!(self.k(), Kind::RBrace | Kind::End | Kind::Eof)
-                || (allow_while_end && self.k() == Kind::While)
+                || matches!(self.k(), Kind::RBrace | Kind::Eof)
                 || is_block_like(&e))
             {
                 self.expected(Kind::Semi);
@@ -1344,36 +1345,46 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        self.drain_exprs(mark)
+        let exprs = self.drain_exprs(expr_mark);
+
+        self.expect(Kind::RBrace);
+        &*self.alloc(Block {
+            exprs,
+            span: self.span_since(mark),
+        }) as &Block<'a>
     }
 
-    fn parse_cond(&mut self) -> Expr<'a> {
-        if self.eat(Kind::LParen) {
-            let e = self.expr();
-            self.expect(Kind::RParen);
-            e
-        } else {
-            self.parse_assign()
+    fn do_block_expr(&mut self) -> Expr<'a> {
+        let mark = self.pos;
+        self.expect(Kind::Do);
+        let body = self.brace_block_inner();
+        self.expect(Kind::While);
+
+        let cond = self.parse_cond();
+        let span = self.span_since(mark);
+        Expr {
+            span,
+            kind: ExprKind::While(&*self.alloc(WhileExpr {
+                label: None,
+                cond: &*self.alloc(cond) as &Expr<'a>,
+                body,
+                do_first: true,
+            }) as &WhileExpr<'a>),
+            attributes: &[],
         }
     }
 
-    fn is_do_while_end(&mut self) -> bool {
-        let save = self.pos;
-        let elen = self.errs.len();
-        self.pos += 1;
-        let _ = self.parse_cond();
-        let k = self.k();
-        let term = !(k == Kind::LBrace || k == Kind::Do || can_start_expr(k));
-        self.pos = save;
-        self.errs.truncate(elen);
-        term
+    fn parse_cond(&mut self) -> Expr<'a> {
+        self.expect(Kind::LParen);
+        let e = self.expr();
+        self.expect(Kind::RParen);
+        e
     }
 
     fn body_block(&mut self) -> &'a Block<'a> {
         let k = self.k();
         match k {
             Kind::LBrace => self.brace_block_inner(),
-            Kind::Do => self.do_block_inner(),
             _ => {
                 let e = self.expr();
                 &*self.alloc(Block {
@@ -1388,7 +1399,6 @@ impl<'a> Parser<'a> {
         let mark = self.pos;
         self.expect(Kind::If);
         let cond = self.parse_cond();
-        self.eat(Kind::Then);
         let then_branch = self.expr();
         let else_branch = if self.eat(Kind::Else) {
             let b = self.expr();

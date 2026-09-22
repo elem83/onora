@@ -25,19 +25,17 @@ impl<'a> Lexer<'a> {
     pub fn lex_all(mut self) -> (Lexed, Vec<LexerError>) {
         let mut toks = Vec::with_capacity(self.src.len() / 4 + 16);
         let mut spans = Vec::with_capacity(self.src.len() / 4 + 16);
-        let mut nls = Vec::with_capacity(self.src.len() / 4 + 16);
         loop {
-            let nl = self.skip_ws_and_comments();
+            self.skip_ws_and_comments();
             let Some((tok, span)) = self.next_token_inner() else {
                 break;
             };
             toks.push(tok);
             spans.push(span);
-            nls.push(nl);
         }
         let end = self.src.len() as u32;
         let file = self.file;
-        (Lexed::new(toks, spans, nls, file, end), self.errs)
+        (Lexed::new(toks, spans, file, end), self.errs)
     }
 
     fn span(&self, start: usize, end: usize) -> Span {
@@ -74,17 +72,10 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn skip_ws_and_comments(&mut self) -> bool {
-        let mut nl = false;
+    fn skip_ws_and_comments(&mut self) {
         loop {
             match self.peek() {
-                Some(b' ') | Some(b'\t') => {
-                    self.pos += 1;
-                }
-                Some(b'\n') | Some(b'\r') => {
-                    nl = true;
-                    self.pos += 1;
-                }
+                Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r') => self.pos += 1,
                 Some(b'/') if self.peek_at(1) == Some(b'/') => {
                     self.pos += 2;
                     while let Some(b) = self.peek() {
@@ -116,9 +107,6 @@ impl<'a> Lexer<'a> {
                             }
                             (Some(_), _) => {
                                 let ch = self.src[self.pos..].chars().next().unwrap();
-                                if ch == '\n' || ch == '\r' {
-                                    nl = true;
-                                }
                                 self.pos += ch.len_utf8();
                             }
                         }
@@ -127,7 +115,6 @@ impl<'a> Lexer<'a> {
                 _ => break,
             }
         }
-        nl
     }
 
     fn eat_dec_digits(&mut self, saw_us: &mut bool) {
@@ -215,6 +202,7 @@ impl<'a> Lexer<'a> {
             "end" => Token::End,
             "self" => Token::SelfLower,
             "Self" => Token::SelfUpper,
+            "query" => Token::Query,
             _ => Token::Ident(self.interner.intern(word)),
         };
         (tok, span)
@@ -742,7 +730,7 @@ impl<'a> Lexer<'a> {
             b'}' => tok!(Token::RBrace, 1),
             b',' => tok!(Token::Comma, 1),
             b';' => tok!(Token::Semi, 1),
-            b'@' => tok!(Token::At, 1),
+            b'#' => tok!(Token::Hashtag, 1),
             b'?' => tok!(Token::Question, 1),
             _ => {
                 let ch = self.src[start..].chars().next().unwrap_or('\u{FFFD}');
