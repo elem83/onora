@@ -5,3 +5,4 @@ dist/
 compile_commands.json
 *.spv
 imgui.ini
+o0/target/

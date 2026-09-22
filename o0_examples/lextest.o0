@@ -1,0 +1,43 @@
+// not an onorascript file. just a file to test the lexer (and maybe the poc parser and ast)
+
+extern println(str)
+extern exit(i64) -> ! 
+extern free(Ptr[void])
+
+use "foldername/filename" (Id1 as Id, Id2) // the file is at foldername/filename.ol
+
+struct Foo[T, U]
+    x: T,
+    y: U,
+    yes: bool,
+
+    fn foo (self) -> i64
+        if self.yes then
+            0
+        else
+            1
+end
+
+enum Option[T]
+    Some (x: T)
+    None
+end
+
+@rec // throws a compilation error if the function cannot be tco-d
+fn something_else (x: i64, y: int, yes: bool) -> int
+    if yes then
+        0
+    else
+        1
+end
+
+fn add(a: int, b: int) -> int
+    a + b
+
+fn mul(a: int, b: int) -> int
+    a * b
+
+fn somefun() do
+    let x = 5 |> add(3) |> mul(2) // mul(add(5,3), 2)
+    println(x.to_string())
+end
