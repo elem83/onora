@@ -17,17 +17,15 @@ PushConstants pc;
 
 float3 uvToDirection(float2 uv, uint face) {
     float2 tc = uv * 2.0 - 1.0;
-
-    float3 dir = float3(0, 0, 0);
     switch (face) {
-        case 0: dir = float3( 1,  tc.y, -tc.x); break;
-        case 1: dir = float3(-1,  tc.y,  tc.x); break;
-        case 2: dir = float3( tc.x,  1, -tc.y); break;
-        case 3: dir = float3( tc.x, -1,  tc.y); break;
-        case 4: dir = float3( tc.x,  tc.y,  1); break;
-        case 5: dir = float3(-tc.x, tc.y, -1); break;
+        case 0: return normalize(float3( 1, -tc.y, -tc.x));
+        case 1: return normalize(float3(-1, -tc.y,  tc.x));
+        case 2: return normalize(float3( tc.x,  1,  tc.y));
+        case 3: return normalize(float3( tc.x, -1, -tc.y));
+        case 4: return normalize(float3( tc.x, -tc.y,  1));
+        case 5: return normalize(float3(-tc.x, -tc.y, -1));
     }
-    return normalize(dir);
+    return float3(0, 0, 1);
 }
 
 float2 directionToUV(float3 dir) {
@@ -67,7 +65,7 @@ void equiretToCubemap(uint3 id : SV_DispatchThreadID) {
 
     float2 equirectUV;
     equirectUV.x = (theta / 3.14159265 + 1.0) * 0.5;
-    equirectUV.y = -(phi / 3.14159265 + 0.5) + 1.0;
+    equirectUV.y = 0.5 + phi / 3.14159265;
 
     float4 color = equirectTex.SampleLevel(equirectSampler, equirectUV, 0);
     outCube[uint3(id.xy, pc.face)] = color;
