@@ -213,3 +213,20 @@ auto createMaterialSsboDescriptorLayout(VkDevice device) -> VkDescriptorSetLayou
     vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout);
     return layout;
 }
+
+auto createInstanceSsboDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout {
+    VkDescriptorSetLayoutBinding binding{};
+    binding.binding = 0;
+    binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    binding.descriptorCount = 1;
+    binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layoutInfo.bindingCount = 1;
+    layoutInfo.pBindings = &binding;
+
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout);
+    return layout;
+}

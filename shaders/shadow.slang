@@ -25,6 +25,17 @@ cbuffer push {
     PushConstants pushConstants;
 };
 
+struct IndirectInstanceData {
+    float4x4 model;
+    uint materialIndex;
+    uint _p0;
+    uint _p1;
+    uint _p2;
+};
+
+[[vk::binding(0, 3)]]
+StructuredBuffer<IndirectInstanceData> instanceBuffer;
+
 struct ShadowVertexInput {
     [[vk::location(0)]]
     float3 position : POSITION;
@@ -41,9 +52,13 @@ struct ShadowVertexOutput {
 };
 
 [shader("vertex")]
-ShadowVertexOutput shadowVertex(ShadowVertexInput input) {
+ShadowVertexOutput shadowVertex(ShadowVertexInput input, uint instanceID : SV_InstanceID) {
     ShadowVertexOutput output;
-    precise float4 worldPos = mul(pushConstants.model, float4(input.position, 1.0));
+    float4x4 modelM = pushConstants.model;
+#ifdef USE_INDIRECT
+    modelM = instanceBuffer[instanceID].model;
+#endif
+    precise float4 worldPos = mul(modelM, float4(input.position, 1.0));
     output.position = mul(camera.lightViewProj, worldPos);
     return output;
 }

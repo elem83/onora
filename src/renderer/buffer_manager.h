@@ -85,6 +85,7 @@ class BufferManager {
 
     auto createVertexBuffer(std::span<const Vertex> vertices) -> GpuBuffer;
     auto createIndexBuffer(std::span<const uint32_t> indices) -> GpuBuffer;
+    auto createHostIndirectBuffer(uint32_t size) -> GpuBuffer;
     auto createUniformBuffer(uint32_t size) -> GpuBuffer;
     auto createStorageBuffer(uint32_t size) -> GpuBuffer;
     auto createGpuStorageBuffer(uint32_t size) -> GpuBuffer;

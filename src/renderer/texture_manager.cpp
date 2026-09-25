@@ -2,8 +2,10 @@
 #include "texture_manager.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
+#include <algorithm>
 #include <print>
 #include <stb_image.h>
 #include <volk.h>
@@ -25,8 +27,23 @@ auto TextureManager::init(VkDevice device, VkPhysicalDevice physicalDevice, VmaA
     samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    samplerInfo.anisotropyEnable = VK_TRUE;
-    samplerInfo.maxAnisotropy = 16.0f;
+    // override via ONORA_ANISO=1/2/4/16.
+    float reqAniso = 8.0f;
+    if (const char* e = std::getenv("ONORA_ANISO")) {
+        reqAniso = std::clamp(static_cast<float>(std::atof(e)), 1.0f, 16.0f);
+    }
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physicalDevice, &props);
+    float maxAniso = std::max(1.0f, props.limits.maxSamplerAnisotropy);
+    if (reqAniso > 1.0f) {
+        samplerInfo.anisotropyEnable = VK_TRUE;
+        samplerInfo.maxAnisotropy = std::min(reqAniso, maxAniso);
+    } else {
+        samplerInfo.anisotropyEnable = VK_FALSE;
+        samplerInfo.maxAnisotropy = 1.0f;
+    }
+    std::println("Onora: texture sampler aniso {} (requested {}, device max {})", samplerInfo.maxAnisotropy, reqAniso,
+                 maxAniso);
     samplerInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
     samplerInfo.unnormalizedCoordinates = VK_FALSE;
     samplerInfo.compareEnable = VK_FALSE;

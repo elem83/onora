@@ -130,7 +130,9 @@ auto BufferManager::createVertexBuffer(std::span<const Vertex> vertices) -> GpuB
     GpuBuffer result{};
     result.size = static_cast<uint32_t>(vertices.size() * sizeof(Vertex));
 
-    createBuffer(result.size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    createBuffer(result.size,
+                 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                  VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE, &result.buffer, &result.allocation);
 
     stagingUpload(vertices.data(), result.size, result.buffer, 0);
@@ -141,10 +143,31 @@ auto BufferManager::createIndexBuffer(std::span<const uint32_t> indices) -> GpuB
     GpuBuffer result{};
     result.size = static_cast<uint32_t>(indices.size() * sizeof(uint32_t));
 
-    createBuffer(result.size, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    createBuffer(result.size,
+                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                  VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE, &result.buffer, &result.allocation);
 
     stagingUpload(indices.data(), result.size, result.buffer, 0);
+    return result;
+}
+
+auto BufferManager::createHostIndirectBuffer(uint32_t size) -> GpuBuffer {
+    GpuBuffer result{};
+    result.size = size;
+
+    VkBufferCreateInfo bufInfo{};
+    bufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufInfo.size = size;
+    bufInfo.usage = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    bufInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    VmaAllocationCreateInfo vmaInfo{};
+    vmaInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    vmaInfo.usage = VMA_MEMORY_USAGE_CPU_ONLY;
+
+    VmaAllocationInfo allocInfo{};
+    vmaCreateBuffer(m_allocator, &bufInfo, &vmaInfo, &result.buffer, &result.allocation, &allocInfo);
     return result;
 }
 

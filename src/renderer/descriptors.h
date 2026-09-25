@@ -29,3 +29,4 @@ class DescriptorAllocator {
 auto createGlobalDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout;
 auto createMaterialDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout;
 auto createMaterialSsboDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout;
+auto createInstanceSsboDescriptorLayout(VkDevice device) -> VkDescriptorSetLayout;

@@ -104,6 +104,17 @@ struct MaterialGpuData {
 [[vk::binding(0, 2)]]
 StructuredBuffer<MaterialGpuData> materialBuffer;
 
+struct IndirectInstanceData {
+    float4x4 model;
+    uint materialIndex;
+    uint _p0;
+    uint _p1;
+    uint _p2;
+};
+
+[[vk::binding(0, 3)]]
+StructuredBuffer<IndirectInstanceData> instanceBuffer;
+
 float3 octDecode(float2 e) {
     float3 v = float3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
     if (v.z < 0.0) {
@@ -135,20 +146,30 @@ struct MeshVertexOutput {
     float4 worldTangent : TEXCOORD3;
     [[vk::location(4)]]
     float4 shadowCoord : TEXCOORD4;
+    [[vk::location(5)]]
+    nointerpolation uint matIndex : TEXCOORD5;
     float4 position : SV_Position;
 };
 
 [shader("vertex")]
-MeshVertexOutput meshVertex(MeshVertexInput input) {
+MeshVertexOutput meshVertex(MeshVertexInput input, uint instanceID : SV_InstanceID) {
     MeshVertexOutput output;
 
-    float4 worldPosition = mul(pushConstants.model, float4(input.position, 1.0));
+    float4x4 modelM = pushConstants.model;
+    uint matIdx = pushConstants.materialIndex;
+#ifdef USE_INDIRECT
+    modelM = instanceBuffer[instanceID].model;
+    matIdx = instanceBuffer[instanceID].materialIndex;
+#endif
+    output.matIndex = matIdx;
+
+    float4 worldPosition = mul(modelM, float4(input.position, 1.0));
     output.worldPosition = worldPosition.xyz;
 
     float3x3 normalMatrix = float3x3(
-        pushConstants.model[0].xyz,
-        pushConstants.model[1].xyz,
-        pushConstants.model[2].xyz
+        modelM[0].xyz,
+        modelM[1].xyz,
+        modelM[2].xyz
     );
 
     float3 decodedNormal = octDecode(input.normalOct);
@@ -175,6 +196,8 @@ struct MeshFragmentInput {
     float4 worldTangent : TEXCOORD3;
     [[vk::location(4)]]
     float4 shadowCoord : TEXCOORD4;
+    [[vk::location(5)]]
+    nointerpolation uint matIndex : TEXCOORD5;
     float4 position : SV_Position;
 };
 
@@ -225,15 +248,10 @@ float sampleShadowFast(float2 uv, float ndcZ, float NdotL, float bias) {
     float texel = 1.0 / 2048.0;
     float sum = 0.0;
     sum += shadowMap.SampleCmpLevelZero(uv + float2(-texel, -texel), ref);
-    sum += shadowMap.SampleCmpLevelZero(uv + float2( 0.0,   -texel), ref);
     sum += shadowMap.SampleCmpLevelZero(uv + float2( texel, -texel), ref);
-    sum += shadowMap.SampleCmpLevelZero(uv + float2(-texel,  0.0), ref);
-    sum += shadowMap.SampleCmpLevelZero(uv, ref);
-    sum += shadowMap.SampleCmpLevelZero(uv + float2( texel,  0.0), ref);
     sum += shadowMap.SampleCmpLevelZero(uv + float2(-texel,  texel), ref);
-    sum += shadowMap.SampleCmpLevelZero(uv + float2( 0.0,    texel), ref);
     sum += shadowMap.SampleCmpLevelZero(uv + float2( texel,  texel), ref);
-    return sum / 9.0;
+    return sum / 4.0;
 }
 
 float3 ACESFilm(float3 x) {
@@ -253,7 +271,7 @@ float3 ACESFilm(float3 x) {
 MeshFragmentOutput meshFragment(MeshFragmentInput input) {
     MeshFragmentOutput output;
 
-    MaterialGpuData material = materialBuffer[pushConstants.materialIndex];
+    MaterialGpuData material = materialBuffer[input.matIndex];
 
     float4 baseColor = albedoTex.Sample(input.uv) * material.albedoFactor;
 

@@ -124,6 +124,7 @@ class ScenePlugin : public Plugin {
             schedule.runStage(reg, Stage::Startup);
             ren->getMaterialManager().uploadToGpu();
             ren->updateMaterialSsboDescriptor();
+            ren->updateInstanceDescriptors();
             for (uint32_t i = 0; i < ren->getMaterialManager().getMaterialCount(); i++) {
                 ren->createMaterialDescriptorSet(i);
             }
@@ -147,6 +148,7 @@ class ScenePlugin : public Plugin {
                 schedule.runStage(reg, Stage::Startup);
                 ren->getMaterialManager().uploadToGpu();
                 ren->updateMaterialSsboDescriptor();
+                ren->updateInstanceDescriptors();
                 for (uint32_t i = 0; i < ren->getMaterialManager().getMaterialCount(); i++) {
                     ren->createMaterialDescriptorSet(i);
                 }

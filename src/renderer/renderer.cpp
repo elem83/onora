@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 
 #include "core/engine_cfg.h"
@@ -197,6 +198,7 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     m_globalDescLayout = createGlobalDescriptorLayout(m_device);
     m_materialDescLayout = createMaterialDescriptorLayout(m_device);
     m_materialSsboDescLayout = createMaterialSsboDescriptorLayout(m_device);
+    m_instanceDescLayout = createInstanceSsboDescriptorLayout(m_device);
 
     m_bufferManager.init(m_device, m_physicalDevice, m_vmaAllocator.get(), m_graphicsQueue);
     m_textureManager.init(m_device, m_physicalDevice, m_vmaAllocator.get());
@@ -213,6 +215,33 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     m_lightSSBO = m_lightSSBOs[0];
     m_cameraMappedLegacy = m_cameraMapped[0];
     m_lightMappedLegacy = m_lightMapped[0];
+
+    for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        m_indirectBuffers[i] =
+            m_bufferManager.createHostIndirectBuffer(MAX_INDIRECT_DRAWS * sizeof(VkDrawIndexedIndirectCommand));
+        m_instanceBuffers[i] =
+            m_bufferManager.createHostIndirectBuffer(MAX_INDIRECT_DRAWS * sizeof(IndirectInstanceData));
+        m_indirectMapped[i] = nullptr;
+        m_instanceMapped[i] = nullptr;
+        if (m_indirectBuffers[i].buffer) {
+            vmaMapMemory(m_vmaAllocator.get(), m_indirectBuffers[i].allocation, &m_indirectMapped[i]);
+        }
+        if (m_instanceBuffers[i].buffer) {
+            vmaMapMemory(m_vmaAllocator.get(), m_instanceBuffers[i].allocation, &m_instanceMapped[i]);
+        }
+        m_shadowIndirectBuffers[i] =
+            m_bufferManager.createHostIndirectBuffer(MAX_INDIRECT_DRAWS * sizeof(VkDrawIndexedIndirectCommand));
+        m_shadowInstanceBuffers[i] =
+            m_bufferManager.createHostIndirectBuffer(MAX_INDIRECT_DRAWS * sizeof(IndirectInstanceData));
+        m_shadowIndirectMapped[i] = nullptr;
+        m_shadowInstanceMapped[i] = nullptr;
+        if (m_shadowIndirectBuffers[i].buffer) {
+            vmaMapMemory(m_vmaAllocator.get(), m_shadowIndirectBuffers[i].allocation, &m_shadowIndirectMapped[i]);
+        }
+        if (m_shadowInstanceBuffers[i].buffer) {
+            vmaMapMemory(m_vmaAllocator.get(), m_shadowInstanceBuffers[i].allocation, &m_shadowInstanceMapped[i]);
+        }
+    }
 
     for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
         m_globalDescriptorSets[i] = m_descriptorAllocator.allocate(m_globalDescLayout);
@@ -257,6 +286,9 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     if (!createPipelines()) {
         return false;
     }
+    if (!createIndirectPipelines()) {
+        std::println(stderr, "Onora: indirect pipelines missing, indirect path disabled");
+    }
     if (!createLightCullPipeline()) {
         return false;
     }
@@ -272,6 +304,10 @@ auto Renderer::initialize(GLFWwindow* window) -> bool {
     createQueryPool();
     createImguiPool();
     initImgui(window);
+    if (const char* e = std::getenv("ONORA_INDIRECT"); e && (e[0] == '1' || e[0] == 'y' || e[0] == 'Y')) {
+        m_enableIndirect = true;
+        std::println("Onora: indirect rendering enabled via ONORA_INDIRECT");
+    }
     m_lastFpsTime = std::chrono::steady_clock::now();
     m_profiler.sessionStartTime = std::chrono::steady_clock::now();
 
@@ -378,6 +414,41 @@ auto Renderer::updateMaterialSsboDescriptor() -> void {
     write.pBufferInfo = &ssboInfo;
 
     vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+}
+
+auto Renderer::updateInstanceDescriptors() -> void {
+    for (uint32_t f = 0; f < MAX_FRAMES_IN_FLIGHT; f++) {
+        if (m_instanceBuffers[f].buffer) {
+            m_instanceDescriptorSets[f] = m_descriptorAllocator.allocate(m_instanceDescLayout);
+            VkDescriptorBufferInfo info{};
+            info.buffer = m_instanceBuffers[f].buffer;
+            info.offset = 0;
+            info.range = m_instanceBuffers[f].size;
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = m_instanceDescriptorSets[f];
+            write.dstBinding = 0;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            write.descriptorCount = 1;
+            write.pBufferInfo = &info;
+            vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+        }
+        if (m_shadowInstanceBuffers[f].buffer) {
+            m_shadowInstanceDescriptorSets[f] = m_descriptorAllocator.allocate(m_instanceDescLayout);
+            VkDescriptorBufferInfo info{};
+            info.buffer = m_shadowInstanceBuffers[f].buffer;
+            info.offset = 0;
+            info.range = m_shadowInstanceBuffers[f].size;
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = m_shadowInstanceDescriptorSets[f];
+            write.dstBinding = 0;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            write.descriptorCount = 1;
+            write.pBufferInfo = &info;
+            vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+        }
+    }
 }
 
 auto Renderer::updateIBLDescriptors() -> void {
@@ -673,6 +744,12 @@ auto Renderer::createLogicalDevice() -> bool {
 
     VkPhysicalDeviceFeatures features{};
     features.samplerAnisotropy = deviceFeatures2.features.samplerAnisotropy;
+    // without this, VUID-vkCmdDrawIndexedIndirect-drawCount-02718 fires.
+    features.multiDrawIndirect = deviceFeatures2.features.multiDrawIndirect;
+    m_multiDrawIndirect = features.multiDrawIndirect == VK_TRUE;
+    if (!m_multiDrawIndirect) {
+        std::println(stderr, "Onora: WARNING: multiDrawIndirect not supported, indirect batching will fall back");
+    }
 
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -818,6 +895,14 @@ auto Renderer::destroyPipelines() -> void {
         vkDestroyPipeline(m_device, m_meshPipelineAlpha, nullptr);
         m_meshPipelineAlpha = VK_NULL_HANDLE;
     }
+    if (m_meshPipelineIndirect) {
+        vkDestroyPipeline(m_device, m_meshPipelineIndirect, nullptr);
+        m_meshPipelineIndirect = VK_NULL_HANDLE;
+    }
+    if (m_meshPipelineNoWriteIndirect) {
+        vkDestroyPipeline(m_device, m_meshPipelineNoWriteIndirect, nullptr);
+        m_meshPipelineNoWriteIndirect = VK_NULL_HANDLE;
+    }
     if (m_pipelineLayout) {
         vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
         m_pipelineLayout = VK_NULL_HANDLE;
@@ -866,6 +951,7 @@ auto Renderer::applyPendingMsaaChange() -> void {
     createHdrResources();
     createPostProcessImages();
     createPipelines();
+    createIndirectPipelines();
     createSkyboxPipeline();
     std::println("Onora: MSAA changed to {}x", static_cast<int>(m_msaaSamples));
 }
@@ -1218,7 +1304,8 @@ auto Renderer::createPipelines() -> bool {
     depthStencil.depthBoundsTestEnable = VK_FALSE;
     depthStencil.stencilTestEnable = VK_FALSE;
 
-    std::array<VkDescriptorSetLayout, 3> layouts = {m_globalDescLayout, m_materialDescLayout, m_materialSsboDescLayout};
+    std::array<VkDescriptorSetLayout, 4> layouts = {m_globalDescLayout, m_materialDescLayout, m_materialSsboDescLayout,
+                                                    m_instanceDescLayout};
 
     VkPushConstantRange pushRange{};
     pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -1600,7 +1687,8 @@ auto Renderer::createShadowPipeline() -> bool {
     pc.size = sizeof(PushConstants);
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    std::array<VkDescriptorSetLayout, 3> layouts = {m_globalDescLayout, m_materialDescLayout, m_materialSsboDescLayout};
+    std::array<VkDescriptorSetLayout, 4> layouts = {m_globalDescLayout, m_materialDescLayout, m_materialSsboDescLayout,
+                                                    m_instanceDescLayout};
     pli.setLayoutCount = static_cast<uint32_t>(layouts.size());
     pli.pSetLayouts = layouts.data();
     pli.pushConstantRangeCount = 1;
@@ -1632,6 +1720,378 @@ auto Renderer::createShadowPipeline() -> bool {
         std::println(stderr, "Onora: shadow pipeline failed {}", static_cast<int>(r));
         return false;
     }
+    return true;
+}
+
+auto Renderer::createIndirectPipelines() -> bool {
+    auto vertCode = loadSpv((onora::EngineCfg::shaderDir / "mesh_vert_indirect.spv").string().c_str());
+    auto fragCode = loadSpv((onora::EngineCfg::shaderDir / "mesh_frag.spv").string().c_str());
+    if (vertCode.empty() || fragCode.empty()) {
+        return false;
+    }
+    auto makeModule = [&](const std::vector<uint32_t>& code, VkShaderModule* out) -> bool {
+        VkShaderModuleCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        info.codeSize = code.size() * sizeof(uint32_t);
+        info.pCode = code.data();
+        return vkCreateShaderModule(m_device, &info, nullptr, out) == VK_SUCCESS;
+    };
+    VkShaderModule vertModule = VK_NULL_HANDLE;
+    VkShaderModule fragModule = VK_NULL_HANDLE;
+    if (!makeModule(vertCode, &vertModule) || !makeModule(fragCode, &fragModule)) {
+        if (vertModule) {
+            vkDestroyShaderModule(m_device, vertModule, nullptr);
+        }
+        return false;
+    }
+    VkPipelineShaderStageCreateInfo vertStage{};
+    vertStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    vertStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+    vertStage.module = vertModule;
+    vertStage.pName = "main";
+    VkPipelineShaderStageCreateInfo fragStage{};
+    fragStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    fragStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    fragStage.module = fragModule;
+    fragStage.pName = "main";
+    VkPipelineShaderStageCreateInfo stages[] = {vertStage, fragStage};
+
+    auto bindingDesc = Vertex::getBindingDescription();
+    auto attrDescs = Vertex::getAttributeDescriptions();
+    VkPipelineVertexInputStateCreateInfo vertexInput{};
+    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInput.vertexBindingDescriptionCount = 1;
+    vertexInput.pVertexBindingDescriptions = &bindingDesc;
+    vertexInput.vertexAttributeDescriptionCount = static_cast<uint32_t>(attrDescs.size());
+    vertexInput.pVertexAttributeDescriptions = attrDescs.data();
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    inputAssembly.primitiveRestartEnable = VK_FALSE;
+    VkPipelineViewportStateCreateInfo viewportState{};
+    viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewportState.viewportCount = 1;
+    viewportState.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+    rasterizer.lineWidth = 1.0f;
+    rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;
+    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    VkPipelineMultisampleStateCreateInfo multisampling{};
+    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisampling.rasterizationSamples = m_msaaSamples;
+    VkPipelineDepthStencilStateCreateInfo depthStencil{};
+    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depthStencil.depthTestEnable = VK_TRUE;
+    depthStencil.depthWriteEnable = VK_TRUE;
+    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+    VkPipelineDepthStencilStateCreateInfo noWriteDepth = depthStencil;
+    noWriteDepth.depthWriteEnable = VK_FALSE;
+    noWriteDepth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    std::array<VkDynamicState, 2> dynamicStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamicState{};
+    dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
+    dynamicState.pDynamicStates = dynamicStates.data();
+    VkPipelineRenderingCreateInfo renderingInfo{};
+    renderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    renderingInfo.colorAttachmentCount = 1;
+    renderingInfo.pColorAttachmentFormats = &m_hdrFormat;
+    renderingInfo.depthAttachmentFormat = m_depthFormat;
+    auto createOne = [&](VkPipeline* out, bool noWrite) -> bool {
+        VkPipelineColorBlendAttachmentState blend{};
+        blend.colorWriteMask =
+            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        blend.blendEnable = VK_FALSE;
+        VkPipelineColorBlendStateCreateInfo blending{};
+        blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        blending.attachmentCount = 1;
+        blending.pAttachments = &blend;
+        VkGraphicsPipelineCreateInfo pi{};
+        pi.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        pi.pNext = &renderingInfo;
+        pi.stageCount = 2;
+        pi.pStages = stages;
+        pi.pVertexInputState = &vertexInput;
+        pi.pInputAssemblyState = &inputAssembly;
+        pi.pViewportState = &viewportState;
+        pi.pRasterizationState = &rasterizer;
+        pi.pMultisampleState = &multisampling;
+        pi.pDepthStencilState = noWrite ? &noWriteDepth : &depthStencil;
+        pi.pColorBlendState = &blending;
+        pi.pDynamicState = &dynamicState;
+        pi.layout = m_pipelineLayout;
+        return vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pi, nullptr, out) == VK_SUCCESS;
+    };
+    bool ok = createOne(&m_meshPipelineIndirect, false) && createOne(&m_meshPipelineNoWriteIndirect, true);
+
+    if (ok) {
+        auto code = loadSpv((onora::EngineCfg::shaderDir / "shadow_vert_indirect.spv").string().c_str());
+        VkShaderModule mod = VK_NULL_HANDLE;
+        VkShaderModuleCreateInfo ci{};
+        ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        if (!code.empty()) {
+            ci.codeSize = code.size() * sizeof(uint32_t);
+            ci.pCode = code.data();
+        }
+        if (code.empty() || vkCreateShaderModule(m_device, &ci, nullptr, &mod) != VK_SUCCESS) {
+            ok = false;
+        } else {
+            VkPipelineShaderStageCreateInfo stage{};
+            stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+            stage.module = mod;
+            stage.pName = "main";
+            auto sBinding = Vertex::getBindingDescription();
+            auto sAttrs = Vertex::getPositionOnlyAttribute();
+            VkPipelineVertexInputStateCreateInfo vi{};
+            vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+            vi.vertexBindingDescriptionCount = 1;
+            vi.pVertexBindingDescriptions = &sBinding;
+            vi.vertexAttributeDescriptionCount = static_cast<uint32_t>(sAttrs.size());
+            vi.pVertexAttributeDescriptions = sAttrs.data();
+            VkPipelineInputAssemblyStateCreateInfo ia{};
+            ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+            ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            VkPipelineViewportStateCreateInfo vp{};
+            vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+            vp.viewportCount = 1;
+            vp.scissorCount = 1;
+            VkPipelineRasterizationStateCreateInfo rs{};
+            rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+            rs.polygonMode = VK_POLYGON_MODE_FILL;
+            rs.cullMode = VK_CULL_MODE_BACK_BIT;
+            rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+            rs.lineWidth = 1.0f;
+            rs.depthBiasEnable = VK_TRUE;
+            rs.depthBiasConstantFactor = 2.0f;
+            rs.depthBiasSlopeFactor = 2.5f;
+            VkPipelineMultisampleStateCreateInfo ms{};
+            ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+            ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+            VkPipelineDepthStencilStateCreateInfo ds{};
+            ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+            ds.depthTestEnable = VK_TRUE;
+            ds.depthWriteEnable = VK_TRUE;
+            ds.depthCompareOp = VK_COMPARE_OP_LESS;
+            VkPipelineRenderingCreateInfo ri{};
+            ri.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+            ri.depthAttachmentFormat = m_shadowFormat;
+            ri.colorAttachmentCount = 0;
+            VkGraphicsPipelineCreateInfo gpi{};
+            gpi.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+            gpi.pNext = &ri;
+            gpi.stageCount = 1;
+            gpi.pStages = &stage;
+            gpi.pVertexInputState = &vi;
+            gpi.pInputAssemblyState = &ia;
+            gpi.pViewportState = &vp;
+            gpi.pRasterizationState = &rs;
+            gpi.pMultisampleState = &ms;
+            gpi.pDepthStencilState = &ds;
+            gpi.pDynamicState = &dynamicState;
+            gpi.layout = m_shadowPipelineLayout;
+            if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &gpi, nullptr, &m_shadowPipelineIndirect) !=
+                VK_SUCCESS) {
+                ok = false;
+            }
+            vkDestroyShaderModule(m_device, mod, nullptr);
+        }
+    }
+    vkDestroyShaderModule(m_device, vertModule, nullptr);
+    vkDestroyShaderModule(m_device, fragModule, nullptr);
+    if (!ok) {
+        std::println(stderr, "Onora: failed to create indirect pipelines");
+    }
+    return ok;
+}
+
+auto Renderer::recordIndirectMain(VkCommandBuffer cmd, const std::vector<RenderObject>& list, VkExtent2D extent,
+                                  bool doPrepass) -> bool {
+    if (!m_meshPipelineIndirect || !m_meshPipelineNoWriteIndirect) {
+        return false;
+    }
+    if (!m_indirectMapped[m_currentFrame] || !m_instanceMapped[m_currentFrame]) {
+        return false;
+    }
+    if (!m_indirectBuffers[m_currentFrame].buffer || !m_instanceBuffers[m_currentFrame].buffer) {
+        return false;
+    }
+    size_t opaqueEnd = list.size();
+    for (size_t i = 0; i < list.size(); i++) {
+        if (m_materialManager.getAlphaMode(list[i].material) == AlphaMode::BLEND) {
+            opaqueEnd = i;
+            break;
+        }
+    }
+    if (opaqueEnd == 0 || opaqueEnd > MAX_INDIRECT_DRAWS) {
+        if (opaqueEnd == 0) {
+            return true;
+        }
+        return false;
+    }
+    auto* cmds = static_cast<VkDrawIndexedIndirectCommand*>(m_indirectMapped[m_currentFrame]);
+    auto* inst = static_cast<IndirectInstanceData*>(m_instanceMapped[m_currentFrame]);
+    for (size_t i = 0; i < opaqueEnd; i++) {
+        cmds[i].indexCount = list[i].mesh->indexCount;
+        cmds[i].instanceCount = 1;
+        cmds[i].firstIndex = list[i].mesh->firstIndex;
+        cmds[i].vertexOffset = list[i].mesh->vertexOffset;
+        cmds[i].firstInstance = static_cast<uint32_t>(i);
+        inst[i].model = list[i].transform;
+        inst[i].materialIndex = list[i].material;
+    }
+    MaterialHandle curMat = UINT32_MAX;
+    VkPipeline curPipe = VK_NULL_HANDLE;
+    VkBuffer curVB = VK_NULL_HANDLE;
+    VkBuffer curIB = VK_NULL_HANDLE;
+    size_t runStart = 0;
+    size_t runCount = 0;
+    auto flushRun = [&]() -> void {
+        if (runCount == 0) {
+            return;
+        }
+        if (m_multiDrawIndirect) {
+            vkCmdDrawIndexedIndirect(cmd, m_indirectBuffers[m_currentFrame].buffer,
+                                     runStart * sizeof(VkDrawIndexedIndirectCommand), static_cast<uint32_t>(runCount),
+                                     sizeof(VkDrawIndexedIndirectCommand));
+        } else {
+            for (size_t k = 0; k < runCount; ++k) {
+                vkCmdDrawIndexedIndirect(cmd, m_indirectBuffers[m_currentFrame].buffer,
+                                         (runStart + k) * sizeof(VkDrawIndexedIndirectCommand), 1,
+                                         sizeof(VkDrawIndexedIndirectCommand));
+            }
+        }
+        runCount = 0;
+    };
+    for (size_t i = 0; i < opaqueEnd; i++) {
+        const auto& obj = list[i];
+        VkPipeline wanted = doPrepass ? m_meshPipelineNoWriteIndirect : m_meshPipelineIndirect;
+        VkBuffer vb = obj.mesh->vertexBuffer.buffer;
+        VkBuffer ib = obj.mesh->indexBuffer.buffer;
+        if (wanted != curPipe || obj.material != curMat || vb != curVB || ib != curIB) {
+            flushRun();
+            runStart = i;
+            if (wanted != curPipe) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wanted);
+                curPipe = wanted;
+                curMat = UINT32_MAX;
+            }
+            if (obj.material != curMat) {
+                if (obj.material >= m_materialDescriptorSets.size()) {
+                    continue;
+                }
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 1, 1,
+                                        &m_materialDescriptorSets[obj.material], 0, nullptr);
+                PushConstants push{};
+                push.materialIndex = obj.material;
+                push.screenWidth = static_cast<float>(extent.width);
+                push.screenHeight = static_cast<float>(extent.height);
+                vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                   sizeof(PushConstants), &push);
+                curMat = obj.material;
+            }
+            if (vb != curVB) {
+                VkDeviceSize off = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
+                curVB = vb;
+            }
+            if (ib != curIB) {
+                vkCmdBindIndexBuffer(cmd, ib, 0, VK_INDEX_TYPE_UINT32);
+                curIB = ib;
+            }
+        }
+        runCount++;
+    }
+    flushRun();
+    return true;
+}
+
+auto Renderer::recordIndirectShadow(VkCommandBuffer cmd, const std::vector<RenderObject>& objects) -> bool {
+    if (!m_shadowPipelineIndirect) {
+        return false;
+    }
+    if (!m_shadowIndirectMapped[m_currentFrame] || !m_shadowInstanceMapped[m_currentFrame]) {
+        return false;
+    }
+    if (!m_shadowIndirectBuffers[m_currentFrame].buffer || !m_shadowInstanceBuffers[m_currentFrame].buffer) {
+        return false;
+    }
+    auto* cmds = static_cast<VkDrawIndexedIndirectCommand*>(m_shadowIndirectMapped[m_currentFrame]);
+    auto* inst = static_cast<IndirectInstanceData*>(m_shadowInstanceMapped[m_currentFrame]);
+    size_t n = 0;
+    for (auto& o : objects) {
+        if (m_materialManager.getAlphaMode(o.material) == AlphaMode::BLEND) {
+            continue;
+        }
+        if (n >= MAX_INDIRECT_DRAWS) {
+            return false;
+        }
+        cmds[n].indexCount = o.mesh->indexCount;
+        cmds[n].instanceCount = 1;
+        cmds[n].firstIndex = o.mesh->firstIndex;
+        cmds[n].vertexOffset = o.mesh->vertexOffset;
+        cmds[n].firstInstance = static_cast<uint32_t>(n);
+        inst[n].model = o.transform;
+        inst[n].materialIndex = o.material;
+        n++;
+    }
+    if (n == 0) {
+        return true;
+    }
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadowPipelineIndirect);
+    VkDescriptorSet instSet = m_shadowInstanceDescriptorSets[m_currentFrame];
+    if (instSet) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadowPipelineLayout, 3, 1, &instSet, 0,
+                                nullptr);
+    }
+    VkBuffer curVB = VK_NULL_HANDLE;
+    VkBuffer curIB = VK_NULL_HANDLE;
+    size_t runStart = 0;
+    size_t runCount = 0;
+    size_t cmdIdx = 0;
+    auto flushRun = [&]() -> void {
+        if (runCount == 0) {
+            return;
+        }
+        if (m_multiDrawIndirect) {
+            vkCmdDrawIndexedIndirect(cmd, m_shadowIndirectBuffers[m_currentFrame].buffer,
+                                     runStart * sizeof(VkDrawIndexedIndirectCommand), static_cast<uint32_t>(runCount),
+                                     sizeof(VkDrawIndexedIndirectCommand));
+        } else {
+            for (size_t k = 0; k < runCount; ++k) {
+                vkCmdDrawIndexedIndirect(cmd, m_shadowIndirectBuffers[m_currentFrame].buffer,
+                                         (runStart + k) * sizeof(VkDrawIndexedIndirectCommand), 1,
+                                         sizeof(VkDrawIndexedIndirectCommand));
+            }
+        }
+        runCount = 0;
+    };
+    for (auto& o : objects) {
+        if (m_materialManager.getAlphaMode(o.material) == AlphaMode::BLEND) {
+            continue;
+        }
+        VkBuffer vb = o.mesh->vertexBuffer.buffer;
+        VkBuffer ib = o.mesh->indexBuffer.buffer;
+        if (vb != curVB || ib != curIB) {
+            flushRun();
+            runStart = cmdIdx;
+            if (vb != curVB) {
+                VkDeviceSize off = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
+                curVB = vb;
+            }
+            if (ib != curIB) {
+                vkCmdBindIndexBuffer(cmd, ib, 0, VK_INDEX_TYPE_UINT32);
+                curIB = ib;
+            }
+        }
+        runCount++;
+        cmdIdx++;
+    }
+    flushRun();
+    (void)n;
     return true;
 }
 
@@ -1686,38 +2146,41 @@ auto Renderer::renderShadowMap(VkCommandBuffer cmd, const std::vector<RenderObje
     vkCmdSetViewport(cmd, 0, 1, &vp);
     VkRect2D sc{.offset = {.x = 0, .y = 0}, .extent = {.width = SHADOW_MAP_SIZE, .height = SHADOW_MAP_SIZE}};
     vkCmdSetScissor(cmd, 0, 1, &sc);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadowPipeline);
     {
         VkDescriptorSet curSet =
             m_globalDescriptorSets[m_currentFrame] ? m_globalDescriptorSets[m_currentFrame] : m_globalDescriptorSet;
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadowPipelineLayout, 0, 1, &curSet, 0,
                                 nullptr);
     }
-    VkBuffer curVBShadow = VK_NULL_HANDLE;
-    VkBuffer curIBShadow = VK_NULL_HANDLE;
-    for (auto& o : objects) {
-        if (m_materialManager.getAlphaMode(o.material) == AlphaMode::BLEND) {
-            continue;
+    if (m_enableIndirect && recordIndirectShadow(cmd, objects)) {
+    } else {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadowPipeline);
+        VkBuffer curVBShadow = VK_NULL_HANDLE;
+        VkBuffer curIBShadow = VK_NULL_HANDLE;
+        for (auto& o : objects) {
+            if (m_materialManager.getAlphaMode(o.material) == AlphaMode::BLEND) {
+                continue;
+            }
+            PushConstants pc{};
+            pc.model = o.transform;
+            pc.materialIndex = o.material;
+            pc.screenWidth = static_cast<float>(SHADOW_MAP_SIZE);
+            pc.screenHeight = static_cast<float>(SHADOW_MAP_SIZE);
+            vkCmdPushConstants(cmd, m_shadowPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(PushConstants), &pc);
+            VkBuffer vb = o.mesh->vertexBuffer.buffer;
+            VkBuffer ib = o.mesh->indexBuffer.buffer;
+            if (vb != curVBShadow) {
+                VkDeviceSize off = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
+                curVBShadow = vb;
+            }
+            if (ib != curIBShadow) {
+                vkCmdBindIndexBuffer(cmd, ib, 0, VK_INDEX_TYPE_UINT32);
+                curIBShadow = ib;
+            }
+            vkCmdDrawIndexed(cmd, o.mesh->indexCount, 1, o.mesh->firstIndex, o.mesh->vertexOffset, 0);
         }
-        PushConstants pc{};
-        pc.model = o.transform;
-        pc.materialIndex = o.material;
-        pc.screenWidth = static_cast<float>(SHADOW_MAP_SIZE);
-        pc.screenHeight = static_cast<float>(SHADOW_MAP_SIZE);
-        vkCmdPushConstants(cmd, m_shadowPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                           sizeof(PushConstants), &pc);
-        VkBuffer vb = o.mesh->vertexBuffer.buffer;
-        VkBuffer ib = o.mesh->indexBuffer.buffer;
-        if (vb != curVBShadow) {
-            VkDeviceSize off = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
-            curVBShadow = vb;
-        }
-        if (ib != curIBShadow) {
-            vkCmdBindIndexBuffer(cmd, ib, 0, VK_INDEX_TYPE_UINT32);
-            curIBShadow = ib;
-        }
-        vkCmdDrawIndexed(cmd, o.mesh->indexCount, 1, o.mesh->firstIndex, o.mesh->vertexOffset, 0);
     }
     vkCmdEndRendering(cmd);
     VkImageMemoryBarrier b1{};
@@ -2381,13 +2844,13 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                     if (aBlend != bBlend) {
                         return !aBlend && bBlend;
                     }
+                    if (a.material != b.material) {
+                        return a.material < b.material;
+                    }
                     auto pa = glm::vec3(a.transform[3]);
                     auto pb = glm::vec3(b.transform[3]);
                     float da = glm::dot(camPos - pa, camPos - pa);
                     float db = glm::dot(camPos - pb, camPos - pb);
-                    if (std::fabs(da - db) < 1e-4f) {
-                        return a.material < b.material;
-                    }
                     if (aBlend) {
                         return da > db;
                     }
@@ -2758,6 +3221,8 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depthAttachment.clearValue = depthClear2;
 
+    const bool USE_SECONDARY = m_enableSecondary && !m_enableIndirect && renderList.size() >= 64;
+
     VkRenderingInfo renderingInfo{};
     renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     renderingInfo.renderArea = {.offset = {.x = 0, .y = 0}, .extent = m_swapchainExtent};
@@ -2765,8 +3230,9 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
     renderingInfo.colorAttachmentCount = 1;
     renderingInfo.pColorAttachments = &colorAttachment;
     renderingInfo.pDepthAttachment = &depthAttachment;
-    if (m_enableSecondary && renderList.size() >= 64) {
-        renderingInfo.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+    if (USE_SECONDARY) {
+        renderingInfo.flags = static_cast<VkRenderingFlags>(VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT |
+                                                            VK_RENDERING_CONTENTS_INLINE_BIT_KHR);
     }
 
     vkCmdBeginRendering(cmd, &renderingInfo);
@@ -2851,7 +3317,7 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
             vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_queryPool, 8);
         }
 
-        if (m_enableSecondary && renderList.size() >= 64) {
+        if (USE_SECONDARY) {
             auto& pools = m_secondaryPools[m_currentFrame];
             auto& cmds = m_secondaryCmds[m_currentFrame];
             size_t threads = m_cullPool.size();
@@ -2929,7 +3395,30 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                                     nullptr);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 2, 1,
                                     &m_materialSsboDescriptorSet, 0, nullptr);
-            drawRange(cmd, 0, renderList.size());
+            VkDescriptorSet instSet = m_instanceDescriptorSets[m_currentFrame];
+            if (m_enableIndirect && instSet) {
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 3, 1, &instSet, 0,
+                                        nullptr);
+            }
+            bool indirectDone = false;
+            if (m_enableIndirect) {
+                size_t blendStart = renderList.size();
+                for (size_t i = 0; i < renderList.size(); i++) {
+                    if (m_materialManager.getAlphaMode(renderList[i].material) == AlphaMode::BLEND) {
+                        blendStart = i;
+                        break;
+                    }
+                }
+                if (recordIndirectMain(cmd, renderList, renderExtent, doPrepass)) {
+                    indirectDone = true;
+                    if (blendStart < renderList.size()) {
+                        drawRange(cmd, blendStart, renderList.size());
+                    }
+                }
+            }
+            if (!indirectDone) {
+                drawRange(cmd, 0, renderList.size());
+            }
         }
 
         vkCmdEndRendering(cmd);
@@ -3172,6 +3661,7 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
             ImGui::Checkbox("Z-Prepass", &m_enableDepthPrepass);
             ImGui::Checkbox("Frustum Cull", &m_enableFrustumCulling);
             ImGui::Checkbox("Secondary CBs", &m_enableSecondary);
+            ImGui::Checkbox("Indirect", &m_enableIndirect);
             ImGui::Checkbox("Shadows", &m_enableShadows);
             if (m_enableShadows) {
                 ImGui::SameLine();
@@ -3422,12 +3912,53 @@ auto Renderer::shutdown() -> void {
     m_cameraMappedLegacy = nullptr;
     m_lightMappedLegacy = nullptr;
 
+    for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        if (m_indirectMapped[i]) {
+            vmaUnmapMemory(m_vmaAllocator.get(), m_indirectBuffers[i].allocation);
+            m_indirectMapped[i] = nullptr;
+        }
+        if (m_instanceMapped[i]) {
+            vmaUnmapMemory(m_vmaAllocator.get(), m_instanceBuffers[i].allocation);
+            m_instanceMapped[i] = nullptr;
+        }
+        if (m_indirectBuffers[i].buffer) {
+            m_bufferManager.destroyBuffer(m_indirectBuffers[i]);
+            m_indirectBuffers[i] = {};
+        }
+        if (m_instanceBuffers[i].buffer) {
+            m_bufferManager.destroyBuffer(m_instanceBuffers[i]);
+            m_instanceBuffers[i] = {};
+        }
+        if (m_shadowIndirectMapped[i]) {
+            vmaUnmapMemory(m_vmaAllocator.get(), m_shadowIndirectBuffers[i].allocation);
+            m_shadowIndirectMapped[i] = nullptr;
+        }
+        if (m_shadowInstanceMapped[i]) {
+            vmaUnmapMemory(m_vmaAllocator.get(), m_shadowInstanceBuffers[i].allocation);
+            m_shadowInstanceMapped[i] = nullptr;
+        }
+        if (m_shadowIndirectBuffers[i].buffer) {
+            m_bufferManager.destroyBuffer(m_shadowIndirectBuffers[i]);
+            m_shadowIndirectBuffers[i] = {};
+        }
+        if (m_shadowInstanceBuffers[i].buffer) {
+            m_bufferManager.destroyBuffer(m_shadowInstanceBuffers[i]);
+            m_shadowInstanceBuffers[i] = {};
+        }
+        m_shadowInstanceDescriptorSets[i] = VK_NULL_HANDLE;
+        m_instanceDescriptorSets[i] = VK_NULL_HANDLE;
+    }
+
     m_bufferManager.destroy();
 
     destroyPipelines();
     destroyShadowResources();
     if (m_shadowPipeline) {
         vkDestroyPipeline(m_device, m_shadowPipeline, nullptr);
+    }
+    if (m_shadowPipelineIndirect) {
+        vkDestroyPipeline(m_device, m_shadowPipelineIndirect, nullptr);
+        m_shadowPipelineIndirect = VK_NULL_HANDLE;
     }
     if (m_shadowPipelineLayout) {
         vkDestroyPipelineLayout(m_device, m_shadowPipelineLayout, nullptr);
@@ -3488,6 +4019,10 @@ auto Renderer::shutdown() -> void {
     }
     if (m_materialSsboDescLayout) {
         vkDestroyDescriptorSetLayout(m_device, m_materialSsboDescLayout, nullptr);
+    }
+    if (m_instanceDescLayout) {
+        vkDestroyDescriptorSetLayout(m_device, m_instanceDescLayout, nullptr);
+        m_instanceDescLayout = VK_NULL_HANDLE;
     }
     m_descriptorAllocator.destroy();
 

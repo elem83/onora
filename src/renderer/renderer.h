@@ -33,6 +33,17 @@ struct PushConstants {
     float _pad0;
 };
 
+struct IndirectInstanceData {
+    glm::mat4 model{1.0f};
+    uint32_t materialIndex = 0;
+    uint32_t _pad0 = 0;
+    uint32_t _pad1 = 0;
+    uint32_t _pad2 = 0;
+};
+static_assert(sizeof(IndirectInstanceData) == 80);
+
+inline constexpr uint32_t MAX_INDIRECT_DRAWS = 4096;
+
 class Renderer {
    public:
     Renderer() = default;
@@ -91,6 +102,13 @@ class Renderer {
 
     auto createMaterialDescriptorSet(MaterialHandle material) -> VkDescriptorSet;
     auto updateMaterialSsboDescriptor() -> void;
+    auto updateInstanceDescriptors() -> void;
+    auto setIndirectEnabled(bool enabled) -> void {
+        m_enableIndirect = enabled;
+    }
+    [[nodiscard]] auto isIndirectEnabled() const -> bool {
+        return m_enableIndirect;
+    }
     auto updateIBLDescriptors() -> void;
     auto updateSkyboxDescriptor() -> void;
     auto clearMaterialDescriptorSets() -> void {
@@ -150,6 +168,10 @@ class Renderer {
     auto createShadowResources() -> bool;
     auto destroyShadowResources() -> void;
     auto createShadowPipeline() -> bool;
+    auto createIndirectPipelines() -> bool;
+    auto recordIndirectMain(VkCommandBuffer cmd, const std::vector<RenderObject>& list, VkExtent2D extent,
+                            bool doPrepass) -> bool;
+    auto recordIndirectShadow(VkCommandBuffer cmd, const std::vector<RenderObject>& objects) -> bool;
     auto renderShadowMap(VkCommandBuffer cmd, const std::vector<RenderObject>& objects) -> void;
     auto applyPendingMsaaChange() -> void;
 
@@ -194,6 +216,8 @@ class Renderer {
     VkPipeline m_meshPipelineNoWrite = VK_NULL_HANDLE;
     bool m_enableDepthPrepass = false;
     bool m_enableFrustumCulling = true;
+    bool m_enableIndirect = false;
+    bool m_multiDrawIndirect = false;
 
     VmaAllocatorWrapper m_vmaAllocator;
 
@@ -201,9 +225,23 @@ class Renderer {
     VkDescriptorSetLayout m_globalDescLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_materialDescLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_materialSsboDescLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_instanceDescLayout = VK_NULL_HANDLE;
     VkDescriptorSet m_globalDescriptorSet = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_globalDescriptorSets{};
     VkDescriptorSet m_materialSsboDescriptorSet = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_instanceDescriptorSets{};
+    std::array<GpuBuffer, MAX_FRAMES_IN_FLIGHT> m_indirectBuffers{};
+    std::array<void*, MAX_FRAMES_IN_FLIGHT> m_indirectMapped{};
+    std::array<GpuBuffer, MAX_FRAMES_IN_FLIGHT> m_instanceBuffers{};
+    std::array<void*, MAX_FRAMES_IN_FLIGHT> m_instanceMapped{};
+    std::array<GpuBuffer, MAX_FRAMES_IN_FLIGHT> m_shadowIndirectBuffers{};
+    std::array<void*, MAX_FRAMES_IN_FLIGHT> m_shadowIndirectMapped{};
+    std::array<GpuBuffer, MAX_FRAMES_IN_FLIGHT> m_shadowInstanceBuffers{};
+    std::array<void*, MAX_FRAMES_IN_FLIGHT> m_shadowInstanceMapped{};
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_shadowInstanceDescriptorSets{};
+    VkPipeline m_meshPipelineIndirect = VK_NULL_HANDLE;
+    VkPipeline m_meshPipelineNoWriteIndirect = VK_NULL_HANDLE;
+    VkPipeline m_shadowPipelineIndirect = VK_NULL_HANDLE;
 
     std::array<GpuBuffer, MAX_FRAMES_IN_FLIGHT> m_cameraUBOs{};
     std::array<GpuBuffer, MAX_FRAMES_IN_FLIGHT> m_lightSSBOs{};

@@ -248,6 +248,37 @@ while(I LESS SHADER_DEFS_LEN)
     list(APPEND SPV_OUTPUTS ${SPV_FILE})
 endwhile()
 
+set(INDIRECT_DEFS
+    mesh.slang vertex meshVertex mesh_vert_indirect
+    shadow.slang vertex shadowVertex shadow_vert_indirect
+)
+list(LENGTH INDIRECT_DEFS INDIRECT_DEFS_LEN)
+set(I 0)
+while(I LESS INDIRECT_DEFS_LEN)
+    list(GET INDIRECT_DEFS ${I}     SLANG_FILE)
+    math(EXPR I "${I} + 1")
+    list(GET INDIRECT_DEFS ${I}     STAGE)
+    math(EXPR I "${I} + 1")
+    list(GET INDIRECT_DEFS ${I}     ENTRY)
+    math(EXPR I "${I} + 1")
+    list(GET INDIRECT_DEFS ${I}     OUTPUT_NAME)
+    math(EXPR I "${I} + 1")
+
+    set(SPV_FILE ${SHADER_OUT_DIR}/${OUTPUT_NAME}.spv)
+
+    add_custom_command(
+        OUTPUT ${SPV_FILE}
+        COMMAND ${SLANGC} -target spirv -stage ${STAGE} -entry ${ENTRY}
+                -D USE_INDIRECT=1
+                -o ${SPV_FILE} ${SHADER_DIR}/${SLANG_FILE}
+        DEPENDS ${SHADER_DIR}/${SLANG_FILE}
+        COMMENT "Compiling ${SLANG_FILE} [${STAGE}:${ENTRY}] -> ${OUTPUT_NAME}.spv (indirect)"
+        VERBATIM
+    )
+
+    list(APPEND SPV_OUTPUTS ${SPV_FILE})
+endwhile()
+
 if(GLSLC)
     foreach(FFX_SHADER ${FFX_GLSL_SHADERS})
         set(GLSL_SRC ${CMAKE_SOURCE_DIR}/shaders/ffx/${FFX_SHADER}.glsl)

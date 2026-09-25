@@ -424,9 +424,6 @@ auto GltfLoader::load(const std::string& path, BufferManager& bufferManager, Tex
             off.firstIndex = static_cast<uint32_t>(allIndices.size());
             off.indexCount = res.indexCount;
             off.vertexOffset = static_cast<int32_t>(allVertices.size());
-            for (auto& ix : res.indices) {
-                ix += static_cast<uint32_t>(off.vertexOffset);
-            }
             allVertices.insert(allVertices.end(), res.vertices.begin(), res.vertices.end());
             allIndices.insert(allIndices.end(), res.indices.begin(), res.indices.end());
             offsets.push_back(off);

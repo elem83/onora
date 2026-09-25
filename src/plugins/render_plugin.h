@@ -26,6 +26,7 @@ class RenderPlugin : public Plugin {
 
             renderer->getMaterialManager().uploadToGpu();
             renderer->updateMaterialSsboDescriptor();
+            renderer->updateInstanceDescriptors();
             for (uint32_t i = 0; i < renderer->getMaterialManager().getMaterialCount(); i++) {
                 renderer->createMaterialDescriptorSet(i);
             }
