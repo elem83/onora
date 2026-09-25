@@ -16,6 +16,7 @@
 #include <print>
 #include <random>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace {
 auto toVec3(const std::array<float, 3>& a) -> glm::vec3 {
@@ -278,9 +279,14 @@ auto SceneManager::clear(PhysicsWorld* physics, BufferManager& bufferManager, bo
     }
     pruneDeadHierarchyLinks();
     for (auto& mesh : m_meshes) {
+        std::unordered_set<VkBuffer> seenVB, seenIB;
         for (auto& prim : mesh.primitives) {
-            bufferManager.destroyBuffer(prim.vertexBuffer);
-            bufferManager.destroyBuffer(prim.indexBuffer);
+            if (prim.vertexBuffer.buffer && seenVB.insert(prim.vertexBuffer.buffer).second) {
+                bufferManager.destroyBuffer(prim.vertexBuffer);
+            }
+            if (prim.indexBuffer.buffer && seenIB.insert(prim.indexBuffer.buffer).second) {
+                bufferManager.destroyBuffer(prim.indexBuffer);
+            }
         }
     }
     m_meshes.clear();
@@ -323,9 +329,14 @@ auto SceneManager::clearAll(PhysicsWorld* physics, BufferManager& bufferManager)
         invalidatePhysicsHandles();
     }
     for (auto& mesh : m_meshes) {
+        std::unordered_set<VkBuffer> seenVB, seenIB;
         for (auto& prim : mesh.primitives) {
-            bufferManager.destroyBuffer(prim.vertexBuffer);
-            bufferManager.destroyBuffer(prim.indexBuffer);
+            if (prim.vertexBuffer.buffer && seenVB.insert(prim.vertexBuffer.buffer).second) {
+                bufferManager.destroyBuffer(prim.vertexBuffer);
+            }
+            if (prim.indexBuffer.buffer && seenIB.insert(prim.indexBuffer.buffer).second) {
+                bufferManager.destroyBuffer(prim.indexBuffer);
+            }
         }
     }
     m_meshes.clear();
@@ -948,9 +959,16 @@ auto SceneManager::unloadScene(SceneHandle handle, PhysicsWorld* physics, Buffer
             m_meshOwners[i] = INVALID_SCENE;
             continue;
         }
-        for (auto& prim : m_meshes[i].primitives) {
-            bufferManager.destroyBuffer(prim.vertexBuffer);
-            bufferManager.destroyBuffer(prim.indexBuffer);
+        {
+            std::unordered_set<VkBuffer> seenVB, seenIB;
+            for (auto& prim : m_meshes[i].primitives) {
+                if (prim.vertexBuffer.buffer && seenVB.insert(prim.vertexBuffer.buffer).second) {
+                    bufferManager.destroyBuffer(prim.vertexBuffer);
+                }
+                if (prim.indexBuffer.buffer && seenIB.insert(prim.indexBuffer.buffer).second) {
+                    bufferManager.destroyBuffer(prim.indexBuffer);
+                }
+            }
         }
         m_meshes[i].primitives.clear();
         m_meshOwners[i] = INVALID_SCENE;

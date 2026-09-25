@@ -390,23 +390,70 @@ auto GltfLoader::load(const std::string& path, BufferManager& bufferManager, Tex
     }
     for (cgltf_size i = 0; i < data->meshes_count; i++) {
         MeshData meshData;
+        size_t totalV = 0, totalI = 0;
+        for (auto& res : meshResults[i]) {
+            if (!res.valid) {
+                continue;
+            }
+            totalV += res.vertices.size();
+            totalI += res.hasIndices ? res.indices.size() : res.vertices.size();
+        }
+        std::vector<Vertex> allVertices;
+        allVertices.reserve(totalV);
+        std::vector<uint32_t> allIndices;
+        allIndices.reserve(totalI);
+        struct PrimOffset {
+            uint32_t firstIndex = 0;
+            uint32_t indexCount = 0;
+            int32_t vertexOffset = 0;
+        };
+        std::vector<PrimOffset> offsets;
+        offsets.reserve(meshResults[i].size());
+        for (auto& res : meshResults[i]) {
+            if (!res.valid) {
+                continue;
+            }
+            if (!res.hasIndices) {
+                res.indices.resize(res.vertices.size());
+                for (size_t k = 0; k < res.vertices.size(); k++) {
+                    res.indices[k] = static_cast<uint32_t>(k);
+                }
+                res.hasIndices = true;
+            }
+            PrimOffset off{};
+            off.firstIndex = static_cast<uint32_t>(allIndices.size());
+            off.indexCount = res.indexCount;
+            off.vertexOffset = static_cast<int32_t>(allVertices.size());
+            for (auto& ix : res.indices) {
+                ix += static_cast<uint32_t>(off.vertexOffset);
+            }
+            allVertices.insert(allVertices.end(), res.vertices.begin(), res.vertices.end());
+            allIndices.insert(allIndices.end(), res.indices.begin(), res.indices.end());
+            offsets.push_back(off);
+        }
+        GpuBuffer sharedVB = bufferManager.createVertexBuffer(allVertices);
+        GpuBuffer sharedIB = bufferManager.createIndexBuffer(allIndices);
+        size_t k = 0;
         for (auto& res : meshResults[i]) {
             if (!res.valid) {
                 continue;
             }
             MeshPrimitive meshPrim{};
-            meshPrim.vertexBuffer = bufferManager.createVertexBuffer(res.vertices);
+            meshPrim.vertexBuffer = sharedVB;
+            meshPrim.indexBuffer = sharedIB;
+            meshPrim.firstIndex = offsets[k].firstIndex;
+            meshPrim.vertexOffset = offsets[k].vertexOffset;
             meshPrim.materialIndex = res.materialIndex;
             meshPrim.aabbMin = res.bmin;
             meshPrim.aabbMax = res.bmax;
             meshPrim.hasBounds = true;
             if (res.hasIndices) {
                 meshPrim.indexCount = res.indexCount;
-                meshPrim.indexBuffer = bufferManager.createIndexBuffer(res.indices);
             } else {
                 meshPrim.indexCount = res.indexCount;
             }
             meshData.primitives.push_back(meshPrim);
+            k++;
         }
         out.meshes.push_back(std::move(meshData));
     }

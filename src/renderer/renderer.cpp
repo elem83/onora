@@ -1717,7 +1717,7 @@ auto Renderer::renderShadowMap(VkCommandBuffer cmd, const std::vector<RenderObje
             vkCmdBindIndexBuffer(cmd, ib, 0, VK_INDEX_TYPE_UINT32);
             curIBShadow = ib;
         }
-        vkCmdDrawIndexed(cmd, o.mesh->indexCount, 1, 0, 0, 0);
+        vkCmdDrawIndexed(cmd, o.mesh->indexCount, 1, o.mesh->firstIndex, o.mesh->vertexOffset, 0);
     }
     vkCmdEndRendering(cmd);
     VkImageMemoryBarrier b1{};
@@ -2712,7 +2712,7 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                 vkCmdBindIndexBuffer(cmd, ib, 0, VK_INDEX_TYPE_UINT32);
                 curIBPre = ib;
             }
-            vkCmdDrawIndexed(cmd, obj.mesh->indexCount, 1, 0, 0, 0);
+            vkCmdDrawIndexed(cmd, obj.mesh->indexCount, 1, obj.mesh->firstIndex, obj.mesh->vertexOffset, 0);
         }
         vkCmdEndRendering(cmd);
         VkImageMemoryBarrier depthBarrier2{};
@@ -2841,7 +2841,7 @@ auto Renderer::drawFrame(GLFWwindow* window, const std::vector<RenderObject>& ob
                 vkCmdBindIndexBuffer(c, ib, 0, VK_INDEX_TYPE_UINT32);
                 curIB = ib;
             }
-            vkCmdDrawIndexed(c, obj.mesh->indexCount, 1, 0, 0, 0);
+            vkCmdDrawIndexed(c, obj.mesh->indexCount, 1, obj.mesh->firstIndex, obj.mesh->vertexOffset, 0);
         }
     };
 

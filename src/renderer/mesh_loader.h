@@ -14,6 +14,8 @@ struct MeshPrimitive {
     GpuBuffer vertexBuffer;
     GpuBuffer indexBuffer;
     uint32_t indexCount = 0;
+    uint32_t firstIndex = 0;
+    int32_t vertexOffset = 0;
     MaterialHandle materialIndex = 0;
     glm::vec3 aabbMin{FLT_MAX, FLT_MAX, FLT_MAX};
     glm::vec3 aabbMax{-FLT_MAX, -FLT_MAX, -FLT_MAX};
