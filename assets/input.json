@@ -1,0 +1,25 @@
+{
+  "contexts": [
+    {
+      "name": "Gameplay",
+      "priority": 0,
+      "enabled": true,
+      "consumeInputs": true,
+      "actions": {
+        "Quit": [{ "device": "keyboard", "key": "Escape" }],
+        "Jump": [{ "device": "keyboard", "key": "Space" }],
+        "Sprint": [{ "device": "keyboard", "key": "LeftShift" }],
+        "Look": [{ "device": "mouse", "button": "MouseRight" }],
+        "Fire": [{ "device": "mouse", "button": "MouseLeft" }],
+        "ToggleCursor": [{ "device": "keyboard", "key": "Tab" }],
+        "Pause": [{ "device": "keyboard", "key": "P" }],
+        "Reset": [{ "device": "keyboard", "key": "R" }]
+      },
+      "axes": {
+        "MoveForward": [{ "negative": "S", "positive": "W", "scale": 1.000 }],
+        "MoveRight": [{ "negative": "A", "positive": "D", "scale": 1.000 }],
+        "MoveUp": [{ "negative": "Q", "positive": "E", "scale": 1.000 }]
+      }
+    }
+  ]
+}

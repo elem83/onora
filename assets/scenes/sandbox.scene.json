@@ -1,0 +1,324 @@
+{
+  "name": "Sandbox Arena",
+  "module": "libsandbox_game_module.so",
+  "camera": {
+    "position": [0.0000, 3.6000, 10.5000],
+    "yawDeg": -90.0000,
+    "pitchDeg": -16.0000,
+    "fovDeg": 60.0000,
+    "scripts": ["FollowCamera"]
+  },
+  "environment": {
+    "sunElevationDeg": 32.0000,
+    "sunAzimuthDeg": 42.0000,
+    "exposureEv": 0.0000,
+    "bloomStrength": 0.0800
+  },
+  "entities": [
+    {
+      "name": "Start Platform",
+      "asset": "assets/cube.gltf",
+      "position": [0.0000, -0.5000, 4.5000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [10.0000, 0.5000, 9.0000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "restitution": 0.1500,
+        "friction": 0.7000
+      }
+    },
+    {
+      "name": "Mid Platform",
+      "asset": "assets/cube.gltf",
+      "position": [0.0000, -0.5000, -7.5000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [10.0000, 0.5000, 6.0000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "restitution": 0.1500,
+        "friction": 0.7000
+      }
+    },
+    {
+      "name": "Moving Bridge",
+      "asset": "assets/cube.gltf",
+      "position": [0.0000, -0.3500, -2.2500],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [3.0000, 0.2500, 3.2000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "kinematic",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "restitution": 0.0500,
+        "friction": 0.9500
+      },
+      "scripts": ["KinematicPlatform"]
+    },
+    {
+      "name": "Side Wall Left",
+      "asset": "assets/cube.gltf",
+      "position": [-4.7500, 1.2500, 4.5000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [0.5000, 3.0000, 9.0000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "restitution": 0.1000,
+        "friction": 0.6000
+      }
+    },
+    {
+      "name": "Side Wall Right",
+      "asset": "assets/cube.gltf",
+      "position": [4.7500, 1.2500, 4.5000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [0.5000, 3.0000, 9.0000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "restitution": 0.1000,
+        "friction": 0.6000
+      }
+    },
+    {
+      "name": "Player",
+      "asset": "assets/cube.gltf",
+      "position": [0.0000, 1.0000, 6.5000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [0.6500, 1.1500, 0.6500],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "dynamic",
+        "shape": "capsule",
+        "radius": 0.4800,
+        "halfHeight": 0.2500,
+        "mass": 1.6000,
+        "restitution": 0.0200,
+        "friction": 0.2500,
+        "lockRotation": [true, true, true]
+      },
+      "scripts": ["PlayerController"]
+    },
+    {
+      "name": "Shot Beam",
+      "asset": "assets/cube.gltf",
+      "position": [0.0000, -10.0000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [0.0450, 0.0450, 1.0000],
+      "visible": false,
+      "castShadows": false
+    },
+    {
+      "name": "Crate L",
+      "asset": "assets/cube.gltf",
+      "position": [-0.5200, 0.1750, 2.2000],
+      "rotationDeg": [0.0000, 4.0000, 0.0000],
+      "scale": [0.8500, 0.8500, 0.8500],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "dynamic",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "mass": 1.0000,
+        "restitution": 0.3000,
+        "friction": 0.6000
+      }
+    },
+    {
+      "name": "Crate R",
+      "asset": "assets/cube.gltf",
+      "position": [0.5200, 0.1750, 2.2000],
+      "rotationDeg": [0.0000, -4.0000, 0.0000],
+      "scale": [0.8500, 0.8500, 0.8500],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "dynamic",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "mass": 1.0000,
+        "restitution": 0.3000,
+        "friction": 0.6000
+      }
+    },
+    {
+      "name": "Crate Top",
+      "asset": "assets/cube.gltf",
+      "position": [0.0000, 1.0000, 2.2000],
+      "rotationDeg": [0.0000, 18.0000, 0.0000],
+      "scale": [0.7500, 0.7500, 0.7500],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "dynamic",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "mass": 0.7500,
+        "restitution": 0.4000,
+        "friction": 0.6000
+      }
+    },
+    {
+      "name": "Checkpoint Pad",
+      "asset": "assets/cube.gltf",
+      "position": [0.0000, -0.1800, -5.6000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [2.2000, 0.1400, 2.2000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "restitution": 0.1000,
+        "friction": 0.7000
+      }
+    },
+    {
+      "name": "Checkpoint Zone",
+      "asset": "",
+      "position": [0.0000, 0.5000, -5.6000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [2.0000, 1.0000, 2.0000],
+      "visible": false,
+      "castShadows": false,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "isTrigger": true
+      },
+      "scripts": ["CheckpointTrigger"]
+    },
+    {
+      "name": "Tower 1",
+      "asset": "assets/cube.gltf",
+      "position": [-1.8000, 0.2500, -8.5000],
+      "rotationDeg": [0.0000, 10.0000, 0.0000],
+      "scale": [0.8500, 0.8500, 0.8500],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "dynamic",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "mass": 0.9000,
+        "restitution": 0.3500,
+        "friction": 0.6000
+      }
+    },
+    {
+      "name": "Tower 2",
+      "asset": "assets/cube.gltf",
+      "position": [1.8000, 0.2500, -8.5000],
+      "rotationDeg": [0.0000, -12.0000, 0.0000],
+      "scale": [0.8500, 0.8500, 0.8500],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "dynamic",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "mass": 0.9000,
+        "restitution": 0.3500,
+        "friction": 0.6000
+      }
+    },
+    {
+      "name": "Goal Step",
+      "asset": "assets/cube.gltf",
+      "position": [0.0000, -0.1000, -11.4000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [2.4000, 0.3000, 1.4000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "restitution": 0.1000,
+        "friction": 0.7000
+      }
+    },
+    {
+      "name": "Goal Platform",
+      "asset": "assets/cube.gltf",
+      "position": [0.0000, 0.0500, -13.2000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [3.2000, 0.4000, 3.2000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "restitution": 0.1000,
+        "friction": 0.7000
+      }
+    },
+    {
+      "name": "Goal Zone",
+      "asset": "",
+      "position": [0.0000, 0.8500, -13.2000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [2.8000, 1.2000, 2.8000],
+      "visible": false,
+      "castShadows": false,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "isTrigger": true
+      },
+      "scripts": ["GoalTrigger"]
+    }
+  ],
+  "lights": [
+    {
+      "name": "Fill Light",
+      "position": [-2.8000, 3.2000, 3.8000],
+      "color": [1.0000, 0.8400, 0.6800],
+      "intensity": 60.0000,
+      "radius": 11.0000
+    },
+    {
+      "name": "Checkpoint Light",
+      "position": [0.0000, 1.6000, -5.6000],
+      "color": [0.2500, 0.5500, 1.0000],
+      "intensity": 22.0000,
+      "radius": 6.0000
+    },
+    {
+      "name": "Goal Beacon",
+      "position": [0.0000, 2.0000, -13.2000],
+      "color": [0.3000, 1.0000, 0.5500],
+      "intensity": 55.0000,
+      "radius": 8.0000
+    },
+    {
+      "name": "Impact Light",
+      "position": [0.0000, -10.0000, 0.0000],
+      "color": [1.0000, 0.7200, 0.3000],
+      "intensity": 0.0000,
+      "radius": 9.0000
+    }
+  ]
+}

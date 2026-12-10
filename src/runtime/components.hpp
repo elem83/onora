@@ -1,0 +1,113 @@
+#pragma once
+
+#include <cstdint>
+
+#include "runtime/ecs.hpp"
+
+#include <blutmond.hpp>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace onora {
+
+class Script;
+
+enum class BodyMotion : uint8_t {
+    None,
+    Static,
+    Dynamic,
+    Kinematic,
+};
+
+enum class ColliderShape : uint8_t {
+    Box,
+    Sphere,
+    Capsule,
+    Cylinder,
+    Mesh,
+};
+
+struct SpawnedInstance {
+    blutmond::scene::InstanceHandle handle{};
+    glm::mat4 localWorld{1.0F};
+};
+
+struct NameComponent {
+    std::string name = "Entity";
+};
+
+struct TransformComponent {
+    glm::vec3 position{0.0F, 0.0F, 0.0F};
+    glm::vec3 rotationDeg{0.0F, 0.0F, 0.0F};
+    glm::vec3 scale{1.0F, 1.0F, 1.0F};
+    glm::mat4 worldMatrix{1.0F};
+
+    [[nodiscard]] auto localMatrix() const -> glm::mat4 {
+        glm::mat4 m{1.0F};
+        m = glm::translate(m, position);
+        m = glm::rotate(m, glm::radians(rotationDeg.y), glm::vec3{0.0F, 1.0F, 0.0F});
+        m = glm::rotate(m, glm::radians(rotationDeg.x), glm::vec3{1.0F, 0.0F, 0.0F});
+        m = glm::rotate(m, glm::radians(rotationDeg.z), glm::vec3{0.0F, 0.0F, 1.0F});
+        m = glm::scale(m, scale);
+        return m;
+    }
+};
+
+struct HierarchyComponent {
+    Entity parent = Entity::null();
+    std::vector<Entity> children;
+};
+
+struct MeshComponent {
+    std::string asset;
+    bool visible = true;
+    bool castShadows = true;
+    std::vector<SpawnedInstance> instances;
+};
+
+struct PointLightComponent {
+    glm::vec3 color{1.0F, 0.95F, 0.9F};
+    float intensity = 10.0F;
+    float radius = 10.0F;
+    blutmond::scene::LightHandle handle{};
+};
+
+struct RigidBodyComponent {
+    BodyMotion motion = BodyMotion::None;
+    float mass = 1.0F;
+    float restitution = 0.25F;
+    float friction = 0.6F;
+    bool lockRotationX = false;
+    bool lockRotationY = false;
+    bool lockRotationZ = false;
+};
+
+struct ColliderComponent {
+    ColliderShape shape = ColliderShape::Box;
+    glm::vec3 halfExtents{0.5F, 0.5F, 0.5F};
+    float radius = 0.5F;
+    float halfHeight = 0.5F;
+    glm::vec3 offset{0.0F, 0.0F, 0.0F};
+    bool isTrigger = false;
+};
+
+struct CameraComponent {
+    float fovDeg = 60.0F;
+    bool active = true;
+};
+
+struct ScriptSlot {
+    std::string typeName;
+    bool enabled = true;
+    bool started = false;
+    std::shared_ptr<Script> instance;
+};
+
+struct ScriptComponent {
+    std::vector<ScriptSlot> slots;
+};
+
+}  // namespace onora

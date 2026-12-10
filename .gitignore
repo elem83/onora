@@ -6,3 +6,7 @@ compile_commands.json
 *.spv
 imgui.ini
 o0/target/
+cache/
+assets/scenes/*
+!assets/scenes/*.scene.json
+__pycache__/
