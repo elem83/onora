@@ -31,6 +31,7 @@ struct RuntimeConfig {
     VkExtent2D extent{.width = 1280, .height = 720};
     bool validationLayers = false;
     bool headless = false;
+    bool taa = false;
     std::optional<blutmond::ContextConfig> adoptedContext;
     TextureConfig textures;
 };
@@ -109,6 +110,8 @@ class Runtime {
                         const blutmond::RenderTarget& target, float smoothedFrameMs);
 
     void applyTextureConfig(const TextureConfig& config);
+    [[nodiscard]] auto taaEnabled() const -> bool;
+    void setTaaEnabled(bool enabled);
     [[nodiscard]] auto textureLoadSettings() const -> blutmond::SceneLoadSettings;
 
     auto world() -> World& {

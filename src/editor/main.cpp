@@ -563,6 +563,12 @@ class EditorApp final : public onora::Application {
             ImGui::MenuItem("Assets", nullptr, &showAssets_);
             ImGui::MenuItem("Profiler", nullptr, &showProfiler_);
             ImGui::MenuItem("All Colliders", nullptr, &showAllColliders_);
+            ImGui::Separator();
+            bool taaEnabled = runtime().taaEnabled();
+            if (ImGui::MenuItem("TAA", nullptr, &taaEnabled)) {
+                runtime().setTaaEnabled(taaEnabled);
+                setRenderViewPaused(false);
+            }
             ImGui::EndMenu();
         }
         ImGui::EndMainMenuBar();
@@ -1828,6 +1834,10 @@ auto createApplication(int argc, char** argv) -> std::unique_ptr<Application> {
             config.headless = true;
         } else if (arg == "--validation") {
             config.validationLayers = true;
+        } else if (arg == "--taa") {
+            config.taa = true;
+        } else if (arg == "--no-taa") {
+            config.taa = false;
         }
     }
 

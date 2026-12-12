@@ -91,6 +91,10 @@ auto createApplication(int argc, char** argv) -> std::unique_ptr<Application> {
             config.headless = true;
         } else if (arg == "--validation") {
             config.validationLayers = true;
+        } else if (arg == "--taa") {
+            config.taa = true;
+        } else if (arg == "--no-taa") {
+            config.taa = false;
         }
     }
 

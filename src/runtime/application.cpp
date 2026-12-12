@@ -263,6 +263,7 @@ struct Application::EditorHostState {
               .extent = panelExtent,
               .validationLayers = config.validationLayers,
               .headless = true,
+              .taa = config.taa,
               .adoptedContext =
                   blutmond::ContextConfig{
                       .validationStrict = config.validationLayers,
@@ -438,6 +439,7 @@ Application::Application(ApplicationConfig config) : config_(std::move(config)) 
             .extent = config_.extent,
             .validationLayers = config_.validationLayers,
             .headless = config_.headless,
+            .taa = config.taa,
             .adoptedContext = std::nullopt,
         });
     }

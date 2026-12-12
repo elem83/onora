@@ -26,6 +26,7 @@ struct ApplicationConfig {
     AppMode mode = AppMode::Standalone;
     bool validationLayers = false;
     bool headless = false;
+    bool taa = false;
     std::filesystem::path screenshotPath;
     uint32_t maxFrames = 0;
 };

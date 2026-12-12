@@ -91,6 +91,7 @@ Runtime::AdoptedState::AdoptedState(const blutmond::ContextConfig& cfg)
 Runtime::Runtime(const RuntimeConfig& config) : textures_(config.textures) {
     settings_ = std::make_unique<blutmond::Settings>(blutmond::defaultSettings());
     settings_->maxTextureSize = config.textures.maxSize;
+    settings_->taa = config.taa;
 
     if (config.adoptedContext.has_value()) {
         adopted_ = std::make_unique<AdoptedState>(*config.adoptedContext);
@@ -176,6 +177,23 @@ auto Runtime::textureLoadSettings() const -> blutmond::SceneLoadSettings {
 
 void Runtime::applyTextureConfig(const TextureConfig& config) {
     textures_ = config;
+}
+
+auto Runtime::taaEnabled() const -> bool {
+    return settings_ != nullptr && settings_->taa;
+}
+
+void Runtime::setTaaEnabled(const bool enabled) {
+    if (settings_ == nullptr || settings_->taa == enabled) {
+        return;
+    }
+    settings_->taa = enabled;
+    if (view_) {
+        view_->resetHistory();
+    }
+    if (renderer_) {
+        renderer_->configureScene(*scene_, *settings_, view_->extent());
+    }
 }
 
 auto Runtime::createEntityFromDesc(const SceneEntity& desc, std::vector<SpawnedInstance> instances) -> Entity {
