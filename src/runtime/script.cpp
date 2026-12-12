@@ -211,6 +211,153 @@ void ScriptContext::setCastShadows(const Entity e, const bool castShadows) {
     }
 }
 
+namespace {
+
+auto animationComponentFor(ScriptContext& ctx, const Entity e) -> AnimationComponent* {
+    if (ctx.world().tryGet<MeshComponent>(e) == nullptr) {
+        return nullptr;
+    }
+    if (auto* anim = ctx.world().tryGet<AnimationComponent>(e)) {
+        return anim;
+    }
+    return &ctx.world().emplace<AnimationComponent>(e, AnimationComponent{});
+}
+
+auto firstInstanceHandle(const ScriptContext& ctx, const Entity e) -> blutmond::scene::InstanceHandle {
+    const auto* mesh = ctx.world().tryGet<MeshComponent>(e);
+    if (mesh == nullptr || mesh->instances.empty()) {
+        return {};
+    }
+    return mesh->instances.front().handle;
+}
+
+auto blutmondAnimationState(const ScriptContext& ctx, const Entity e) -> std::optional<blutmond::InstanceAnimationState> {
+    return ctx.runtime().scene().instanceAnimationState(firstInstanceHandle(ctx, e));
+}
+
+}  // namespace
+
+void ScriptContext::playAnimation(const Entity e, const std::string_view clip, const AnimationMode mode,
+                                  const float speed) {
+    if (auto* anim = animationComponentFor(*this, e)) {
+        anim->clip = std::string{clip};
+        anim->mode = mode;
+        anim->speed = speed;
+        anim->state = AnimationState::Playing;
+        anim->seekTime = 0.0F;
+        anim->dirty = true;
+        world_.emplaceOrReplace<DirtyTransformTag>(e);
+    }
+}
+
+void ScriptContext::pauseAnimation(const Entity e) {
+    if (auto* anim = animationComponentFor(*this, e)) {
+        anim->state = AnimationState::Paused;
+        anim->dirty = true;
+        world_.emplaceOrReplace<DirtyTransformTag>(e);
+    }
+}
+
+void ScriptContext::resumeAnimation(const Entity e) {
+    if (auto* anim = animationComponentFor(*this, e)) {
+        anim->state = AnimationState::Playing;
+        anim->dirty = true;
+        world_.emplaceOrReplace<DirtyTransformTag>(e);
+    }
+}
+
+void ScriptContext::stopAnimation(const Entity e) {
+    if (auto* anim = animationComponentFor(*this, e)) {
+        anim->state = AnimationState::Stopped;
+        anim->dirty = true;
+        world_.emplaceOrReplace<DirtyTransformTag>(e);
+    }
+}
+
+void ScriptContext::seekAnimation(const Entity e, const float seconds) {
+    if (auto* anim = animationComponentFor(*this, e)) {
+        anim->seekTime = seconds;
+        anim->dirty = true;
+        world_.emplaceOrReplace<DirtyTransformTag>(e);
+    }
+}
+
+void ScriptContext::setAnimationSpeed(const Entity e, const float speed) {
+    if (auto* anim = animationComponentFor(*this, e)) {
+        anim->speed = speed;
+        anim->dirty = true;
+        world_.emplaceOrReplace<DirtyTransformTag>(e);
+    }
+}
+
+void ScriptContext::setAnimationBlend(const Entity e, const std::string_view clip, const float weight) {
+    if (auto* anim = animationComponentFor(*this, e)) {
+        anim->blendClip = std::string{clip};
+        anim->blendWeight = weight;
+        anim->dirty = true;
+        world_.emplaceOrReplace<DirtyTransformTag>(e);
+    }
+}
+
+void ScriptContext::setAnimationRootMotion(const Entity e, const float factor) {
+    if (auto* anim = animationComponentFor(*this, e)) {
+        anim->rootMotion = factor;
+        anim->dirty = true;
+        world_.emplaceOrReplace<DirtyTransformTag>(e);
+    }
+}
+
+auto ScriptContext::animationClipNames(const Entity e) const -> std::vector<std::string> {
+    std::vector<std::string> names;
+    const blutmond::scene::InstanceHandle handle = firstInstanceHandle(*this, e);
+    const blutmond::Scene& scene = runtime_.scene();
+    const uint32_t count = scene.instanceClipCount(handle);
+    names.reserve(count);
+    for (uint32_t clip = 0; clip < count; ++clip) {
+        names.push_back(scene.instanceClipName(handle, clip));
+    }
+    return names;
+}
+
+auto ScriptContext::animationClip(const Entity e) const -> std::string {
+    if (const auto state = blutmondAnimationState(*this, e); state.has_value() && state->hasClip) {
+        return runtime_.scene().instanceClipName(firstInstanceHandle(*this, e), state->clip);
+    }
+    if (const auto* anim = world_.tryGet<AnimationComponent>(e)) {
+        return anim->clip;
+    }
+    return {};
+}
+
+auto ScriptContext::animationTime(const Entity e) const -> float {
+    const auto state = blutmondAnimationState(*this, e);
+    return state.has_value() ? state->time : 0.0F;
+}
+
+auto ScriptContext::animationDuration(const Entity e) const -> float {
+    const auto state = blutmondAnimationState(*this, e);
+    return state.has_value() ? state->duration : 0.0F;
+}
+
+auto ScriptContext::animationNormalizedTime(const Entity e) const -> float {
+    const auto state = blutmondAnimationState(*this, e);
+    return state.has_value() ? state->normalizedTime : 0.0F;
+}
+
+auto ScriptContext::animationPlaying(const Entity e) const -> bool {
+    const auto state = blutmondAnimationState(*this, e);
+    return state.has_value() && state->playing;
+}
+
+auto ScriptContext::animationFinished(const Entity e) const -> bool {
+    const auto state = blutmondAnimationState(*this, e);
+    return state.has_value() && state->finished;
+}
+
+auto ScriptContext::animationRootMotionOffset(const Entity e) const -> glm::vec3 {
+    return runtime_.scene().instanceRootMotionOffset(firstInstanceHandle(*this, e));
+}
+
 void ScriptContext::setPointLight(const Entity e, const glm::vec3& color, const float intensity, const float radius) {
     if (auto* lp = world_.tryGet<PointLightComponent>(e)) {
         lp->color = color;

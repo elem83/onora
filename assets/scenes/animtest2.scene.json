@@ -1,0 +1,36 @@
+{
+  "name": "Skin Test",
+  "camera": {
+    "position": [2.0000, 1.2000, 2.4000],
+    "yawDeg": -130.0000,
+    "pitchDeg": -5.0000,
+    "fovDeg": 55.0000
+  },
+  "environment": {
+    "sunElevationDeg": 35.0000,
+    "sunAzimuthDeg": 45.0000,
+    "exposureEv": 0.0000,
+    "bloomStrength": 0.0500
+  },
+  "entities": [
+    {
+      "name": "CesiumMan",
+      "asset": "../blutmond/assets/scenes/CesiumMan/CesiumMan.glb",
+      "position": [0.0000, 0.0000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [1.0000, 1.0000, 1.0000],
+      "visible": true,
+      "castShadows": true,
+      "animation": {
+        "clip": "",
+        "mode": "loop",
+        "speed": 1.0000,
+        "blendClip": "",
+        "blendWeight": 0.0000,
+        "rootMotion": 0.0000,
+        "state": "playing"
+      }
+    }
+  ],
+  "lights": []
+}

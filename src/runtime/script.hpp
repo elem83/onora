@@ -41,6 +41,12 @@ class ScriptContext {
     [[nodiscard]] auto world() const -> const World& {
         return world_;
     }
+    [[nodiscard]] auto runtime() -> Runtime& {
+        return runtime_;
+    }
+    [[nodiscard]] auto runtime() const -> const Runtime& {
+        return runtime_;
+    }
     [[nodiscard]] auto commands() -> CommandBuffer& {
         return commands_;
     }
@@ -86,6 +92,22 @@ class ScriptContext {
 
     void setVisible(Entity e, bool visible);
     void setCastShadows(Entity e, bool castShadows);
+    void playAnimation(Entity e, std::string_view clip, AnimationMode mode = AnimationMode::Loop, float speed = 1.0F);
+    void pauseAnimation(Entity e);
+    void resumeAnimation(Entity e);
+    void stopAnimation(Entity e);
+    void seekAnimation(Entity e, float seconds);
+    void setAnimationSpeed(Entity e, float speed);
+    void setAnimationBlend(Entity e, std::string_view clip, float weight);
+    void setAnimationRootMotion(Entity e, float factor);
+    [[nodiscard]] auto animationClipNames(Entity e) const -> std::vector<std::string>;
+    [[nodiscard]] auto animationClip(Entity e) const -> std::string;
+    [[nodiscard]] auto animationTime(Entity e) const -> float;
+    [[nodiscard]] auto animationDuration(Entity e) const -> float;
+    [[nodiscard]] auto animationNormalizedTime(Entity e) const -> float;
+    [[nodiscard]] auto animationPlaying(Entity e) const -> bool;
+    [[nodiscard]] auto animationFinished(Entity e) const -> bool;
+    [[nodiscard]] auto animationRootMotionOffset(Entity e) const -> glm::vec3;
     void setPointLight(Entity e, const glm::vec3& color, float intensity, float radius);
     [[nodiscard]] auto environment() const -> const SceneEnvironment&;
     void setEnvironment(const SceneEnvironment& env);

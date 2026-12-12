@@ -41,6 +41,48 @@ auto spawnFromSubScene(blutmond::Scene& scene, const InstanceSource& colSource, 
     return instances;
 }
 
+void applyAnimation(blutmond::Scene& scene, AnimationComponent& comp, const MeshComponent& mesh) {
+    if (!comp.dirty && comp.seekTime < 0.0F) {
+        return;
+    }
+    for (const SpawnedInstance& inst : mesh.instances) {
+        const blutmond::scene::InstanceHandle handle = inst.handle;
+        if (comp.state == AnimationState::Stopped) {
+            scene.stopAnimation(handle);
+            continue;
+        }
+        const int32_t clipIndex = scene.instanceClipIndex(handle, comp.clip);
+        if (clipIndex < 0) {
+            continue;
+        }
+        const auto state = scene.instanceAnimationState(handle);
+        const bool needsPlay =
+            !state.has_value() || !state->hasClip || state->clip != static_cast<uint32_t>(clipIndex);
+        if (needsPlay) {
+            scene.playAnimation(handle, comp.clip, toBlutmondMode(comp.mode), comp.speed);
+            if (comp.state == AnimationState::Paused) {
+                scene.pauseAnimation(handle);
+            }
+        } else {
+            scene.setAnimationSpeed(handle, comp.speed);
+            if (comp.state == AnimationState::Playing && !state->playing) {
+                scene.resumeAnimation(handle);
+            } else if (comp.state == AnimationState::Paused && state->playing) {
+                scene.pauseAnimation(handle);
+            }
+        }
+        if (!comp.blendClip.empty()) {
+            scene.setAnimationBlend(handle, comp.blendClip, comp.blendWeight);
+        }
+        scene.setAnimationRootMotion(handle, comp.rootMotion);
+        if (comp.seekTime >= 0.0F) {
+            scene.seekAnimation(handle, comp.seekTime);
+        }
+    }
+    comp.seekTime = -1.0F;
+    comp.dirty = false;
+}
+
 }  // namespace
 
 Runtime::AdoptedState::AdoptedState(const blutmond::ContextConfig& cfg)
@@ -153,6 +195,19 @@ auto Runtime::createEntityFromDesc(const SceneEntity& desc, std::vector<SpawnedI
                                              .castShadows = desc.castShadows,
                                              .instances = std::move(instances),
                                          });
+    }
+
+    if (desc.hasAnimation) {
+        world_.emplaceOrReplace<DirtyTransformTag>(e);
+        world_.emplace<AnimationComponent>(e, AnimationComponent{
+                                                  .clip = desc.animClip,
+                                                  .mode = desc.animMode,
+                                                  .speed = desc.animSpeed,
+                                                  .blendClip = desc.animBlendClip,
+                                                  .blendWeight = desc.animBlendWeight,
+                                                  .rootMotion = desc.animRootMotion,
+                                                  .state = desc.animState,
+                                              });
     }
 
     if (desc.motion != BodyMotion::None) {
@@ -504,6 +559,16 @@ auto Runtime::exportSceneData() const -> SceneData {
                 se.visible = meshComp->visible;
                 se.castShadows = meshComp->castShadows;
             }
+            if (const auto* animComp = world_.tryGet<AnimationComponent>(e)) {
+                se.hasAnimation = true;
+                se.animClip = animComp->clip;
+                se.animMode = animComp->mode;
+                se.animSpeed = animComp->speed;
+                se.animBlendClip = animComp->blendClip;
+                se.animBlendWeight = animComp->blendWeight;
+                se.animRootMotion = animComp->rootMotion;
+                se.animState = animComp->state;
+            }
             if (const auto* rb = world_.tryGet<RigidBodyComponent>(e)) {
                 se.motion = rb->motion;
                 se.mass = rb->mass;
@@ -596,6 +661,9 @@ void Runtime::syncEntityRecursive(const Entity entity, const glm::mat4& parentWo
             scene_->setTransform(inst.handle, xf->worldMatrix * inst.localWorld, false);
             scene_->setVisible(inst.handle, mesh->visible);
             scene_->setCastShadows(inst.handle, mesh->castShadows);
+        }
+        if (auto* anim = world_.tryGet<AnimationComponent>(entity)) {
+            applyAnimation(*scene_, *anim, *mesh);
         }
     }
     if (world_.has<PointLightComponent>(entity)) {

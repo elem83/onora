@@ -87,6 +87,50 @@ auto parseMotion(const std::string_view s) -> BodyMotion {
     return BodyMotion::None;
 }
 
+auto parseAnimMode(const std::string_view s) -> AnimationMode {
+    if (s == "once") {
+        return AnimationMode::Once;
+    }
+    if (s == "pingpong") {
+        return AnimationMode::PingPong;
+    }
+    return AnimationMode::Loop;
+}
+
+auto parseAnimState(const std::string_view s) -> AnimationState {
+    if (s == "paused") {
+        return AnimationState::Paused;
+    }
+    if (s == "stopped") {
+        return AnimationState::Stopped;
+    }
+    return AnimationState::Playing;
+}
+
+auto animStateName(const AnimationState s) -> std::string_view {
+    switch (s) {
+        case AnimationState::Paused:
+            return "paused";
+        case AnimationState::Stopped:
+            return "stopped";
+        case AnimationState::Playing:
+        default:
+            return "playing";
+    }
+}
+
+auto animModeName(const AnimationMode m) -> std::string_view {
+    switch (m) {
+        case AnimationMode::Once:
+            return "once";
+        case AnimationMode::PingPong:
+            return "pingpong";
+        case AnimationMode::Loop:
+        default:
+            return "loop";
+    }
+}
+
 auto motionName(const BodyMotion m) -> std::string_view {
     switch (m) {
         case BodyMotion::Static:
@@ -219,6 +263,22 @@ auto loadSceneFile(const std::filesystem::path& path) -> std::expected<SceneData
                 readBool3(phys["lockRotation"], ent.lockRotationX, ent.lockRotationY, ent.lockRotationZ);
                 ent.isTrigger = readBool(phys["isTrigger"], false);
             }
+            if (simdjson::dom::element anim; e["animation"].get(anim) == simdjson::SUCCESS) {
+                ent.hasAnimation = true;
+                ent.animClip = readString(anim["clip"], "");
+                ent.animMode = parseAnimMode(readString(anim["mode"], "loop"));
+                ent.animSpeed = readFloat(anim["speed"], ent.animSpeed);
+                ent.animBlendClip = readString(anim["blendClip"], "");
+                ent.animBlendWeight = readFloat(anim["blendWeight"], ent.animBlendWeight);
+                ent.animRootMotion = readFloat(anim["rootMotion"], ent.animRootMotion);
+                ent.animState = parseAnimState(readString(anim["state"], "playing"));
+                if (const bool legacyPlaying = readBool(anim["playing"], true); !legacyPlaying) {
+                    ent.animState = AnimationState::Paused;
+                }
+                if (readBool(anim["stopped"], false)) {
+                    ent.animState = AnimationState::Stopped;
+                }
+            }
             if (simdjson::dom::array scriptsArr; e["scripts"].get(scriptsArr) == simdjson::SUCCESS) {
                 for (simdjson::dom::element s : scriptsArr) {
                     std::string_view sName;
@@ -299,9 +359,10 @@ auto saveSceneFile(const std::filesystem::path& path, const SceneData& scene) ->
         out << std::format("      \"scale\": [{:.4f}, {:.4f}, {:.4f}],\n", e.scale.x, e.scale.y, e.scale.z);
         out << std::format("      \"visible\": {},\n", e.visible ? "true" : "false");
         const bool hasPhysics = e.motion != BodyMotion::None;
+        const bool hasAnimation = e.hasAnimation;
         const bool hasScripts = !e.scripts.empty();
         out << std::format("      \"castShadows\": {}{}\n", e.castShadows ? "true" : "false",
-                           (hasPhysics || hasScripts) ? "," : "");
+                           (hasPhysics || hasAnimation || hasScripts) ? "," : "");
         if (hasPhysics) {
             out << "      \"physics\": {\n";
             out << std::format("        \"motion\": \"{}\",\n", motionName(e.motion));
@@ -318,6 +379,17 @@ auto saveSceneFile(const std::filesystem::path& path, const SceneData& scene) ->
             out << std::format("        \"lockRotation\": [{}, {}, {}],\n", e.lockRotationX ? "true" : "false",
                                e.lockRotationY ? "true" : "false", e.lockRotationZ ? "true" : "false");
             out << std::format("        \"isTrigger\": {}\n", e.isTrigger ? "true" : "false");
+            out << (hasAnimation || hasScripts ? "      },\n" : "      }\n");
+        }
+        if (hasAnimation) {
+            out << "      \"animation\": {\n";
+            out << std::format("        \"clip\": \"{}\",\n", escapeJson(e.animClip));
+            out << std::format("        \"mode\": \"{}\",\n", animModeName(e.animMode));
+            out << std::format("        \"speed\": {:.4f},\n", e.animSpeed);
+            out << std::format("        \"blendClip\": \"{}\",\n", escapeJson(e.animBlendClip));
+            out << std::format("        \"blendWeight\": {:.4f},\n", e.animBlendWeight);
+            out << std::format("        \"rootMotion\": {:.4f},\n", e.animRootMotion);
+            out << std::format("        \"state\": \"{}\"\n", animStateName(e.animState));
             out << (hasScripts ? "      },\n" : "      }\n");
         }
         if (hasScripts) {

@@ -161,6 +161,8 @@ class EditorApp final : public onora::Application {
             if (!renderViewPaused()) {
                 runtime().stepSimulation(dt, true);
             }
+        } else {
+            runtime().syncDirtyTransforms();
         }
     }
 
@@ -499,11 +501,7 @@ class EditorApp final : public onora::Application {
             ImGui::PopStyleVar();
             return;
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kAccent).Value);
-        ImGui::Text("%s", onora::editor::icons::kCube);
-        ImGui::PopStyleColor();
-        ImGui::SameLine(0.0F, 6.0F);
-        ImGui::Text(" ONORA%s", sceneDirty_ ? " *" : "");
+        ImGui::Text("ONORA%s", sceneDirty_ ? " *" : "");
         ImGui::Separator();
 
         if (ImGui::BeginMenu("File")) {
@@ -629,31 +627,45 @@ class EditorApp final : public onora::Application {
             ImGui::SameLine(0.0F, 2.0F);
             toolButton(onora::editor::icons::kScale, "Scale (R)", GizmoTool::Scale);
 
+            auto toggleButton = [&](const char* label, const float width, const bool active, const ImU32 activeColor,
+                                    const char* tooltip) {
+                if (active) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImColor(activeColor).Value);
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImColor(activeColor).Value);
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImColor(activeColor).Value);
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kBgVoid).Value);
+                }
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{0.0F, 0.0F});
+                const bool pressed = ImGui::Button(label, ImVec2{width, 24.0F});
+                ImGui::PopStyleVar();
+                if (active) {
+                    ImGui::PopStyleColor(4);
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", tooltip);
+                }
+                return pressed;
+            };
+
             ImGui::SameLine(0.0F, 10.0F);
-            if (ImGui::Button(gizmoLocal_ ? "Local" : "World", ImVec2{54.0F, 24.0F})) {
+            const char* spaceLabel = gizmoLocal_ ? "Local" : "World";
+            const char* spaceTip = gizmoLocal_ ? "Gizmo follows the selected object. Click for world axes."
+                                               : "Gizmo follows the world. Click to follow the selected object.";
+            if (toggleButton(spaceLabel, 56.0F, gizmoLocal_, onora::editor::palette::kAccent, spaceTip)) {
                 gizmoLocal_ = !gizmoLocal_;
             }
             ImGui::SameLine(0.0F, 4.0F);
-            if (snapEnabled_) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImColor(onora::editor::palette::kAccent).Value);
-                ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kBgVoid).Value);
-            }
-            if (ImGui::Button("Snap", ImVec2{46.0F, 24.0F})) {
+            const char* snapTip = snapEnabled_
+                                      ? "Gizmo moves in 0.25 steps and turns in 15 degree steps. Click to move freely."
+                                      : "Gizmo moves freely. Click to snap moves to 0.25 steps and turns to 15 degrees.";
+            if (toggleButton("Snap", 46.0F, snapEnabled_, onora::editor::palette::kAccent, snapTip)) {
                 snapEnabled_ = !snapEnabled_;
             }
-            if (snapEnabled_) {
-                ImGui::PopStyleColor(2);
-            }
             ImGui::SameLine(0.0F, 4.0F);
-            if (showAllColliders_) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImColor(onora::editor::palette::kPlayGreen).Value);
-                ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kBgVoid).Value);
-            }
-            if (ImGui::Button("Colliders", ImVec2{72.0F, 24.0F})) {
+            const char* colliderTip = showAllColliders_ ? "Every collider outline is shown. Click to show only the selected one."
+                                                        : "Only the selected collider outline is shown. Click to show every collider.";
+            if (toggleButton("Colliders", 76.0F, showAllColliders_, onora::editor::palette::kPlayGreen, colliderTip)) {
                 showAllColliders_ = !showAllColliders_;
-            }
-            if (showAllColliders_) {
-                ImGui::PopStyleColor(2);
             }
 
             const float centerStart = std::max((vp->WorkSize.x * 0.5F) - 86.0F, 340.0F);
@@ -774,7 +786,7 @@ class EditorApp final : public onora::Application {
     }
 
     void drawHierarchyPanel() {
-        if (!ImGui::Begin(kHierarchyTitle, &showHierarchy_)) {
+        if (!ImGui::Begin(kHierarchyTitle, &showHierarchy_, ImGuiWindowFlags_NoCollapse)) {
             ImGui::End();
             return;
         }
@@ -1025,7 +1037,11 @@ class EditorApp final : public onora::Application {
 
     void drawViewportPanel() {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0.0F, 0.0F});
-        if (ImGui::Begin(kViewportTitle)) {
+        if (!viewportShown_) {
+            viewportShown_ = true;
+            ImGui::SetWindowCollapsed(kViewportTitle, false);
+        }
+        if (ImGui::Begin(kViewportTitle, nullptr, ImGuiWindowFlags_NoCollapse)) {
             const ImVec2 winPos = ImGui::GetCursorScreenPos();
             const ImVec2 avail = ImGui::GetContentRegionAvail();
             setDesiredPanelExtent({
@@ -1230,7 +1246,7 @@ class EditorApp final : public onora::Application {
     }
 
     void drawInspectorPanel() {
-        if (!ImGui::Begin(kInspectorTitle, &showInspector_)) {
+        if (!ImGui::Begin(kInspectorTitle, &showInspector_, ImGuiWindowFlags_NoCollapse)) {
             ImGui::End();
             return;
         }
@@ -1283,6 +1299,53 @@ class EditorApp final : public onora::Application {
                     }
                     world.remove<onora::MeshComponent>(selectedEntity_);
                     pushUndo("Remove Mesh", std::move(before), runtime().exportSceneData());
+                }
+                onora::editor::sectionLabel("ANIMATION");
+                if (auto* anim = world.tryGet<onora::AnimationComponent>(selectedEntity_)) {
+                    if (editStringField("Clip", anim->clip)) {
+                        anim->dirty = true;
+                        xfChanged = true;
+                    }
+                    const char* modeNames[] = {"Loop", "Once", "PingPong"};
+                    int modeIndex = static_cast<int>(anim->mode);
+                    if (ImGui::Combo("Mode", &modeIndex, modeNames, 3)) {
+                        anim->mode = static_cast<onora::AnimationMode>(modeIndex);
+                        anim->dirty = true;
+                        xfChanged = true;
+                    }
+                    if (ImGui::DragFloat("Speed", &anim->speed, 0.05F, -4.0F, 4.0F, "%.2f")) {
+                        anim->dirty = true;
+                        xfChanged = true;
+                    }
+                    if (editStringField("Blend Clip", anim->blendClip)) {
+                        anim->dirty = true;
+                        xfChanged = true;
+                    }
+                    if (ImGui::DragFloat("Blend Weight", &anim->blendWeight, 0.01F, 0.0F, 1.0F, "%.2f")) {
+                        anim->dirty = true;
+                        xfChanged = true;
+                    }
+                    if (ImGui::DragFloat("Root Motion", &anim->rootMotion, 0.01F, 0.0F, 1.0F, "%.2f")) {
+                        anim->dirty = true;
+                        xfChanged = true;
+                    }
+                    const char* stateNames[] = {"Playing", "Paused", "Stopped"};
+                    int stateIndex = static_cast<int>(anim->state);
+                    if (ImGui::Combo("State", &stateIndex, stateNames, 3)) {
+                        anim->state = static_cast<onora::AnimationState>(stateIndex);
+                        anim->dirty = true;
+                        xfChanged = true;
+                    }
+                    if (!playing_ && ImGui::SmallButton("Remove Animation")) {
+                        onora::SceneData before = runtime().exportSceneData();
+                        world.remove<onora::AnimationComponent>(selectedEntity_);
+                        pushUndo("Remove Animation", std::move(before), runtime().exportSceneData());
+                    }
+                } else if (!playing_ && ImGui::SmallButton("+ Add Animation")) {
+                    onora::SceneData before = runtime().exportSceneData();
+                    world.emplace<onora::AnimationComponent>(selectedEntity_, onora::AnimationComponent{});
+                    world.emplaceOrReplace<onora::DirtyTransformTag>(selectedEntity_);
+                    pushUndo("Add Animation", std::move(before), runtime().exportSceneData());
                 }
             } else if (!playing_) {
                 if (ImGui::SmallButton("+ Add Cube Mesh")) {
@@ -1505,7 +1568,7 @@ class EditorApp final : public onora::Application {
     }
 
     void drawAssetsPanel() {
-        if (!ImGui::Begin(kAssetsTitle, &showAssets_)) {
+        if (!ImGui::Begin(kAssetsTitle, &showAssets_, ImGuiWindowFlags_NoCollapse)) {
             ImGui::End();
             return;
         }
@@ -1569,7 +1632,7 @@ class EditorApp final : public onora::Application {
     }
 
     void drawProfilerPanel() {
-        if (!ImGui::Begin(kProfilerTitle, &showProfiler_)) {
+        if (!ImGui::Begin(kProfilerTitle, &showProfiler_, ImGuiWindowFlags_NoCollapse)) {
             ImGui::End();
             return;
         }
@@ -1689,6 +1752,7 @@ class EditorApp final : public onora::Application {
     };
 
     bool dockBuilt_ = false;
+    bool viewportShown_ = false;
     bool showHierarchy_ = true;
     bool showInspector_ = true;
     bool showAssets_ = true;

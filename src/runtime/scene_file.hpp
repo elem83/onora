@@ -36,6 +36,15 @@ struct SceneEntity {
     bool lockRotationZ = false;
     bool isTrigger = false;
 
+    bool hasAnimation = false;
+    std::string animClip;
+    AnimationMode animMode = AnimationMode::Loop;
+    float animSpeed = 1.0F;
+    std::string animBlendClip;
+    float animBlendWeight = 0.0F;
+    float animRootMotion = 0.0F;
+    AnimationState animState = AnimationState::Playing;
+
     std::vector<std::string> scripts;
     std::vector<SpawnedInstance> instances;
 

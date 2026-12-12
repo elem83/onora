@@ -68,6 +68,42 @@ struct MeshComponent {
     std::vector<SpawnedInstance> instances;
 };
 
+enum class AnimationMode : uint8_t {
+    Loop,
+    Once,
+    PingPong,
+};
+
+inline auto toBlutmondMode(const AnimationMode mode) -> blutmond::AnimMode {
+    switch (mode) {
+        case AnimationMode::Once:
+            return blutmond::AnimMode::Once;
+        case AnimationMode::PingPong:
+            return blutmond::AnimMode::PingPong;
+        case AnimationMode::Loop:
+        default:
+            return blutmond::AnimMode::Loop;
+    }
+}
+
+enum class AnimationState : uint8_t {
+    Playing,
+    Paused,
+    Stopped,
+};
+
+struct AnimationComponent {
+    std::string clip;
+    AnimationMode mode = AnimationMode::Loop;
+    float speed = 1.0F;
+    std::string blendClip;
+    float blendWeight = 0.0F;
+    float rootMotion = 0.0F;
+    AnimationState state = AnimationState::Playing;
+    bool dirty = true;
+    float seekTime = -1.0F;
+};
+
 struct PointLightComponent {
     glm::vec3 color{1.0F, 0.95F, 0.9F};
     float intensity = 10.0F;

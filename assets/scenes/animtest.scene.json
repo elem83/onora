@@ -1,0 +1,44 @@
+{
+  "name": "Animation Test",
+  "camera": {
+    "position": [2.2000, 1.4000, 2.8000],
+    "yawDeg": -135.0000,
+    "pitchDeg": -8.0000,
+    "fovDeg": 55.0000
+  },
+  "environment": {
+    "sunElevationDeg": 35.0000,
+    "sunAzimuthDeg": 45.0000,
+    "exposureEv": 0.0000,
+    "bloomStrength": 0.0500
+  },
+  "entities": [
+    {
+      "name": "Fridge",
+      "asset": "../blutmond/assets/scenes/CommercialRefrigerator/CommercialRefrigerator.glb",
+      "position": [0.0000, 0.0000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [1.0000, 1.0000, 1.0000],
+      "visible": true,
+      "castShadows": true,
+      "animation": {
+        "clip": "",
+        "mode": "loop",
+        "speed": 1.0000,
+        "blendClip": "",
+        "blendWeight": 0.0000,
+        "rootMotion": 0.0000,
+        "state": "playing"
+      }
+    }
+  ],
+  "lights": [
+    {
+      "name": "Fill",
+      "position": [-2.0000, 3.0000, 3.0000],
+      "color": [1.0000, 0.9000, 0.8000],
+      "intensity": 40.0000,
+      "radius": 10.0000
+    }
+  ]
+}
