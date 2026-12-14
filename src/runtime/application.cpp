@@ -594,6 +594,7 @@ auto Application::runEditor() -> int {
     onInit();
 
     uint64_t frameIndex = 0;
+    uint64_t loopIndex = 0;
     auto prevTime = std::chrono::steady_clock::now();
     EditorHostState& ed = *editorHost_;
     const bool headless = config_.headless;
@@ -603,8 +604,12 @@ auto Application::runEditor() -> int {
         const uint32_t slot = ed.frames.index();
         const VkDevice dev = ed.host.device.get();
         chk(vkWaitForFences(dev, 1, &frame.fence, VK_TRUE, UINT64_MAX));
-        ed.runtime->bindless().advanceFrame(frameIndex);
-        ed.runtime->renderer().collectGpuTimers(slot, frameIndex);
+        const bool willRenderPanelEarly = !renderViewPaused_ || !ed.hasRenderedPanel;
+        if (willRenderPanelEarly) {
+            ed.runtime->bindless().advanceFrame(frameIndex);
+            ed.runtime->renderer().collectGpuTimers(slot, frameIndex);
+            ed.activePanelSlot = slot;
+        }
 
         if (desiredPanelExtent_.width != panelExtent_.width || desiredPanelExtent_.height != panelExtent_.height) {
             chk(vkDeviceWaitIdle(dev));
@@ -633,10 +638,7 @@ auto Application::runEditor() -> int {
         prevTime = now;
         smoothedMs_ = (0.9F * smoothedMs_) + (0.1F * dt * 1000.0F);
 
-        const bool willRenderPanel = !renderViewPaused_ || !ed.hasRenderedPanel;
-        if (willRenderPanel) {
-            ed.activePanelSlot = slot;
-        }
+        const bool willRenderPanel = willRenderPanelEarly;
 
         ed.runtime->input().beginFrame(headless ? nullptr : ed.host.window.get());
         onUpdate(dt);
@@ -749,9 +751,12 @@ auto Application::runEditor() -> int {
         }
 
         ed.frames.advance();
-        ++frameIndex;
+        if (willRenderPanel) {
+            ++frameIndex;
+        }
+        ++loopIndex;
 
-        if (config_.maxFrames > 0 && frameIndex >= config_.maxFrames) {
+        if (config_.maxFrames > 0 && loopIndex >= config_.maxFrames) {
             break;
         }
     }

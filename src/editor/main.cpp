@@ -720,8 +720,11 @@ class EditorApp final : public onora::Application {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kWarnAmber).Value);
             }
             const std::string pauseLabel = std::string{onora::editor::icons::kPause} + (paused ? " Paused" : " Pause");
-            if (ImGui::Button(pauseLabel.c_str(), ImVec2{82.0F, 24.0F}) && !playing_) {
+            if (ImGui::Button(pauseLabel.c_str(), ImVec2{82.0F, 24.0F})) {
                 setRenderViewPaused(!paused);
+                if (paused) {
+                    runtime().view().resetHistory();
+                }
             }
             if (paused) {
                 ImGui::PopStyleColor();
