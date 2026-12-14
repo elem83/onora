@@ -28,7 +28,7 @@ struct TextureConfig {
 struct RuntimeConfig {
     std::string title = "Onora";
     std::filesystem::path initialScene = "assets/scenes/sandbox.scene.json";
-    VkExtent2D extent{.width = 1280, .height = 720};
+    gfx::Extent2D extent{.width = 1280, .height = 720};
     bool validationLayers = false;
     bool headless = false;
     bool taa = false;
@@ -104,9 +104,9 @@ class Runtime {
     void stopScripts();
 
     void focusCameraOnScene();
-    void resize(VkExtent2D extent);
+    void resize(gfx::Extent2D extent);
 
-    void renderToTarget(VkCommandBuffer cmd, uint32_t slot, uint64_t frameIndex, float dt,
+    void renderToTarget(gfx::CommandEncoder& cmd, uint32_t slot, uint64_t frameIndex, float dt,
                         const blutmond::RenderTarget& target, float smoothedFrameMs);
 
     void applyTextureConfig(const TextureConfig& config);
@@ -229,7 +229,7 @@ class Runtime {
     std::vector<Entity> scriptScratch_;
     std::vector<Entity> pendingDestroyEntities_;
     std::unordered_map<std::string, std::vector<uint8_t>> persistentState_;
-    VkExtent2D extent_{1280, 720};
+    gfx::Extent2D extent_{1280, 720};
     float fixedAccumulator_ = 0.0F;
     float elapsedTime_ = 0.0F;
     uint64_t frameCount_ = 0;

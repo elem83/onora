@@ -5,7 +5,11 @@
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
-#include <gfx/device_creation.hpp>
+#include "gfx/api/presenter.hpp"
+#include "gfx/backend/vulkan/context_vulkan.hpp"
+#include "gfx/backend/vulkan/device_creation.hpp"
+#include "gfx/backend/vulkan/command_encoder_vulkan.hpp"
+#include "gfx/backend/vulkan/mapping.hpp"
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
 #include <print>
@@ -30,33 +34,21 @@ void imguiCheckVk(const VkResult err) {
     }
 }
 
-void transitionImage(const VkCommandBuffer cmd, const VkImage image, const VkImageLayout oldLayout,
-                     const VkImageLayout newLayout, const VkPipelineStageFlags2 srcStage,
-                     const VkAccessFlags2 srcAccess, const VkPipelineStageFlags2 dstStage,
-                     const VkAccessFlags2 dstAccess) {
-    const VkImageMemoryBarrier2 barrier{
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask = srcStage,
-        .srcAccessMask = srcAccess,
-        .dstStageMask = dstStage,
-        .dstAccessMask = dstAccess,
-        .oldLayout = oldLayout,
-        .newLayout = newLayout,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = image,
-        .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                             .baseMipLevel = 0,
-                             .levelCount = 1,
-                             .baseArrayLayer = 0,
-                             .layerCount = 1},
-    };
-    const VkDependencyInfo dep{
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrier,
-    };
-    vkCmdPipelineBarrier2(cmd, &dep);
+void transitionImage(gfx::CommandEncoder& cmd, const gfx::Image& image, const gfx::ImageState oldLayout,
+                     const gfx::ImageState newLayout, const gfx::Stage srcStage, const gfx::Access srcAccess,
+                     const gfx::Stage dstStage, const gfx::Access dstAccess) {
+    cmd.pipelineBarriers({},
+                         {gfx::ImageBarrier{.image = &image,
+                                            .range = {.aspect = gfx::Aspect::Color,
+                                                      .mipLevelCount = 1,
+                                                      .layerCount = 1},
+                                            .srcStage = srcStage,
+                                            .srcAccess = srcAccess,
+                                            .dstStage = dstStage,
+                                            .dstAccess = dstAccess,
+                                            .oldState = oldLayout,
+                                            .newState = newLayout}},
+                         {});
 }
 
 struct HostVulkan {
@@ -179,8 +171,8 @@ auto createHostVulkan(const ApplicationConfig& config) -> HostVulkan {
         if (props.apiVersion < VK_API_VERSION_1_3) {
             continue;
         }
-        const int64_t family = findQueueFamily(host.instance.get(), d, needSwapchain);
-        if (family < 0 || !checkFeatures(d, needSwapchain).empty()) {
+        const int64_t family = gfx::findQueueFamily(host.instance.get(), d, needSwapchain);
+        if (family < 0 || !gfx::checkFeatures(d, needSwapchain).empty()) {
             continue;
         }
         const bool discrete = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
@@ -197,8 +189,8 @@ auto createHostVulkan(const ApplicationConfig& config) -> HostVulkan {
     host.phys = chosen;
     host.queueFamily = static_cast<uint32_t>(chosenFamily);
 
-    const DeviceCaps caps = queryDeviceCaps(host.phys, needSwapchain);
-    EnabledDevice created = createDeviceFromCaps(host.phys, host.queueFamily, caps, needSwapchain);
+    const gfx::DeviceCaps caps = gfx::queryDeviceCaps(host.phys, needSwapchain);
+    gfx::EnabledDevice created = gfx::createDeviceFromCaps(host.phys, host.queueFamily, caps, needSwapchain);
     host.device = std::move(created.device);
     volkLoadDevice(host.device.get());
     vkGetDeviceQueue(host.device.get(), host.queueFamily, 0, &host.queue);
@@ -208,7 +200,7 @@ auto createHostVulkan(const ApplicationConfig& config) -> HostVulkan {
     return host;
 }
 
-auto initialFbExtent(GLFWwindow* window, const VkExtent2D fallback) -> VkExtent2D {
+auto initialFbExtent(GLFWwindow* window, const gfx::Extent2D fallback) -> gfx::Extent2D {
     if (window == nullptr) {
         return fallback;
     }
@@ -245,9 +237,8 @@ struct Application::EditorHostState {
     HostVulkan host;
     std::unique_ptr<Runtime> runtime;
     std::unique_ptr<Swapchain> swapchain;
-    std::vector<vkw::ImageView> swapchainViews;
     blutmond::Image offscreenTarget;
-    VkExtent2D offscreenExtent{};
+    gfx::Extent2D offscreenExtent{};
     FrameRing frames;
     std::array<blutmond::Image, kFramesInFlight> panelImages;
     std::array<VkDescriptorSet, kFramesInFlight> panelDescriptors{};
@@ -255,7 +246,7 @@ struct Application::EditorHostState {
     ImGuiGuard imgui;
     bool hasRenderedPanel = false;
 
-    EditorHostState(const ApplicationConfig& config, const VkExtent2D panelExtent)
+    EditorHostState(const ApplicationConfig& config, const gfx::Extent2D panelExtent)
         : host(createHostVulkan(config)),
           runtime(std::make_unique<Runtime>(RuntimeConfig{
               .title = config.title,
@@ -269,11 +260,8 @@ struct Application::EditorHostState {
                       .validationStrict = config.validationLayers,
                       .headless = true,
                       .needSwapchain = false,
-                      .instance = host.instance.get(),
-                      .phys = host.phys,
-                      .device = host.device.get(),
-                      .queue = host.queue,
-                      .queueFamily = host.queueFamily,
+                      .adopted = gfx::makeAdopted(host.instance.get(), host.phys, host.device.get(), host.queue,
+                                                   host.queueFamily),
                   },
           })),
           offscreenExtent(initialFbExtent(host.window.get(), config.extent)),
@@ -281,16 +269,16 @@ struct Application::EditorHostState {
         if (!config.headless) {
             swapchain = std::make_unique<Swapchain>(runtime->context(), host.window.get(), offscreenExtent.width,
                                                     offscreenExtent.height);
-            createSwapchainViews();
         } else {
             offscreenTarget = blutmond::createImage(
                 runtime->context(),
                 blutmond::ImageDesc{
                     .format = blutmond::kLdrFormat,
                     .extent = {.width = offscreenExtent.width, .height = offscreenExtent.height, .depth = 1},
-                    .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                    .usage = gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc,
                 });
         }
+        frames.setBindless(&runtime->bindless());
         initImGui(config.headless);
         createPanelImages(panelExtent);
     }
@@ -314,28 +302,8 @@ struct Application::EditorHostState {
     EditorHostState(EditorHostState&&) = delete;
     auto operator=(EditorHostState&&) -> EditorHostState& = delete;
 
-    auto targetFormat() const -> VkFormat {
+    auto targetFormat() const -> gfx::Format {
         return swapchain ? swapchain->format() : blutmond::kLdrFormat;
-    }
-
-    void createSwapchainViews() {
-        swapchainViews.clear();
-        const VkDevice dev = host.device.get();
-        const VkFormat fmt = swapchain->format();
-        for (VkImage img : swapchain->images()) {
-            const VkImageViewCreateInfo ci{
-                .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-                .image = img,
-                .viewType = VK_IMAGE_VIEW_TYPE_2D,
-                .format = fmt,
-                .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                     .baseMipLevel = 0,
-                                     .levelCount = 1,
-                                     .baseArrayLayer = 0,
-                                     .layerCount = 1},
-            };
-            swapchainViews.push_back(vkw::create<vkw::ImageView>(dev, ci, vkCreateImageView));
-        }
     }
 
     void recreateSwapchain() {
@@ -353,9 +321,7 @@ struct Application::EditorHostState {
             return;
         }
         chk(vkDeviceWaitIdle(host.device.get()));
-        swapchainViews.clear();
         swapchain->recreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
-        createSwapchainViews();
         host.framebufferResized = false;
     }
 
@@ -383,7 +349,7 @@ struct Application::EditorHostState {
             fatal("ImGui_ImplGlfw_InitForVulkan failed");
         }
 
-        const VkFormat colorFormat = targetFormat();
+        const VkFormat colorFormat = gfx::backend::vulkan::toVkFormat(targetFormat());
         const VkPipelineRenderingCreateInfoKHR rendering{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR,
             .colorAttachmentCount = 1,
@@ -408,7 +374,7 @@ struct Application::EditorHostState {
         }
     }
 
-    void createPanelImages(const VkExtent2D extent) {
+    void createPanelImages(const gfx::Extent2D extent) {
         for (size_t i = 0; i < panelImages.size(); ++i) {
             if (panelDescriptors[i] != VK_NULL_HANDLE) {
                 ImGui_ImplVulkan_RemoveTexture(panelDescriptors[i]);
@@ -419,10 +385,11 @@ struct Application::EditorHostState {
                 blutmond::ImageDesc{
                     .format = blutmond::kLdrFormat,
                     .extent = {.width = extent.width, .height = extent.height, .depth = 1},
-                    .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                    .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst | gfx::ImageUsage::TransferSrc,
                 });
             panelDescriptors[i] =
-                ImGui_ImplVulkan_AddTexture(panelImages[i].view.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                ImGui_ImplVulkan_AddTexture(gfx::backend::vulkan::vkImageView(panelImages[i].view),
+                                            gfx::backend::vulkan::toVkImageState(gfx::ImageState::ShaderReadOnly));
         }
         activePanelSlot = 0;
         hasRenderedPanel = false;
@@ -473,7 +440,7 @@ auto Application::panelTextureId() const -> ImTextureID {
         reinterpret_cast<uintptr_t>(editorHost_->panelDescriptors[editorHost_->activePanelSlot]));
 }
 
-void Application::setDesiredPanelExtent(const VkExtent2D extent) {
+void Application::setDesiredPanelExtent(const gfx::Extent2D extent) {
     desiredPanelExtent_ = {.width = std::max(extent.width, 64U), .height = std::max(extent.height, 64U)};
 }
 
@@ -492,13 +459,13 @@ auto Application::runStandalone() -> int {
 
     blutmond::Image headlessTarget;
     if (config_.headless) {
-        const VkExtent2D ext = dev->extent();
+        const gfx::Extent2D ext = dev->extent();
         headlessTarget = blutmond::createImage(
             runtime_->context(),
             blutmond::ImageDesc{
                 .format = blutmond::kLdrFormat,
                 .extent = {.width = ext.width, .height = ext.height, .depth = 1},
-                .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst | gfx::ImageUsage::TransferSrc,
             });
     }
 
@@ -540,34 +507,19 @@ auto Application::runStandalone() -> int {
             }
         } else {
             const ::Frame frame = dev->frames().current();
-            const VkDevice vkDev = dev->context().device.get();
-            chk(vkWaitForFences(vkDev, 1, &frame.fence, VK_TRUE, UINT64_MAX));
+            gfx::waitFence(frame.fence);
             dev->bindless().advanceFrame(frameIndex);
             runtime_->renderer().collectGpuTimers(dev->frames().index(), frameIndex);
 
-            chk(vkResetFences(vkDev, 1, &frame.fence));
-            chk(vkResetCommandBuffer(frame.cmd, 0));
-            const VkCommandBufferBeginInfo begin{
-                .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-                .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-            };
-            chk(vkBeginCommandBuffer(frame.cmd, &begin));
-            runtime_->renderToTarget(frame.cmd, dev->frames().index(), frameIndex, dt,
-                                     blutmond::imageTarget(headlessTarget.handle(), blutmond::kLdrFormat, dev->extent(),
-                                                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
+            gfx::resetFence(frame.fence);
+            frame.encoder->reset();
+            frame.encoder->begin();
+            runtime_->renderToTarget(*frame.encoder, dev->frames().index(), frameIndex, dt,
+                                     blutmond::imageTarget(headlessTarget, blutmond::kLdrFormat, dev->extent(),
+                                                           gfx::ImageState::TransferSrc),
                                      smoothedMs_);
-            chk(vkEndCommandBuffer(frame.cmd));
-
-            const VkCommandBufferSubmitInfo cmdInfo{
-                .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-                .commandBuffer = frame.cmd,
-            };
-            const VkSubmitInfo2 submit{
-                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-                .commandBufferInfoCount = 1,
-                .pCommandBufferInfos = &cmdInfo,
-            };
-            chk(vkQueueSubmit2(dev->context().queue, 1, &submit, frame.fence));
+            frame.encoder->end();
+            gfx::submitFrame(dev->context(), nullptr, frame, 0);
             dev->frames().advance();
         }
 
@@ -581,7 +533,7 @@ auto Application::runStandalone() -> int {
     if (!config_.screenshotPath.empty() && config_.headless) {
         blutmond::ImageReadback readback{runtime_->context()};
         std::vector<uint8_t> rgba;
-        if (readback.read(runtime_->upload(), headlessTarget.handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        if (readback.read(runtime_->upload(), headlessTarget, gfx::ImageState::TransferSrc,
                           dev->extent(), blutmond::kLdrFormat, rgba)) {
             blutmond::writePng(config_.screenshotPath, dev->extent(), rgba);
         }
@@ -602,8 +554,7 @@ auto Application::runEditor() -> int {
     while (headless || glfwWindowShouldClose(ed.host.window.get()) == GLFW_FALSE) {
         const ::Frame frame = ed.frames.current();
         const uint32_t slot = ed.frames.index();
-        const VkDevice dev = ed.host.device.get();
-        chk(vkWaitForFences(dev, 1, &frame.fence, VK_TRUE, UINT64_MAX));
+        gfx::waitFence(frame.fence);
         const bool willRenderPanelEarly = !renderViewPaused_ || !ed.hasRenderedPanel;
         if (willRenderPanelEarly) {
             ed.runtime->bindless().advanceFrame(frameIndex);
@@ -612,17 +563,17 @@ auto Application::runEditor() -> int {
         }
 
         if (desiredPanelExtent_.width != panelExtent_.width || desiredPanelExtent_.height != panelExtent_.height) {
-            chk(vkDeviceWaitIdle(dev));
+            gfx::waitIdle(ed.runtime->context());
             ed.createPanelImages(desiredPanelExtent_);
             panelExtent_ = desiredPanelExtent_;
             ed.runtime->bindless().flushRetired();
             ed.runtime->resize(panelExtent_);
         }
 
-        Swapchain::Acquired acquired{};
+        gfx::SwapchainAcquired acquired{};
         if (!headless) {
-            acquired = ed.swapchain->acquire(frame.imageAvailable);
-            if (acquired.result == VK_ERROR_OUT_OF_DATE_KHR) {
+            acquired = gfx::acquireSwapchainImage(*ed.swapchain, frame);
+            if (acquired.outOfDate) {
                 ed.recreateSwapchain();
                 continue;
             }
@@ -656,98 +607,56 @@ auto Application::runEditor() -> int {
         onUi();
         ImGui::Render();
 
-        chk(vkResetFences(dev, 1, &frame.fence));
-        chk(vkResetCommandBuffer(frame.cmd, 0));
-        const VkCommandBufferBeginInfo beginInfo{
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-        };
-        chk(vkBeginCommandBuffer(frame.cmd, &beginInfo));
+        gfx::resetFence(frame.fence);
+        frame.encoder->reset();
+        frame.encoder->begin();
 
         if (willRenderPanel) {
             ed.runtime->renderToTarget(
-                frame.cmd, slot, frameIndex, dt,
-                blutmond::imageTarget(ed.panelImages[slot].handle(), blutmond::kLdrFormat, panelExtent_), smoothedMs_);
+                *frame.encoder, slot, frameIndex, dt,
+                blutmond::imageTarget(ed.panelImages[slot], blutmond::kLdrFormat, panelExtent_), smoothedMs_);
             ed.hasRenderedPanel = true;
         }
 
-        const VkImage targetImage = headless ? ed.offscreenTarget.handle() : ed.swapchain->images()[acquired.index];
-        const VkImageView targetView =
-            headless ? ed.offscreenTarget.view.get() : ed.swapchainViews[acquired.index].get();
-        const VkExtent2D targetExtent = headless ? ed.offscreenExtent : ed.swapchain->extent();
-        const VkImageLayout finalLayout =
-            headless ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        const VkPipelineStageFlags2 finalStage =
-            headless ? VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT : VK_PIPELINE_STAGE_2_NONE;
-        const VkAccessFlags2 finalAccess = headless ? VK_ACCESS_2_TRANSFER_READ_BIT : 0;
+        const gfx::Image& targetImage = headless ? ed.offscreenTarget : ed.swapchain->images()[acquired.index];
+        const gfx::ImageView targetView = headless ? ed.offscreenTarget.view : targetImage.view;
+        const gfx::Extent2D targetExtent = headless ? ed.offscreenExtent : ed.swapchain->extent();
+        const gfx::ImageState finalLayout =
+            headless ? gfx::ImageState::TransferSrc : gfx::ImageState::Present;
+        const gfx::Stage finalStage =
+            headless ? gfx::Stage::AllTransfer : gfx::Stage::None;
+        const gfx::Access finalAccess = headless ? gfx::Access::TransferRead : gfx::Access::None;
 
-        transitionImage(frame.cmd, targetImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
-                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        transitionImage(*frame.encoder, targetImage, gfx::ImageState::Undefined, gfx::ImageState::ColorAttachment,
+                        gfx::Stage::ColorAttachmentOutput, gfx::Access::None,
+                        gfx::Stage::ColorAttachmentOutput, gfx::Access::ColorAttachmentWrite);
 
-        const VkClearValue clearColor{.color = {.float32 = {0.043F, 0.043F, 0.051F, 1.0F}}};
-        const VkRenderingAttachmentInfo colorAttachment{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = targetView,
-            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue = clearColor,
-        };
-        const VkRenderingInfo renderingInfo{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = {.extent = targetExtent},
-            .layerCount = 1,
+        const gfx::RenderingDesc renderingInfo{
+            .area = {.extent = targetExtent},
+            .colorAttachments = {gfx::RenderingAttachment{
+                .view = targetView,
+                .layout = gfx::ImageState::ColorAttachment,
+                .loadOp = gfx::LoadOp::Clear,
+                .clear = gfx::ClearValue::fromFloat({0.043F, 0.043F, 0.051F, 1.0F})}},
             .colorAttachmentCount = 1,
-            .pColorAttachments = &colorAttachment,
         };
-        vkCmdBeginRendering(frame.cmd, &renderingInfo);
-        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), frame.cmd);
-        vkCmdEndRendering(frame.cmd);
+        frame.encoder->beginRendering(renderingInfo);
+        ImGui_ImplVulkan_RenderDrawData(
+            ImGui::GetDrawData(),
+            static_cast<gfx::backend::vulkan::VulkanCommandEncoder&>(*frame.encoder).cmd());
+        frame.encoder->endRendering();
 
-        transitionImage(frame.cmd, targetImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, finalLayout,
-                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        transitionImage(*frame.encoder, targetImage, gfx::ImageState::ColorAttachment, finalLayout,
+                        gfx::Stage::ColorAttachmentOutput, gfx::Access::ColorAttachmentWrite,
                         finalStage, finalAccess);
 
-        chk(vkEndCommandBuffer(frame.cmd));
-
-        const VkCommandBufferSubmitInfo cmdInfo{
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-            .commandBuffer = frame.cmd,
-        };
+        frame.encoder->end();
+        gfx::submitFrame(ed.runtime->context(), headless ? nullptr : ed.swapchain.get(), frame, acquired.index);
         if (!headless) {
-            const VkSemaphoreSubmitInfo waitInfo{
-                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-                .semaphore = frame.imageAvailable,
-                .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            };
-            const VkSemaphoreSubmitInfo signalInfo{
-                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-                .semaphore = ed.swapchain->renderFinished(acquired.index),
-                .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-            };
-            const VkSubmitInfo2 submitInfo{
-                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-                .waitSemaphoreInfoCount = 1,
-                .pWaitSemaphoreInfos = &waitInfo,
-                .commandBufferInfoCount = 1,
-                .pCommandBufferInfos = &cmdInfo,
-                .signalSemaphoreInfoCount = 1,
-                .pSignalSemaphoreInfos = &signalInfo,
-            };
-            chk(vkQueueSubmit2(ed.host.queue, 1, &submitInfo, frame.fence));
-
-            const VkResult presented = ed.swapchain->present(ed.host.queue, acquired.index);
-            if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
+            const gfx::PresentResult presented = gfx::presentFrame(ed.runtime->context(), *ed.swapchain, acquired.index);
+            if (presented == gfx::PresentResult::OutOfDate || presented == gfx::PresentResult::Suboptimal) {
                 ed.recreateSwapchain();
             }
-        } else {
-            const VkSubmitInfo2 submitInfo{
-                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-                .commandBufferInfoCount = 1,
-                .pCommandBufferInfos = &cmdInfo,
-            };
-            chk(vkQueueSubmit2(ed.host.queue, 1, &submitInfo, frame.fence));
         }
 
         ed.frames.advance();
@@ -761,11 +670,11 @@ auto Application::runEditor() -> int {
         }
     }
 
-    chk(vkDeviceWaitIdle(ed.host.device.get()));
+    gfx::waitIdle(ed.runtime->context());
     if (headless && !config_.screenshotPath.empty()) {
         blutmond::ImageReadback readback{ed.runtime->context()};
         std::vector<uint8_t> rgba;
-        if (readback.read(ed.runtime->upload(), ed.offscreenTarget.handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        if (readback.read(ed.runtime->upload(), ed.offscreenTarget, gfx::ImageState::TransferSrc,
                           ed.offscreenExtent, blutmond::kLdrFormat, rgba)) {
             blutmond::writePng(config_.screenshotPath, ed.offscreenExtent, rgba);
         }

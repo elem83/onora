@@ -1075,7 +1075,7 @@ class EditorApp final : public onora::Application {
                 .height = static_cast<uint32_t>(std::max(avail.y, 64.0F)),
             });
 
-            const VkExtent2D ext = panelExtent();
+            const gfx::Extent2D ext = panelExtent();
             const ImVec2 imgSize{static_cast<float>(ext.width), static_cast<float>(ext.height)};
             ImGui::Image(panelTextureId(), imgSize);
             const bool hovered = ImGui::IsItemHovered();

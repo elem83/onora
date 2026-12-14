@@ -22,7 +22,7 @@ enum class AppMode : uint8_t {
 struct ApplicationConfig {
     std::string title = "Onora";
     std::filesystem::path initialScene = "assets/cube.gltf";
-    VkExtent2D extent{.width = 1280, .height = 720};
+    gfx::Extent2D extent{.width = 1280, .height = 720};
     AppMode mode = AppMode::Standalone;
     bool validationLayers = false;
     bool headless = false;
@@ -57,10 +57,10 @@ class Application {
     }
 
     auto panelTextureId() const -> ImTextureID;
-    auto panelExtent() const -> VkExtent2D {
+    auto panelExtent() const -> gfx::Extent2D {
         return panelExtent_;
     }
-    void setDesiredPanelExtent(VkExtent2D extent);
+    void setDesiredPanelExtent(gfx::Extent2D extent);
     void setRenderViewPaused(bool paused) {
         renderViewPaused_ = paused;
     }
@@ -77,8 +77,8 @@ class Application {
     ApplicationConfig config_;
     std::unique_ptr<EditorHostState> editorHost_;
     std::unique_ptr<Runtime> runtime_;
-    VkExtent2D panelExtent_{.width = 960, .height = 540};
-    VkExtent2D desiredPanelExtent_{.width = 960, .height = 540};
+    gfx::Extent2D panelExtent_{.width = 960, .height = 540};
+    gfx::Extent2D desiredPanelExtent_{.width = 960, .height = 540};
     bool renderViewPaused_ = false;
     float smoothedMs_ = 16.67F;
 };
