@@ -1,0 +1,64 @@
+{
+  "name": "Sponza",
+  "camera": {
+    "position": [-11.1625, 1.7037, 2.4800],
+    "yawDeg": 0.0000,
+    "pitchDeg": 3.4377,
+    "fovDeg": 60.0000
+  },
+  "environment": {
+    "sunElevationDeg": 38.0000,
+    "sunAzimuthDeg": 45.0000,
+    "exposureEv": 0.0000,
+    "bloomStrength": 0.0500
+  },
+  "entities": [
+    {
+      "name": "Sponza",
+      "asset": "assets/scenes/intel-sponza/scene.gltf",
+      "position": [0.0000, 0.0000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [1.0000, 1.0000, 1.0000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "mesh",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "radius": 0.5000,
+        "halfHeight": 0.5000,
+        "offset": [0.0000, 0.0000, 0.0000],
+        "mass": 1.0000,
+        "restitution": 0.1000,
+        "friction": 0.7000,
+        "lockRotation": [false, false, false],
+        "isTrigger": false
+      },
+      "bakedMesh": {
+        "asset": "cache/physics/assets_scenes_intel-sponza_scene.gltf.preview.gltf",
+        "visible": false,
+        "sourceTriangles": 3747018,
+        "bakedTriangles": 63064
+      }
+    },
+    {
+      "name": "Sponza Ivy",
+      "asset": "assets/scenes/intel-sponza-ivy/scene.gltf",
+      "position": [0.0000, 0.0000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [1.0000, 1.0000, 1.0000],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Sponza Curtains",
+      "asset": "assets/scenes/intel-sponza-curtains/scene.gltf",
+      "position": [0.0000, 0.0000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [1.0000, 1.0000, 1.0000],
+      "visible": true,
+      "castShadows": true
+    }
+  ],
+  "lights": []
+}

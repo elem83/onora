@@ -1,7 +1,11 @@
 #include "runtime/physics.hpp"
 
+#include "runtime/physics_bake.hpp"
+
 #include <cmath>
 #include <cstdint>
+#include <fstream>
+#include <sstream>
 
 #include <algorithm>
 #include <mutex>
@@ -23,6 +27,7 @@
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/AllowedDOFs.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -43,6 +48,9 @@
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
+#include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
+#include <Jolt/Physics/SoftBody/SoftBodySharedSettings.h>
 #include <Jolt/RegisterTypes.h>
 
 #if defined(__clang__)
@@ -230,13 +238,28 @@ class ContactListenerImpl final : public JPH::ContactListener {
     std::unordered_map<uint64_t, SensorPair> activeSensorPairs_;
 };
 
-void ensureJoltInitialized() {
-    static std::once_flag once;
-    std::call_once(once, [] {
-        JPH::RegisterDefaultAllocator();
-        JPH::Factory::sInstance = new JPH::Factory();
-        JPH::RegisterTypes();
-    });
+auto loadBakedMeshShape(const std::string& assetPath) -> JPH::ShapeRefC {
+    const std::filesystem::path path = bakedPhysicsPath(assetPath, "cache/physics");
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return nullptr;
+    }
+    char magic[4]{};
+    in.read(magic, 4);
+    if (!in || std::string_view{magic, 4} != "ONP1") {
+        std::println(stderr, "physics: '{}' is not a baked physics shape, ignoring it", path.string());
+        return nullptr;
+    }
+    std::stringstream stream(std::ios::binary | std::ios::in | std::ios::out);
+    stream << in.rdbuf();
+    JPH::StreamInWrapper streamIn(stream);
+    const JPH::Shape::ShapeResult result = JPH::Shape::sRestoreFromBinaryState(streamIn);
+    if (result.HasError()) {
+        std::println(stderr, "physics: failed to restore baked shape '{}': {}", path.string(),
+                     result.GetError().c_str());
+        return nullptr;
+    }
+    return result.Get();
 }
 
 auto eulerDegToGlmQuat(const glm::vec3& deg) -> glm::quat {
@@ -258,6 +281,13 @@ auto buildMeshShape(const std::string& name, const std::string& assetPath, const
                     const blutmond::Scene* scene) -> JPH::ShapeRefC {
     if (scene == nullptr || assetPath.empty()) {
         return nullptr;
+    }
+    const glm::vec3 bakedScaleCheck = glm::abs(scale - glm::vec3{1.0F});
+    if (bakedScaleCheck.x < 1e-4F && bakedScaleCheck.y < 1e-4F && bakedScaleCheck.z < 1e-4F) {
+        if (JPH::ShapeRefC baked = loadBakedMeshShape(assetPath); baked != nullptr) {
+            std::println("physics: loaded baked mesh shape for '{}'", name);
+            return baked;
+        }
     }
     const CpuScene* cpu = nullptr;
     const auto& assets = scene->assets();

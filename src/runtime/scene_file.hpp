@@ -36,6 +36,12 @@ struct SceneEntity {
     bool lockRotationZ = false;
     bool isTrigger = false;
 
+    bool hasBakedMesh = false;
+    std::string bakedAsset;
+    bool bakedVisible = true;
+    uint32_t bakedSourceTriangles = 0;
+    uint32_t bakedTriangles = 0;
+
     bool hasAnimation = false;
     std::string animClip;
     AnimationMode animMode = AnimationMode::Loop;

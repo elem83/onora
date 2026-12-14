@@ -68,6 +68,13 @@ struct MeshComponent {
     std::vector<SpawnedInstance> instances;
 };
 
+struct BakedMeshComponent {
+    std::string asset;
+    bool visible = true;
+    uint32_t sourceTriangles = 0;
+    uint32_t bakedTriangles = 0;
+};
+
 enum class AnimationMode : uint8_t {
     Loop,
     Once,

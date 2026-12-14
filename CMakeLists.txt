@@ -146,4 +146,10 @@ add_executable(onora_cook ${ONORA_COOKER_SOURCES})
 onora_warnings(onora_cook)
 target_link_libraries(onora_cook PRIVATE onora_runtime)
 
+file(GLOB_RECURSE GLTF_PHYSICS_BAKE_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/apps/gltf_physics_bake/*.cpp)
+add_executable(gltf_physics_bake ${GLTF_PHYSICS_BAKE_SOURCES})
+onora_warnings(gltf_physics_bake)
+target_link_libraries(gltf_physics_bake PRIVATE onora_runtime)
+
 add_subdirectory(games/sandbox)

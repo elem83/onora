@@ -263,6 +263,15 @@ auto loadSceneFile(const std::filesystem::path& path) -> std::expected<SceneData
                 readBool3(phys["lockRotation"], ent.lockRotationX, ent.lockRotationY, ent.lockRotationZ);
                 ent.isTrigger = readBool(phys["isTrigger"], false);
             }
+            if (simdjson::dom::element baked; e["bakedMesh"].get(baked) == simdjson::SUCCESS) {
+                ent.hasBakedMesh = true;
+                ent.bakedAsset = readString(baked["asset"], "");
+                ent.bakedVisible = readBool(baked["visible"], true);
+                ent.bakedSourceTriangles =
+                    static_cast<uint32_t>(std::max(readFloat(baked["sourceTriangles"], 0.0F), 0.0F));
+                ent.bakedTriangles =
+                    static_cast<uint32_t>(std::max(readFloat(baked["bakedTriangles"], 0.0F), 0.0F));
+            }
             if (simdjson::dom::element anim; e["animation"].get(anim) == simdjson::SUCCESS) {
                 ent.hasAnimation = true;
                 ent.animClip = readString(anim["clip"], "");
@@ -287,7 +296,8 @@ auto loadSceneFile(const std::filesystem::path& path) -> std::expected<SceneData
                     }
                 }
             }
-            if (!ent.asset.empty() || ent.motion != BodyMotion::None || !ent.scripts.empty()) {
+            if (!ent.asset.empty() || ent.hasBakedMesh || ent.motion != BodyMotion::None ||
+                !ent.scripts.empty()) {
                 scene.entities.push_back(std::move(ent));
             }
         }
@@ -359,10 +369,11 @@ auto saveSceneFile(const std::filesystem::path& path, const SceneData& scene) ->
         out << std::format("      \"scale\": [{:.4f}, {:.4f}, {:.4f}],\n", e.scale.x, e.scale.y, e.scale.z);
         out << std::format("      \"visible\": {},\n", e.visible ? "true" : "false");
         const bool hasPhysics = e.motion != BodyMotion::None;
+        const bool hasBakedMesh = e.hasBakedMesh;
         const bool hasAnimation = e.hasAnimation;
         const bool hasScripts = !e.scripts.empty();
         out << std::format("      \"castShadows\": {}{}\n", e.castShadows ? "true" : "false",
-                           (hasPhysics || hasAnimation || hasScripts) ? "," : "");
+                           (hasPhysics || hasBakedMesh || hasAnimation || hasScripts) ? "," : "");
         if (hasPhysics) {
             out << "      \"physics\": {\n";
             out << std::format("        \"motion\": \"{}\",\n", motionName(e.motion));
@@ -379,6 +390,14 @@ auto saveSceneFile(const std::filesystem::path& path, const SceneData& scene) ->
             out << std::format("        \"lockRotation\": [{}, {}, {}],\n", e.lockRotationX ? "true" : "false",
                                e.lockRotationY ? "true" : "false", e.lockRotationZ ? "true" : "false");
             out << std::format("        \"isTrigger\": {}\n", e.isTrigger ? "true" : "false");
+            out << (hasBakedMesh || hasAnimation || hasScripts ? "      },\n" : "      }\n");
+        }
+        if (hasBakedMesh) {
+            out << "      \"bakedMesh\": {\n";
+            out << std::format("        \"asset\": \"{}\",\n", escapeJson(e.bakedAsset));
+            out << std::format("        \"visible\": {},\n", e.bakedVisible ? "true" : "false");
+            out << std::format("        \"sourceTriangles\": {},\n", e.bakedSourceTriangles);
+            out << std::format("        \"bakedTriangles\": {}\n", e.bakedTriangles);
             out << (hasAnimation || hasScripts ? "      },\n" : "      }\n");
         }
         if (hasAnimation) {

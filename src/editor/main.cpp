@@ -9,13 +9,19 @@
 #include "editor/viewport_overlay.hpp"
 #include "runtime/application.hpp"
 #include "runtime/entrypoint.hpp"
+#include "runtime/physics_bake.hpp"
 
 #include <GLFW/glfw3.h>
 #define GLM_ENABLE_EXPERIMENTAL
 #include <ImGuizmo.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <filesystem>
+#include <format>
+#include <mutex>
+#include <print>
+#include <thread>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -137,6 +143,12 @@ class EditorApp final : public onora::Application {
    public:
     explicit EditorApp(onora::ApplicationConfig config) : onora::Application(std::move(config)) {}
 
+    ~EditorApp() override {
+        if (bakeJob_.thread.joinable()) {
+            bakeJob_.thread.join();
+        }
+    }
+
     void onInit() override {
         onora::editor::applyEditorTheme(window());
         if (std::filesystem::exists("assets/input.json")) {
@@ -147,6 +159,7 @@ class EditorApp final : public onora::Application {
     }
 
     void onUpdate(const float dt) override {
+        pollBakeJob();
         lastDt_ = dt;
         frameHistory_[frameHistoryIndex_] = smoothedFrameMs();
         frameHistoryIndex_ = (frameHistoryIndex_ + 1) % frameHistory_.size();
@@ -308,6 +321,13 @@ class EditorApp final : public onora::Application {
             copy.asset = mc->asset;
             copy.visible = mc->visible;
             copy.castShadows = mc->castShadows;
+        }
+        if (const auto* baked = world.tryGet<onora::BakedMeshComponent>(selectedEntity_)) {
+            copy.hasBakedMesh = true;
+            copy.bakedAsset = baked->asset;
+            copy.bakedVisible = baked->visible;
+            copy.bakedSourceTriangles = baked->sourceTriangles;
+            copy.bakedTriangles = baked->bakedTriangles;
         }
         if (const auto* rb = world.tryGet<onora::RigidBodyComponent>(selectedEntity_)) {
             copy.motion = rb->motion;
@@ -1306,6 +1326,39 @@ class EditorApp final : public onora::Application {
                     world.remove<onora::MeshComponent>(selectedEntity_);
                     pushUndo("Remove Mesh", std::move(before), runtime().exportSceneData());
                 }
+                if (isBakeableAsset(mesh->asset)) {
+                    if (auto* baked = world.tryGet<onora::BakedMeshComponent>(selectedEntity_)) {
+                        onora::editor::sectionLabel("BAKED MESH");
+                        ImGui::TextDisabled("%s", baked->asset.c_str());
+                        ImGui::Text("%u -> %u triangles", baked->sourceTriangles, baked->bakedTriangles);
+                        if (ImGui::Checkbox("Visible##bakedVisible", &baked->visible)) {
+                            baked->visible = !baked->visible;
+                            onora::SceneData before = runtime().exportSceneData();
+                            baked->visible = !baked->visible;
+                            xfChanged = true;
+                            pushUndo("Toggle Baked Mesh Visibility", std::move(before),
+                                     runtime().exportSceneData());
+                        }
+                        if (!playing_ && ImGui::SmallButton("Re-bake Physics Mesh")) {
+                            if (!bakeActive_) {
+                                startBake(mesh->asset, true, selectedEntity_);
+                            }
+                        }
+                        ImGui::SameLine();
+                        if (!playing_ && ImGui::SmallButton("Remove Baked Mesh")) {
+                            onora::SceneData before = runtime().exportSceneData();
+                            world.remove<onora::BakedMeshComponent>(selectedEntity_);
+                            pushUndo("Remove Baked Mesh", std::move(before), runtime().exportSceneData());
+                        }
+                    } else if (!playing_) {
+                        if (ImGui::SmallButton("Bake Physics Mesh")) {
+                            startBake(mesh->asset, true, selectedEntity_);
+                        }
+                    }
+                    if (bakeActive_ && bakeJob_.attachToEntity && bakeJob_.assetPath == mesh->asset) {
+                        drawBakeProgress();
+                    }
+                }
                 onora::editor::sectionLabel("ANIMATION");
                 if (auto* anim = world.tryGet<onora::AnimationComponent>(selectedEntity_)) {
                     if (editStringField("Clip", anim->clip)) {
@@ -1439,6 +1492,15 @@ class EditorApp final : public onora::Application {
                     }
                     if (col.shape != onora::ColliderShape::Mesh) {
                         anyEditChanged |= onora::editor::drawVec3Control("Offset", col.offset, 0.0F, 0.02F);
+                    } else {
+                        const bool hasBaked = world.has<onora::BakedMeshComponent>(selectedEntity_);
+                        ImGui::TextDisabled(hasBaked ? "Baked shape: cache/physics" : "Baked shape: none (full mesh at runtime)");
+                        const auto* meshComp = world.tryGet<onora::MeshComponent>(selectedEntity_);
+                        if (!playing_ && meshComp != nullptr && isBakeableAsset(meshComp->asset) &&
+                            ImGui::SmallButton(hasBaked ? "Re-bake Physics Mesh##physicsBake"
+                                                        : "Bake Physics Mesh##physicsBake")) {
+                            startBake(meshComp->asset, true, selectedEntity_);
+                        }
                     }
                     if (ImGui::Checkbox("Is Trigger", &col.isTrigger)) {
                         col.isTrigger = !col.isTrigger;
@@ -1573,6 +1635,121 @@ class EditorApp final : public onora::Application {
         ImGui::End();
     }
 
+    static auto isBakeableAsset(const std::string& path) -> bool {
+        const std::string ext = std::filesystem::path{path}.extension().string();
+        return ext == ".gltf" || ext == ".glb";
+    }
+
+    void startBake(const std::string& assetPath, const bool attachToEntity, const onora::Entity target) {
+        if (bakeActive_ || playing_) {
+            return;
+        }
+        bakeJob_.assetPath = assetPath;
+        bakeJob_.attachToEntity = attachToEntity;
+        bakeJob_.targetName.clear();
+        bakeJob_.targetAsset.clear();
+        bakeJob_.error.clear();
+        bakeJob_.result = onora::PhysicsBakeStats{};
+        if (attachToEntity) {
+            auto& world = runtime().world();
+            if (const auto* nc = world.tryGet<onora::NameComponent>(target)) {
+                bakeJob_.targetName = nc->name;
+            }
+            if (const auto* mc = world.tryGet<onora::MeshComponent>(target)) {
+                bakeJob_.targetAsset = mc->asset;
+            }
+        }
+        {
+            const std::scoped_lock lock(bakeJob_.stageMutex);
+            bakeJob_.stage = "Starting";
+        }
+        bakeJob_.progress.store(0.0F);
+        bakeJob_.finished.store(false);
+        bakeError_.clear();
+        bakeActive_ = true;
+        bakeJob_.thread = std::thread([this, assetPath] {
+            onora::PhysicsBakeOptions opts;
+            opts.progress = [this](const float fraction, const std::string_view stage) {
+                bakeJob_.progress.store(fraction);
+                const std::scoped_lock lock(bakeJob_.stageMutex);
+                bakeJob_.stage = std::string{stage};
+            };
+            const auto stats = onora::bakePhysicsShape(assetPath, opts);
+            if (!stats) {
+                bakeJob_.error = stats.error();
+            } else {
+                bakeJob_.result = *stats;
+            }
+            bakeJob_.finished.store(true);
+        });
+    }
+
+    void pollBakeJob() {
+        if (!bakeActive_ || !bakeJob_.finished.load()) {
+            return;
+        }
+        if (bakeJob_.thread.joinable()) {
+            bakeJob_.thread.join();
+        }
+        bakeActive_ = false;
+        if (!bakeJob_.error.empty()) {
+            bakeError_ = bakeJob_.error;
+            std::println(stderr, "onora_editor: physics bake failed for '{}': {}", bakeJob_.assetPath, bakeError_);
+            return;
+        }
+        refreshAssetsList();
+        if (bakeJob_.attachToEntity) {
+            attachBakedMesh(bakeJob_.result);
+        }
+    }
+
+    void attachBakedMesh(const onora::PhysicsBakeStats& stats) {
+        onora::SceneData before = runtime().exportSceneData();
+        onora::SceneData data = runtime().exportSceneData();
+        bool found = false;
+        for (onora::SceneEntity& ent : data.entities) {
+            if (ent.name == bakeJob_.targetName && ent.asset == bakeJob_.targetAsset) {
+                ent.hasBakedMesh = true;
+                ent.bakedAsset = stats.previewPath.string();
+                ent.bakedVisible = true;
+                ent.bakedSourceTriangles = stats.sourceTriangles;
+                ent.bakedTriangles = stats.bakedTriangles;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return;
+        }
+        runtime().restoreSceneData(data);
+        auto& world = runtime().world();
+        if (const auto* xfPool = world.tryPool<onora::TransformComponent>()) {
+            for (const onora::Entity candidate : xfPool->entities()) {
+                const auto* nc = world.tryGet<onora::NameComponent>(candidate);
+                const auto* mc = world.tryGet<onora::MeshComponent>(candidate);
+                if (nc != nullptr && mc != nullptr && nc->name == bakeJob_.targetName &&
+                    mc->asset == bakeJob_.targetAsset) {
+                    selectedEntity_ = candidate;
+                    selectionKind_ = SelectionKind::Entity;
+                    break;
+                }
+            }
+        }
+        pushUndo("Bake Physics Mesh", std::move(before), runtime().exportSceneData());
+    }
+
+    void drawBakeProgress() {
+        std::string stage;
+        {
+            const std::scoped_lock lock(bakeJob_.stageMutex);
+            stage = bakeJob_.stage;
+        }
+        const float fraction = bakeJob_.progress.load();
+        const std::string overlay =
+            std::format("Baking {} - {} ({:.0f}%)", bakeJob_.assetPath, stage, fraction * 100.0F);
+        ImGui::ProgressBar(fraction, ImVec2{-1.0F, 0.0F}, overlay.c_str());
+    }
+
     void drawAssetsPanel() {
         if (!ImGui::Begin(kAssetsTitle, &showAssets_, ImGuiWindowFlags_NoCollapse)) {
             ImGui::End();
@@ -1583,6 +1760,12 @@ class EditorApp final : public onora::Application {
         }
         ImGui::SameLine();
         ImGui::TextDisabled("assets/ (double-click .scene.json to load, .gltf/.glb to spawn)");
+        if (bakeActive_) {
+            ImGui::Separator();
+            drawBakeProgress();
+        } else if (!bakeError_.empty()) {
+            ImGui::TextColored(ImVec4{0.95F, 0.40F, 0.35F, 1.0F}, "Bake failed: %s", bakeError_.c_str());
+        }
         ImGui::Separator();
 
         const float cellSize = 112.0F;
@@ -1626,6 +1809,10 @@ class EditorApp final : public onora::Application {
                             selectedEntity_ = onora::Entity::null();
                             clearHistory();
                         }
+                    }
+                    if (isBakeableAsset(entry.path) &&
+                        ImGui::MenuItem("Bake Physics Mesh", nullptr, false, !bakeActive_)) {
+                        startBake(entry.path, false, onora::Entity::null());
                     }
                     ImGui::EndPopup();
                 }
@@ -1807,6 +1994,24 @@ class EditorApp final : public onora::Application {
     float moduleWatchAccum_ = 0.0F;
     float moduleReloadDebounce_ = 0.0F;
     bool moduleReloadPending_ = false;
+
+    struct BakeJob {
+        std::thread thread;
+        std::atomic<float> progress{0.0F};
+        std::atomic<bool> finished{false};
+        std::mutex stageMutex;
+        std::string stage;
+        std::string assetPath;
+        bool attachToEntity = false;
+        std::string targetName;
+        std::string targetAsset;
+        onora::PhysicsBakeStats result;
+        std::string error;
+    };
+
+    BakeJob bakeJob_;
+    bool bakeActive_ = false;
+    std::string bakeError_;
 };
 
 }  // namespace

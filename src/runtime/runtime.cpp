@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
+#include <memory>
 #include <print>
 #include <unordered_map>
 #include <vector>
@@ -213,6 +214,15 @@ auto Runtime::createEntityFromDesc(const SceneEntity& desc, std::vector<SpawnedI
                                              .castShadows = desc.castShadows,
                                              .instances = std::move(instances),
                                          });
+    }
+
+    if (desc.hasBakedMesh) {
+        world_.emplace<BakedMeshComponent>(e, BakedMeshComponent{
+                                                  .asset = desc.bakedAsset,
+                                                  .visible = desc.bakedVisible,
+                                                  .sourceTriangles = desc.bakedSourceTriangles,
+                                                  .bakedTriangles = desc.bakedTriangles,
+                                              });
     }
 
     if (desc.hasAnimation) {
@@ -576,6 +586,13 @@ auto Runtime::exportSceneData() const -> SceneData {
                 se.asset = meshComp->asset;
                 se.visible = meshComp->visible;
                 se.castShadows = meshComp->castShadows;
+            }
+            if (const auto* bakedComp = world_.tryGet<BakedMeshComponent>(e)) {
+                se.hasBakedMesh = true;
+                se.bakedAsset = bakedComp->asset;
+                se.bakedVisible = bakedComp->visible;
+                se.bakedSourceTriangles = bakedComp->sourceTriangles;
+                se.bakedTriangles = bakedComp->bakedTriangles;
             }
             if (const auto* animComp = world_.tryGet<AnimationComponent>(e)) {
                 se.hasAnimation = true;
