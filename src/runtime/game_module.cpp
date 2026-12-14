@@ -1,5 +1,6 @@
 #include "runtime/game_module.hpp"
 
+#include "core/platform_paths.hpp"
 #include "runtime/script.hpp"
 
 #include <array>
@@ -20,13 +21,7 @@ auto nextShadowCounter() -> uint64_t {
 }
 
 auto executableDir() -> std::filesystem::path {
-    std::array<char, 4096> buf{};
-    const ssize_t len = ::readlink("/proc/self/exe", buf.data(), buf.size() - 1);
-    if (len <= 0) {
-        return {};
-    }
-    buf[static_cast<size_t>(len)] = '\0';
-    return std::filesystem::path(buf.data()).parent_path();
+    return executablePath().parent_path();
 }
 
 auto resolveModulePath(const std::filesystem::path& requested) -> std::filesystem::path {
