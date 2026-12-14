@@ -221,7 +221,9 @@ struct ImGuiGuard {
     auto operator=(ImGuiGuard&&) -> ImGuiGuard& = delete;
     ~ImGuiGuard() {
         if (initialized) {
+#ifdef BLUTMOND_BACKEND_VULKAN
             ImGui_ImplVulkan_Shutdown();
+#endif
             if (hasGlfw) {
                 ImGui_ImplGlfw_Shutdown();
             }
@@ -233,6 +235,7 @@ struct ImGuiGuard {
 
 }  // namespace
 
+#ifdef BLUTMOND_BACKEND_VULKAN
 struct Application::EditorHostState {
     HostVulkan host;
     std::unique_ptr<Runtime> runtime;
@@ -395,10 +398,19 @@ struct Application::EditorHostState {
         hasRenderedPanel = false;
     }
 };
+#else
+struct Application::EditorHostState {
+    ~EditorHostState() = default;
+};
+#endif
 
 Application::Application(ApplicationConfig config) : config_(std::move(config)) {
     if (config_.mode == AppMode::Editor) {
+#ifdef BLUTMOND_BACKEND_VULKAN
         editorHost_ = std::make_unique<EditorHostState>(config_, panelExtent_);
+#else
+        fatal("editor mode requires the Vulkan backend");
+#endif
     } else {
         runtime_ = std::make_unique<Runtime>(RuntimeConfig{
             .title = config_.title,
@@ -418,26 +430,40 @@ Application::~Application() {
 }
 
 auto Application::runtime() -> Runtime& {
+#ifdef BLUTMOND_BACKEND_VULKAN
     return editorHost_ ? *editorHost_->runtime : *runtime_;
+#else
+    return *runtime_;
+#endif
 }
 
 auto Application::runtime() const -> const Runtime& {
+#ifdef BLUTMOND_BACKEND_VULKAN
     return editorHost_ ? *editorHost_->runtime : *runtime_;
+#else
+    return *runtime_;
+#endif
 }
 
 auto Application::window() -> GLFWwindow* {
+#ifdef BLUTMOND_BACKEND_VULKAN
     if (editorHost_) {
         return editorHost_->host.window.get();
     }
+#endif
     return runtime_->device() != nullptr ? runtime_->device()->window() : nullptr;
 }
 
 auto Application::panelTextureId() const -> ImTextureID {
+#ifdef BLUTMOND_BACKEND_VULKAN
     if (!editorHost_) {
         return 0;
     }
     return static_cast<ImTextureID>(
         reinterpret_cast<uintptr_t>(editorHost_->panelDescriptors[editorHost_->activePanelSlot]));
+#else
+    return 0;
+#endif
 }
 
 void Application::setDesiredPanelExtent(const gfx::Extent2D extent) {
@@ -542,6 +568,7 @@ auto Application::runStandalone() -> int {
     return 0;
 }
 
+#ifdef BLUTMOND_BACKEND_VULKAN
 auto Application::runEditor() -> int {
     onInit();
 
@@ -682,5 +709,10 @@ auto Application::runEditor() -> int {
     onShutdown();
     return 0;
 }
+#else
+auto Application::runEditor() -> int {
+    fatal("editor mode requires the Vulkan backend");
+}
+#endif
 
 }  // namespace onora
