@@ -18,6 +18,15 @@
 
 using vkw::chk;
 
+#if defined(BLUTMOND_BACKEND_METAL)
+extern "C" void* onoraMetalCreateDevice(void** queueOut);
+extern "C" void onoraMetalRelease(void* object);
+
+namespace gfx::backend::metal {
+auto makeAdoptedMetal(void* device, void* queue) -> std::shared_ptr<void>;
+}
+#endif
+
 namespace onora {
 
 namespace {
@@ -398,6 +407,400 @@ struct Application::EditorHostState {
         hasRenderedPanel = false;
     }
 };
+#elif defined(BLUTMOND_BACKEND_METAL)
+struct Application::EditorHostState {
+    struct CpuVertex {
+        float x = 0.0F;
+        float y = 0.0F;
+        float u = 0.0F;
+        float v = 0.0F;
+        uint32_t color = 0;
+    };
+    static_assert(sizeof(CpuVertex) == 20);
+
+    struct CpuPush {
+        uint32_t vertsSlot = 0;
+        uint32_t vertsElem = 0;
+        float scaleX = 1.0F;
+        float scaleY = 1.0F;
+        float translateX = 0.0F;
+        float translateY = 0.0F;
+        uint32_t texSlot = 0;
+        uint32_t samplerSlot = 0;
+    };
+    static_assert(sizeof(CpuPush) == 32);
+
+    struct DrawRange {
+        uint32_t base = 0;
+        uint32_t count = 0;
+        uint32_t texSlot = 0;
+        ImVec4 clip{0.0F, 0.0F, 0.0F, 0.0F};
+    };
+
+    struct MetalParts {
+        void* device = nullptr;
+        void* queue = nullptr;
+        GLFWwindow* window = nullptr;
+        bool glfwInited = false;
+    };
+
+    static constexpr uint32_t kMaxSoupVerts = 1U << 18U;
+
+    static auto createParts(const ApplicationConfig& config) -> MetalParts {
+        MetalParts parts;
+        parts.device = onoraMetalCreateDevice(&parts.queue);
+        if (parts.device == nullptr) {
+            fatal("failed to create Metal device");
+        }
+        if (!config.headless) {
+            if (glfwInit() == GLFW_FALSE) {
+                fatal("glfwInit failed");
+            }
+            parts.glfwInited = true;
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+            int winW = static_cast<int>(config.extent.width);
+            int winH = static_cast<int>(config.extent.height);
+            glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
+            if (GLFWmonitor* monitor = glfwGetPrimaryMonitor(); monitor != nullptr) {
+                int wx = 0;
+                int wy = 0;
+                int ww = 0;
+                int wh = 0;
+                glfwGetMonitorWorkarea(monitor, &wx, &wy, &ww, &wh);
+                if (ww > 0 && wh > 0) {
+                    winW = ww;
+                    winH = wh;
+                }
+            }
+            parts.window = glfwCreateWindow(winW, winH, config.title.c_str(), nullptr, nullptr);
+            if (parts.window == nullptr) {
+                fatal("glfwCreateWindow failed");
+            }
+        }
+        return parts;
+    }
+
+    static auto fontTexKey() -> ImTextureID {
+        return static_cast<ImTextureID>(0xF017U);
+    }
+
+    static auto panelTexKey(const uint32_t slot) -> ImTextureID {
+        return static_cast<ImTextureID>(0x9A00U + slot);
+    }
+
+    MetalParts parts;
+    std::unique_ptr<Runtime> runtime;
+    std::unique_ptr<Swapchain> swapchain;
+    blutmond::Image offscreenTarget;
+    gfx::Extent2D offscreenExtent{};
+    std::unique_ptr<FrameRing> frames;
+    std::array<blutmond::Image, kFramesInFlight> panelImages;
+    std::array<uint32_t, kFramesInFlight> panelSlots{0xFFFFFFFFU, 0xFFFFFFFFU};
+    uint32_t activePanelSlot = 0;
+    blutmond::Buffer vertexBuffer;
+    uint32_t vertexSlot = 0xFFFFFFFFU;
+    blutmond::Image fontImage;
+    gfx::Sampler fontSampler;
+    uint32_t fontSlot = 0;
+    uint32_t samplerSlot = 0;
+    gfx::Pipeline pipeline;
+    ImGuiGuard imgui;
+    bool hasRenderedPanel = false;
+    std::vector<CpuVertex> soupScratch;
+    std::vector<DrawRange> drawRanges;
+
+    EditorHostState(const ApplicationConfig& config, const gfx::Extent2D panelExtent)
+        : parts(createParts(config)),
+          runtime(std::make_unique<Runtime>(RuntimeConfig{
+              .title = config.title,
+              .initialScene = config.initialScene,
+              .extent = panelExtent,
+              .validationLayers = config.validationLayers,
+              .headless = true,
+              .taa = config.taa,
+              .adoptedContext = blutmond::ContextConfig{
+                  .validationStrict = config.validationLayers,
+                  .headless = true,
+                  .needSwapchain = false,
+                  .adopted = gfx::backend::metal::makeAdoptedMetal(parts.device, parts.queue),
+              },
+          })),
+          offscreenExtent(initialFbExtent(parts.window, config.extent)) {
+        frames = std::make_unique<FrameRing>(runtime->context());
+        if (!config.headless) {
+            swapchain = std::make_unique<Swapchain>(runtime->context(), parts.window,
+                                                    static_cast<uint32_t>(offscreenExtent.width),
+                                                    static_cast<uint32_t>(offscreenExtent.height));
+        } else {
+            offscreenTarget = blutmond::createImage(
+                runtime->context(),
+                blutmond::ImageDesc{
+                    .format = blutmond::kLdrFormat,
+                    .extent = {.width = offscreenExtent.width, .height = offscreenExtent.height, .depth = 1},
+                    .usage = gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc,
+                });
+        }
+        frames->setBindless(&runtime->bindless());
+        initImGui(config.headless);
+        createPanelImages(panelExtent);
+    }
+
+    EditorHostState(const EditorHostState&) = delete;
+    auto operator=(const EditorHostState&) -> EditorHostState& = delete;
+    EditorHostState(EditorHostState&&) = delete;
+    auto operator=(EditorHostState&&) -> EditorHostState& = delete;
+
+    ~EditorHostState() {
+        if (runtime) {
+            gfx::waitIdle(runtime->context());
+            if (imgui.initialized) {
+                if (imgui.hasGlfw) {
+                    ImGui_ImplGlfw_Shutdown();
+                }
+                ImGui::DestroyContext();
+                imgui.initialized = false;
+            }
+            frames.reset();
+            for (auto& image : panelImages) {
+                image = blutmond::Image{};
+            }
+            swapchain.reset();
+            runtime.reset();
+        }
+        if (parts.window != nullptr) {
+            glfwDestroyWindow(parts.window);
+            parts.window = nullptr;
+        }
+        if (parts.glfwInited) {
+            glfwTerminate();
+            parts.glfwInited = false;
+        }
+        if (parts.queue != nullptr) {
+            onoraMetalRelease(parts.queue);
+            parts.queue = nullptr;
+        }
+        if (parts.device != nullptr) {
+            onoraMetalRelease(parts.device);
+            parts.device = nullptr;
+        }
+    }
+
+    auto targetFormat() const -> gfx::Format {
+        return swapchain ? swapchain->format() : blutmond::kLdrFormat;
+    }
+
+    void recreateSwapchain() {
+        if (!swapchain) {
+            return;
+        }
+        int w = 0;
+        int h = 0;
+        glfwGetFramebufferSize(parts.window, &w, &h);
+        while ((w == 0 || h == 0) && glfwWindowShouldClose(parts.window) == GLFW_FALSE) {
+            glfwWaitEvents();
+            glfwGetFramebufferSize(parts.window, &w, &h);
+        }
+        if (w == 0 || h == 0) {
+            return;
+        }
+        gfx::waitIdle(runtime->context());
+        swapchain->recreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+    }
+
+    void initImGui(const bool headless) {
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        imgui.initialized = true;
+
+        ImGuiIO& io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        if (headless) {
+            io.IniFilename = nullptr;
+            io.DisplaySize =
+                ImVec2{static_cast<float>(offscreenExtent.width), static_cast<float>(offscreenExtent.height)};
+        }
+        if (!headless) {
+            if (!ImGui_ImplGlfw_InitForOther(parts.window, true)) {
+                fatal("ImGui_ImplGlfw_InitForOther failed");
+            }
+            imgui.hasGlfw = true;
+        }
+
+        fontSampler = gfx::createSampler(runtime->context(),
+                                         gfx::SamplerDesc{
+                                             .magFilter = gfx::Filter::Linear,
+                                             .minFilter = gfx::Filter::Linear,
+                                             .mipmapMode = gfx::MipmapMode::Nearest,
+                                             .addressU = gfx::AddressMode::ClampToEdge,
+                                             .addressV = gfx::AddressMode::ClampToEdge,
+                                             .addressW = gfx::AddressMode::ClampToEdge,
+                                             .maxLod = 0.0F,
+                                         });
+        samplerSlot = runtime->bindless().addSampler(fontSampler);
+
+        vertexBuffer = blutmond::createBuffer(runtime->context(), sizeof(CpuVertex) * kMaxSoupVerts,
+                                              gfx::BufferUsage::Storage | gfx::BufferUsage::TransferDst,
+                                              blutmond::MemKind::Device);
+        vertexSlot = runtime->bindless()
+                         .addHeapBuffer(::BufferHeapKind::ImguiVertex, vertexBuffer)
+                         .value_or(0xFFFFFFFFU);
+
+        const blutmond::BlendDesc blend{
+            .enable = true,
+            .srcColor = gfx::BlendFactor::SrcAlpha,
+            .dstColor = gfx::BlendFactor::OneMinusSrcAlpha,
+            .srcAlpha = gfx::BlendFactor::One,
+            .dstAlpha = gfx::BlendFactor::OneMinusSrcAlpha,
+        };
+        pipeline = blutmond::createRasterPipeline(runtime->context(), runtime->bindless(),
+                                                  blutmond::loadShader(runtime->context(), "imgui"), "vsMain", "fsMain",
+                                                  targetFormat(), gfx::Format::Undefined, false, blend);
+    }
+
+    void initFontTexture() {
+        ImGuiIO& io = ImGui::GetIO();
+        unsigned char* pixels = nullptr;
+        int texW = 0;
+        int texH = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &texW, &texH);
+        fontImage = blutmond::createImage(
+            runtime->context(),
+            blutmond::ImageDesc{
+                .format = gfx::Format::R8G8B8A8Unorm,
+                .extent = {.width = static_cast<uint32_t>(texW), .height = static_cast<uint32_t>(texH), .depth = 1},
+                .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst,
+            });
+        runtime->upload().uploadImage2D(
+            fontImage,
+            std::as_bytes(std::span<const unsigned char>{
+                pixels, static_cast<size_t>(texW) * static_cast<size_t>(texH) * 4U}));
+        runtime->upload().flush();
+        fontSlot = runtime->bindless().addSampled(fontImage.view).value_or(0);
+        io.Fonts->SetTexID(fontTexKey());
+    }
+
+    void createPanelImages(const gfx::Extent2D extent) {
+        for (size_t i = 0; i < panelImages.size(); ++i) {
+            if (panelSlots[i] != 0xFFFFFFFFU) {
+                runtime->bindless().remove(panelSlots[i]);
+                panelSlots[i] = 0xFFFFFFFFU;
+            }
+            panelImages[i] = blutmond::createImage(
+                runtime->context(),
+                blutmond::ImageDesc{
+                    .format = blutmond::kLdrFormat,
+                    .extent = {.width = extent.width, .height = extent.height, .depth = 1},
+                    .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst | gfx::ImageUsage::TransferSrc,
+                });
+            panelSlots[i] = runtime->bindless().addSampled(panelImages[i].view).value_or(0xFFFFFFFFU);
+        }
+        activePanelSlot = 0;
+        hasRenderedPanel = false;
+    }
+
+    void uploadDrawData(gfx::CommandEncoder& cmd) {
+        drawRanges.clear();
+        soupScratch.clear();
+        ImDrawData* drawData = ImGui::GetDrawData();
+        if (drawData == nullptr) {
+            return;
+        }
+        soupScratch.reserve(std::min<size_t>(static_cast<size_t>(drawData->TotalIdxCount), kMaxSoupVerts));
+        bool overflow = false;
+        for (int listIndex = 0; listIndex < drawData->CmdListsCount && !overflow; ++listIndex) {
+            const ImDrawList* list = drawData->CmdLists[listIndex];
+            for (int cmdIndex = 0; cmdIndex < list->CmdBuffer.Size; ++cmdIndex) {
+                const ImDrawCmd& drawCmd = list->CmdBuffer[cmdIndex];
+                if (drawCmd.ElemCount == 0) {
+                    continue;
+                }
+                uint32_t slot = 0xFFFFFFFFU;
+                if (drawCmd.GetTexID() == fontTexKey()) {
+                    slot = fontSlot;
+                } else {
+                    for (uint32_t panel = 0; panel < kFramesInFlight; ++panel) {
+                        if (drawCmd.GetTexID() == panelTexKey(panel)) {
+                            slot = panelSlots[panel];
+                        }
+                    }
+                }
+                if (slot == 0xFFFFFFFFU) {
+                    continue;
+                }
+                if (soupScratch.size() + drawCmd.ElemCount > kMaxSoupVerts) {
+                    overflow = true;
+                    break;
+                }
+                const uint32_t base = static_cast<uint32_t>(soupScratch.size());
+                for (uint32_t n = 0; n < drawCmd.ElemCount; ++n) {
+                    const ImDrawIdx index = list->IdxBuffer[drawCmd.IdxOffset + n];
+                    const ImDrawVert& vert = list->VtxBuffer[drawCmd.VtxOffset + index];
+                    soupScratch.push_back(CpuVertex{vert.pos.x, vert.pos.y, vert.uv.x, vert.uv.y, vert.col});
+                }
+                drawRanges.push_back(DrawRange{.base = base, .count = drawCmd.ElemCount, .texSlot = slot, .clip = drawCmd.ClipRect});
+            }
+        }
+        if (soupScratch.empty()) {
+            return;
+        }
+        cmd.updateBuffer(vertexBuffer, 0, std::as_bytes(std::span<const CpuVertex>{soupScratch}));
+        cmd.pipelineBarriers({gfx::BufferBarrier{.buffer = &vertexBuffer,
+                                                 .size = soupScratch.size() * sizeof(CpuVertex),
+                                                 .srcStage = gfx::Stage::AllTransfer,
+                                                 .srcAccess = gfx::Access::TransferWrite,
+                                                 .dstStage = gfx::Stage::VertexShader,
+                                                 .dstAccess = gfx::Access::ShaderStorageRead}},
+                             {},
+                             {});
+    }
+
+    void recordDrawData(gfx::CommandEncoder& cmd, const gfx::Extent2D targetExtent) {
+        if (drawRanges.empty()) {
+            return;
+        }
+        const ImGuiIO& io = ImGui::GetIO();
+        cmd.setViewport(gfx::Viewport{.x = 0.0F,
+                                      .y = 0.0F,
+                                      .width = static_cast<float>(targetExtent.width),
+                                      .height = static_cast<float>(targetExtent.height),
+                                      .minDepth = 0.0F,
+                                      .maxDepth = 1.0F});
+        cmd.bindBindless(gfx::BindPoint::Graphics);
+        cmd.bindPipeline(pipeline);
+        const float scaleX = 2.0F / io.DisplaySize.x;
+        const float scaleY = 2.0F / io.DisplaySize.y;
+        const float fbScaleX = io.DisplayFramebufferScale.x;
+        const float fbScaleY = io.DisplayFramebufferScale.y;
+        for (const DrawRange& range : drawRanges) {
+            const int32_t x0 = std::max<int32_t>(
+                0, static_cast<int32_t>(std::floor(range.clip.x * fbScaleX)));
+            const int32_t y0 = std::max<int32_t>(
+                0, static_cast<int32_t>(std::floor(range.clip.y * fbScaleY)));
+            const int32_t x1 = std::min<int32_t>(static_cast<int32_t>(targetExtent.width),
+                                                 static_cast<int32_t>(std::ceil(range.clip.z * fbScaleX)));
+            const int32_t y1 = std::min<int32_t>(static_cast<int32_t>(targetExtent.height),
+                                                 static_cast<int32_t>(std::ceil(range.clip.w * fbScaleY)));
+            if (x1 <= x0 || y1 <= y0) {
+                continue;
+            }
+            cmd.setScissor(gfx::Rect2D{.offset = {.x = x0, .y = y0},
+                                       .extent = {.width = static_cast<uint32_t>(x1 - x0),
+                                                  .height = static_cast<uint32_t>(y1 - y0)}});
+            const CpuPush push{.vertsSlot = vertexSlot,
+                               .vertsElem = range.base,
+                               .scaleX = scaleX,
+                               .scaleY = -scaleY,
+                               .translateX = -1.0F,
+                               .translateY = 1.0F,
+                               .texSlot = range.texSlot,
+                               .samplerSlot = samplerSlot};
+            cmd.pushConstants(std::as_bytes(std::span<const CpuPush>{&push, 1}));
+            cmd.draw(range.count, 1, 0, 0);
+        }
+        cmd.setScissor(gfx::Rect2D{.offset = {.x = 0, .y = 0}, .extent = targetExtent});
+    }
+};
 #else
 struct Application::EditorHostState {
     ~EditorHostState() = default;
@@ -406,7 +809,7 @@ struct Application::EditorHostState {
 
 Application::Application(ApplicationConfig config) : config_(std::move(config)) {
     if (config_.mode == AppMode::Editor) {
-#ifdef BLUTMOND_BACKEND_VULKAN
+#if defined(BLUTMOND_BACKEND_VULKAN) || defined(BLUTMOND_BACKEND_METAL)
         editorHost_ = std::make_unique<EditorHostState>(config_, panelExtent_);
 #else
         fatal("editor mode requires the Vulkan backend");
@@ -430,7 +833,7 @@ Application::~Application() {
 }
 
 auto Application::runtime() -> Runtime& {
-#ifdef BLUTMOND_BACKEND_VULKAN
+#if defined(BLUTMOND_BACKEND_VULKAN) || defined(BLUTMOND_BACKEND_METAL)
     return editorHost_ ? *editorHost_->runtime : *runtime_;
 #else
     return *runtime_;
@@ -438,7 +841,7 @@ auto Application::runtime() -> Runtime& {
 }
 
 auto Application::runtime() const -> const Runtime& {
-#ifdef BLUTMOND_BACKEND_VULKAN
+#if defined(BLUTMOND_BACKEND_VULKAN) || defined(BLUTMOND_BACKEND_METAL)
     return editorHost_ ? *editorHost_->runtime : *runtime_;
 #else
     return *runtime_;
@@ -449,6 +852,10 @@ auto Application::window() -> GLFWwindow* {
 #ifdef BLUTMOND_BACKEND_VULKAN
     if (editorHost_) {
         return editorHost_->host.window.get();
+    }
+#elif defined(BLUTMOND_BACKEND_METAL)
+    if (editorHost_) {
+        return editorHost_->parts.window;
     }
 #endif
     return runtime_->device() != nullptr ? runtime_->device()->window() : nullptr;
@@ -461,6 +868,11 @@ auto Application::panelTextureId() const -> ImTextureID {
     }
     return static_cast<ImTextureID>(
         reinterpret_cast<uintptr_t>(editorHost_->panelDescriptors[editorHost_->activePanelSlot]));
+#elif defined(BLUTMOND_BACKEND_METAL)
+    if (!editorHost_) {
+        return 0;
+    }
+    return EditorHostState::panelTexKey(editorHost_->activePanelSlot);
 #else
     return 0;
 #endif
@@ -687,6 +1099,152 @@ auto Application::runEditor() -> int {
         }
 
         ed.frames.advance();
+        if (willRenderPanel) {
+            ++frameIndex;
+        }
+        ++loopIndex;
+
+        if (config_.maxFrames > 0 && loopIndex >= config_.maxFrames) {
+            break;
+        }
+    }
+
+    gfx::waitIdle(ed.runtime->context());
+    if (headless && !config_.screenshotPath.empty()) {
+        blutmond::ImageReadback readback{ed.runtime->context()};
+        std::vector<uint8_t> rgba;
+        if (readback.read(ed.runtime->upload(), ed.offscreenTarget, gfx::ImageState::TransferSrc,
+                          ed.offscreenExtent, blutmond::kLdrFormat, rgba)) {
+            blutmond::writePng(config_.screenshotPath, ed.offscreenExtent, rgba);
+        }
+    }
+    onShutdown();
+    return 0;
+}
+#elif defined(BLUTMOND_BACKEND_METAL)
+auto Application::runEditor() -> int {
+    onInit();
+
+    uint64_t frameIndex = 0;
+    uint64_t loopIndex = 0;
+    auto prevTime = std::chrono::steady_clock::now();
+    EditorHostState& ed = *editorHost_;
+    ed.initFontTexture();
+    const bool headless = config_.headless;
+
+    while (headless || glfwWindowShouldClose(ed.parts.window) == GLFW_FALSE) {
+        const ::Frame frame = ed.frames->current();
+        const uint32_t slot = ed.frames->index();
+        gfx::waitFence(frame.fence);
+        const bool willRenderPanelEarly = !renderViewPaused_ || !ed.hasRenderedPanel;
+        if (willRenderPanelEarly) {
+            ed.runtime->bindless().advanceFrame(frameIndex);
+            ed.runtime->renderer().collectGpuTimers(slot, frameIndex);
+            ed.activePanelSlot = slot;
+        }
+
+        if (desiredPanelExtent_.width != panelExtent_.width || desiredPanelExtent_.height != panelExtent_.height) {
+            gfx::waitIdle(ed.runtime->context());
+            ed.createPanelImages(desiredPanelExtent_);
+            panelExtent_ = desiredPanelExtent_;
+            ed.runtime->bindless().flushRetired();
+            ed.runtime->resize(panelExtent_);
+        }
+
+        gfx::SwapchainAcquired acquired{};
+        if (!headless) {
+            int fbW = 0;
+            int fbH = 0;
+            glfwGetFramebufferSize(ed.parts.window, &fbW, &fbH);
+            const gfx::Extent2D swapExtent = ed.swapchain->extent();
+            if (static_cast<uint32_t>(std::max(fbW, 0)) != swapExtent.width ||
+                static_cast<uint32_t>(std::max(fbH, 0)) != swapExtent.height) {
+                ed.recreateSwapchain();
+            }
+            acquired = gfx::acquireSwapchainImage(*ed.swapchain, frame);
+            if (acquired.outOfDate) {
+                ed.recreateSwapchain();
+                continue;
+            }
+            glfwPollEvents();
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        const float dt =
+            headless ? (1.0F / 60.0F) : std::clamp(std::chrono::duration<float>(now - prevTime).count(), 1e-4F, 0.1F);
+        prevTime = now;
+        smoothedMs_ = (0.9F * smoothedMs_) + (0.1F * dt * 1000.0F);
+
+        const bool willRenderPanel = willRenderPanelEarly;
+
+        ed.runtime->input().beginFrame(headless ? nullptr : ed.parts.window);
+        onUpdate(dt);
+
+        if (!headless) {
+            ImGui_ImplGlfw_NewFrame();
+        } else {
+            ImGuiIO& io = ImGui::GetIO();
+            io.DisplaySize =
+                ImVec2{static_cast<float>(ed.offscreenExtent.width), static_cast<float>(ed.offscreenExtent.height)};
+            io.DeltaTime = dt;
+        }
+        ImGui::NewFrame();
+        onUi();
+        ImGui::Render();
+
+        const gfx::Image& targetImage = headless ? ed.offscreenTarget : ed.swapchain->images()[acquired.index];
+        const gfx::ImageView targetView = headless ? ed.offscreenTarget.view : targetImage.view;
+        const gfx::Extent2D targetExtent = headless ? ed.offscreenExtent : ed.swapchain->extent();
+        const gfx::ImageState finalLayout =
+            headless ? gfx::ImageState::TransferSrc : gfx::ImageState::Present;
+        const gfx::Stage finalStage =
+            headless ? gfx::Stage::AllTransfer : gfx::Stage::None;
+        const gfx::Access finalAccess = headless ? gfx::Access::TransferRead : gfx::Access::None;
+
+        gfx::resetFence(frame.fence);
+        frame.encoder->reset();
+        frame.encoder->begin();
+
+        if (willRenderPanel) {
+            ed.runtime->renderToTarget(
+                *frame.encoder, slot, frameIndex, dt,
+                blutmond::imageTarget(ed.panelImages[slot], blutmond::kLdrFormat, panelExtent_), smoothedMs_);
+            ed.hasRenderedPanel = true;
+        }
+
+        ed.uploadDrawData(*frame.encoder);
+
+        transitionImage(*frame.encoder, targetImage, gfx::ImageState::Undefined, gfx::ImageState::ColorAttachment,
+                        gfx::Stage::ColorAttachmentOutput, gfx::Access::None,
+                        gfx::Stage::ColorAttachmentOutput, gfx::Access::ColorAttachmentWrite);
+
+        const gfx::RenderingDesc renderingInfo{
+            .area = {.extent = targetExtent},
+            .colorAttachments = {gfx::RenderingAttachment{
+                .view = targetView,
+                .layout = gfx::ImageState::ColorAttachment,
+                .loadOp = gfx::LoadOp::Clear,
+                .clear = gfx::ClearValue::fromFloat({0.043F, 0.043F, 0.051F, 1.0F})}},
+            .colorAttachmentCount = 1,
+        };
+        frame.encoder->beginRendering(renderingInfo);
+        ed.recordDrawData(*frame.encoder, targetExtent);
+        frame.encoder->endRendering();
+
+        transitionImage(*frame.encoder, targetImage, gfx::ImageState::ColorAttachment, finalLayout,
+                        gfx::Stage::ColorAttachmentOutput, gfx::Access::ColorAttachmentWrite,
+                        finalStage, finalAccess);
+
+        frame.encoder->end();
+        gfx::submitFrame(ed.runtime->context(), headless ? nullptr : ed.swapchain.get(), frame, acquired.index);
+        if (!headless) {
+            const gfx::PresentResult presented = gfx::presentFrame(ed.runtime->context(), *ed.swapchain, acquired.index);
+            if (presented == gfx::PresentResult::OutOfDate || presented == gfx::PresentResult::Suboptimal) {
+                ed.recreateSwapchain();
+            }
+        }
+
+        ed.frames->advance();
         if (willRenderPanel) {
             ++frameIndex;
         }
