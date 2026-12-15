@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  macos-metal:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: onora
+      - uses: actions/checkout@v4
+        with:
+          repository: elem83/blutmond
+          path: blutmond
+      - name: Install Ninja
+        run: brew install ninja
+      - name: Configure (Metal)
+        working-directory: onora
+        run: cmake --preset macos-metal
+      - name: Build sandbox
+        working-directory: onora
+        run: cmake --build --preset macos-metal -j 4 --target sandbox_game blutmond
+      - name: Run cube scene (Metal)
+        working-directory: blutmond
+        run: |
+          build-metal/blutmond --scene ../onora/assets/cube.gltf --frames 2 \
+            --deterministic --screenshot /tmp/cube-metal.png
+          test -s /tmp/cube-metal.png
+      - name: Run sandbox scene (Metal)
+        working-directory: onora
+        run: |
+          build-metal/sandbox_game --frames 2 --screenshot /tmp/sandbox-metal.png
+          test -s /tmp/sandbox-metal.png
+
+  linux-vulkan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: onora
+      - uses: actions/checkout@v4
+        with:
+          repository: elem83/blutmond
+          path: blutmond
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libvulkan1 mesa-vulkan-drivers pkg-config \
+            libwayland-dev libxkbcommon-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libgl1-mesa-dev
+      - name: Configure (Vulkan)
+        working-directory: onora
+        run: cmake --preset linux-vulkan
+      - name: Build sandbox
+        working-directory: onora
+        run: cmake --build --preset linux-vulkan -j 4 --target sandbox_game blutmond
+      - name: Run cube scene (Lavapipe software Vulkan)
+        working-directory: blutmond
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+        run: |
+          # Software rasterizer: asserts the full pipeline runs end to end.
+          # Pixel comparison against a golden image stays a local test.
+          build/blutmond --scene ../onora/assets/cube.gltf --frames 2 \
+            --deterministic --screenshot /tmp/cube-linux.png
+          test -s /tmp/cube-linux.png
+      - name: Run sandbox scene (Lavapipe)
+        working-directory: onora
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+        run: |
+          build/sandbox_game --frames 2 --screenshot /tmp/sandbox-linux.png
+          test -s /tmp/sandbox-linux.png
+
+  windows-vulkan:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: onora
+      - uses: actions/checkout@v4
+        with:
+          repository: elem83/blutmond
+          path: blutmond
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
+      - name: Configure (Vulkan)
+        working-directory: onora
+        run: cmake --preset windows-vulkan
+      - name: Build sandbox
+        working-directory: onora
+        run: cmake --build --preset windows-vulkan -j 4 --target sandbox_game blutmond
+
+  # macos-vulkan: needs a KosmicKrisp build installed at
+  # ~/.local/share/kosmickrisp; not provisioned on GitHub runners, so this
+  # lane stays local-only for now.
+  # windows-dx12: blutmond preset exists; backend not implemented (Task 6).
