@@ -47,7 +47,7 @@ void transitionImage(gfx::CommandEncoder& cmd, const gfx::Image& image, const gf
                      const gfx::ImageState newLayout, const gfx::Stage srcStage, const gfx::Access srcAccess,
                      const gfx::Stage dstStage, const gfx::Access dstAccess) {
     cmd.pipelineBarriers({},
-                         {gfx::ImageBarrier{.image = &image,
+                         std::array{gfx::ImageBarrier{.image = &image,
                                             .range = {.aspect = gfx::Aspect::Color,
                                                       .mipLevelCount = 1,
                                                       .layerCount = 1},
@@ -745,7 +745,7 @@ struct Application::EditorHostState {
             return;
         }
         cmd.updateBuffer(vertexBuffer, 0, std::as_bytes(std::span<const CpuVertex>{soupScratch}));
-        cmd.pipelineBarriers({gfx::BufferBarrier{.buffer = &vertexBuffer,
+        cmd.pipelineBarriers(std::array{gfx::BufferBarrier{.buffer = &vertexBuffer,
                                                  .size = soupScratch.size() * sizeof(CpuVertex),
                                                  .srcStage = gfx::Stage::AllTransfer,
                                                  .srcAccess = gfx::Access::TransferWrite,
