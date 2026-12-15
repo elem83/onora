@@ -1,9 +1,12 @@
 #include "runtime/game_module.hpp"
 
+#include "core/platform_paths.hpp"
 #include "runtime/script.hpp"
 
 #include <array>
 #include <atomic>
+#include <string>
+#include <string_view>
 #include <dlfcn.h>
 #include <print>
 #include <unistd.h>
@@ -20,13 +23,24 @@ auto nextShadowCounter() -> uint64_t {
 }
 
 auto executableDir() -> std::filesystem::path {
-    std::array<char, 4096> buf{};
-    const ssize_t len = ::readlink("/proc/self/exe", buf.data(), buf.size() - 1);
-    if (len <= 0) {
-        return {};
+    return executablePath().parent_path();
+}
+
+auto platformModuleFilename(const std::filesystem::path& requested) -> std::filesystem::path {
+#if defined(__APPLE__)
+    constexpr std::string_view suffix = ".dylib";
+#elif defined(_WIN32)
+    constexpr std::string_view suffix = ".dll";
+#else
+    constexpr std::string_view suffix = ".so";
+#endif
+    std::string stem = requested.filename().stem().string();
+#if defined(_WIN32)
+    if (stem.starts_with("lib")) {
+        stem.erase(0, 3);
     }
-    buf[static_cast<size_t>(len)] = '\0';
-    return std::filesystem::path(buf.data()).parent_path();
+#endif
+    return std::filesystem::path(stem + std::string{suffix});
 }
 
 auto resolveModulePath(const std::filesystem::path& requested) -> std::filesystem::path {
@@ -39,13 +53,17 @@ auto resolveModulePath(const std::filesystem::path& requested) -> std::filesyste
     }
     const std::filesystem::path exeDir = executableDir();
     const std::filesystem::path filename = requested.filename();
+    const std::filesystem::path platformFilename = platformModuleFilename(requested);
     std::vector<std::filesystem::path> candidates;
     if (!exeDir.empty()) {
         candidates.push_back(exeDir / requested);
         candidates.push_back(exeDir / filename);
+        candidates.push_back(exeDir / platformFilename);
     }
     candidates.push_back(std::filesystem::path("build") / requested);
     candidates.push_back(std::filesystem::path("build") / filename);
+    candidates.push_back(std::filesystem::path("build") / platformFilename);
+    candidates.push_back(platformFilename);
 
     for (const auto& candidate : candidates) {
         if (std::filesystem::exists(candidate, ec)) {

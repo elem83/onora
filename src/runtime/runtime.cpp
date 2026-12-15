@@ -134,7 +134,7 @@ Runtime::Runtime(const RuntimeConfig& config) : textures_(config.textures) {
         upload_ = &device_->upload();
         bindless_ = &device_->bindless();
 
-        const VkExtent2D initialExtent = device_->hasSwapchain() ? device_->swapchain().extent() : device_->extent();
+        const gfx::Extent2D initialExtent = device_->hasSwapchain() ? device_->swapchain().extent() : device_->extent();
         extent_ = initialExtent;
         scene_ = std::make_unique<blutmond::Scene>(*ctx_, *bindless_, *upload_);
         view_ = std::make_unique<blutmond::View>(*ctx_, *bindless_, *upload_, *settings_, initialExtent);
@@ -155,8 +155,8 @@ Runtime::~Runtime() {
     unloadGameModule();
     physics_.clear();
     world_.clear();
-    if (ctx_ != nullptr && ctx_->device) {
-        vkw::chk(vkDeviceWaitIdle(ctx_->device.get()));
+    if (ctx_ != nullptr && *ctx_) {
+        gfx::waitIdle(*ctx_);
     }
     renderer_.reset();
     viewResources_.reset();
@@ -360,7 +360,7 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
 
         world_.clear();
         loadedSubScenes_.clear();
-        vkw::chk(vkDeviceWaitIdle(ctx_->device.get()));
+        gfx::waitIdle(*ctx_);
 
         blutmond::SceneLoadSettings load = textureLoadSettings();
         load.scene = uniqueAssets[0];
@@ -481,7 +481,7 @@ auto Runtime::loadStructuredScene(const std::filesystem::path& path) -> bool {
 }
 
 auto Runtime::loadRawGltfScene(const std::filesystem::path& path) -> bool {
-    vkw::chk(vkDeviceWaitIdle(ctx_->device.get()));
+    gfx::waitIdle(*ctx_);
     blutmond::SceneLoadSettings load = textureLoadSettings();
     load.scene = path.string();
     if (scene_->load(load) == blutmond::LoadResult::Failed) {
@@ -1224,7 +1224,7 @@ void Runtime::focusCameraOnScene() {
     view_->camera().setPose({.position = pos, .yaw = yaw, .pitch = pitch});
 }
 
-void Runtime::resize(const VkExtent2D extent) {
+void Runtime::resize(const gfx::Extent2D extent) {
     if (extent.width == 0 || extent.height == 0) {
         return;
     }
@@ -1243,14 +1243,15 @@ void Runtime::resize(const VkExtent2D extent) {
     }
 }
 
-void Runtime::renderToTarget(const VkCommandBuffer cmd, const uint32_t slot, const uint64_t frameIndex, const float dt,
+void Runtime::renderToTarget(gfx::CommandEncoder& cmd, const uint32_t slot, const uint64_t frameIndex,
+                             const float dt,
                              const blutmond::RenderTarget& target, const float smoothedFrameMs) {
     view_->setFrameDt(dt);
     renderer_->renderView(*view_, blutmond::FrameContext{
                                       .slot = slot,
                                       .frameIndex = frameIndex,
                                       .dt = dt,
-                                      .cmd = cmd,
+                                      .encoder = &cmd,
                                       .target = target,
                                       .smoothedFrameMs = smoothedFrameMs,
                                   });

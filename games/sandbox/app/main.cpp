@@ -29,7 +29,7 @@ class SandboxGameApp final : public onora::Application {
         if (!moduleOverride_.empty()) {
             (void)runtime().loadGameModule(moduleOverride_);
         } else if (!runtime().gameModule().isLoaded()) {
-            (void)runtime().loadGameModule("libsandbox_game_module.so");
+            (void)runtime().loadGameModule(SANDBOX_GAME_MODULE_NAME);
         }
 #endif
         const std::filesystem::path inputCfg{"assets/input.json"};
