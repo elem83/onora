@@ -105,7 +105,7 @@ if(ONORA_BLUTMOND_SOURCE_DIR)
 else()
     CPMAddPackage("gh:elem83/blutmond#main")
 endif()
-CPMAddPackage("gh:simdjson/simdjson#v3.12.2")
+CPMAddPackage("gh:simdjson/simdjson#v5.1.0")
 
 set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
