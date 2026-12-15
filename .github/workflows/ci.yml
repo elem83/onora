@@ -62,8 +62,6 @@ jobs:
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
         run: |
-          # Software rasterizer: asserts the full pipeline runs end to end.
-          # Pixel comparison against a golden image stays a local test.
           build/blutmond --scene ../onora/assets/cube.gltf --frames 2 \
             --deterministic --screenshot /tmp/cube-linux.png
           test -s /tmp/cube-linux.png
@@ -93,8 +91,3 @@ jobs:
       - name: Build sandbox
         working-directory: onora
         run: cmake --build --preset windows-vulkan -j 4 --target sandbox_game blutmond
-
-  # macos-vulkan: needs a KosmicKrisp build installed at
-  # ~/.local/share/kosmickrisp; not provisioned on GitHub runners, so this
-  # lane stays local-only for now.
-  # windows-dx12: blutmond preset exists; backend not implemented (Task 6).
