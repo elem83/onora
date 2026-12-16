@@ -994,12 +994,6 @@ auto Application::runEditor() -> int {
         const ::Frame frame = ed.frames.current();
         const uint32_t slot = ed.frames.index();
         gfx::waitFence(frame.fence);
-        const bool willRenderPanelEarly = !renderViewPaused_ || !ed.hasRenderedPanel;
-        if (willRenderPanelEarly) {
-            ed.runtime->bindless().advanceFrame(frameIndex);
-            ed.runtime->renderer().collectGpuTimers(slot, frameIndex);
-            ed.activePanelSlot = slot;
-        }
 
         if (desiredPanelExtent_.width != panelExtent_.width || desiredPanelExtent_.height != panelExtent_.height) {
             gfx::waitIdle(ed.runtime->context());
@@ -1007,6 +1001,13 @@ auto Application::runEditor() -> int {
             panelExtent_ = desiredPanelExtent_;
             ed.runtime->bindless().flushRetired();
             ed.runtime->resize(panelExtent_);
+        }
+
+        const bool willRenderPanelEarly = !renderViewPaused_ || !ed.hasRenderedPanel;
+        if (willRenderPanelEarly) {
+            ed.runtime->bindless().advanceFrame(frameIndex);
+            ed.runtime->renderer().collectGpuTimers(slot, frameIndex);
+            ed.activePanelSlot = slot;
         }
 
         gfx::SwapchainAcquired acquired{};
@@ -1136,12 +1137,6 @@ auto Application::runEditor() -> int {
         const ::Frame frame = ed.frames->current();
         const uint32_t slot = ed.frames->index();
         gfx::waitFence(frame.fence);
-        const bool willRenderPanelEarly = !renderViewPaused_ || !ed.hasRenderedPanel;
-        if (willRenderPanelEarly) {
-            ed.runtime->bindless().advanceFrame(frameIndex);
-            ed.runtime->renderer().collectGpuTimers(slot, frameIndex);
-            ed.activePanelSlot = slot;
-        }
 
         if (desiredPanelExtent_.width != panelExtent_.width || desiredPanelExtent_.height != panelExtent_.height) {
             gfx::waitIdle(ed.runtime->context());
@@ -1149,6 +1144,13 @@ auto Application::runEditor() -> int {
             panelExtent_ = desiredPanelExtent_;
             ed.runtime->bindless().flushRetired();
             ed.runtime->resize(panelExtent_);
+        }
+
+        const bool willRenderPanelEarly = !renderViewPaused_ || !ed.hasRenderedPanel;
+        if (willRenderPanelEarly) {
+            ed.runtime->bindless().advanceFrame(frameIndex);
+            ed.runtime->renderer().collectGpuTimers(slot, frameIndex);
+            ed.activePanelSlot = slot;
         }
 
         gfx::SwapchainAcquired acquired{};
