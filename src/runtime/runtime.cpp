@@ -1062,7 +1062,7 @@ void Runtime::rebuildPhysics() {
 void Runtime::stepSimulation(const float dt, const bool runScripts) {
     elapsedTime_ += dt;
     ++frameCount_;
-
+    
     constexpr float kFixedStep = PhysicsWorld::kFixedStep;
     fixedAccumulator_ = std::min(fixedAccumulator_ + dt, kFixedStep * 4.0F);
 

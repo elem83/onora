@@ -1,17 +1,16 @@
 #include "runtime/game_module.hpp"
-
-#include "core/platform_paths.hpp"
 #include "runtime/script.hpp"
+
+#include "pal/runtime/path.hpp"
 
 #include <array>
 #include <atomic>
 #include <string>
 #include <string_view>
-#include <dlfcn.h>
 #include <print>
-#include <unistd.h>
 #include <utility>
 #include <vector>
+
 
 namespace onora {
 
@@ -23,7 +22,7 @@ auto nextShadowCounter() -> uint64_t {
 }
 
 auto executableDir() -> std::filesystem::path {
-    return executablePath().parent_path();
+    return onora::path::executablePath().parent_path();
 }
 
 auto platformModuleFilename(const std::filesystem::path& requested) -> std::filesystem::path {
@@ -76,9 +75,8 @@ auto resolveModulePath(const std::filesystem::path& requested) -> std::filesyste
 }  // namespace
 
 GameModule::~GameModule() {
-    if (handle_ != nullptr) {
-        ::dlclose(handle_);
-        handle_ = nullptr;
+    if (imp.is_loaded()) {
+        imp.unload();
     }
     if (!shadowPath_.empty()) {
         std::error_code ec;
@@ -88,22 +86,24 @@ GameModule::~GameModule() {
 }
 
 GameModule::GameModule(GameModule&& other) noexcept
-    : handle_(std::exchange(other.handle_, nullptr)),
+    : imp(std::exchange(other.imp, {})),
       unregisterFn_(std::exchange(other.unregisterFn_, nullptr)),
       requestedPath_(std::move(other.requestedPath_)),
       resolvedPath_(std::move(other.resolvedPath_)),
-      shadowPath_(std::move(other.shadowPath_)) {}
+      shadowPath_(std::move(other.shadowPath_)) {
+        other.imp = {};
+}
 
 auto GameModule::operator=(GameModule&& other) noexcept -> GameModule& {
     if (this != &other) {
-        if (handle_ != nullptr) {
-            ::dlclose(handle_);
+        if (imp.is_loaded()) {
+            imp.unload();
         }
         if (!shadowPath_.empty()) {
             std::error_code ec;
             std::filesystem::remove(shadowPath_, ec);
         }
-        handle_ = std::exchange(other.handle_, nullptr);
+        imp = std::exchange(other.imp, {});
         unregisterFn_ = std::exchange(other.unregisterFn_, nullptr);
         requestedPath_ = std::move(other.requestedPath_);
         resolvedPath_ = std::move(other.resolvedPath_);
@@ -128,7 +128,7 @@ auto GameModule::load(const std::filesystem::path& path, ScriptRegistry& registr
         const std::filesystem::path shadowDir = std::filesystem::temp_directory_path(ec);
         if (!ec) {
             const std::string shadowName =
-                "onora_mod_" + std::to_string(static_cast<long long>(::getpid())) + "_" + std::to_string(seq) + "_" +
+                "onora_mod_" + std::to_string(onora::game_module::getpid()) + "_" + std::to_string(seq) + "_" +
                 resolved.filename().string();
             const std::filesystem::path candidate = shadowDir / shadowName;
             if (std::filesystem::copy_file(resolved, candidate, std::filesystem::copy_options::overwrite_existing, ec)) {
@@ -138,11 +138,8 @@ auto GameModule::load(const std::filesystem::path& path, ScriptRegistry& registr
         }
     }
 
-    void* handle = ::dlopen(loadTarget.c_str(), RTLD_NOW | RTLD_LOCAL);
-    if (handle == nullptr) {
-        const char* err = ::dlerror();
-        std::println(stderr, "onora: failed to load game module '{}' ({}): {}", path.string(), resolved.string(),
-                     err != nullptr ? err : "unknown error");
+    if (!imp.load(loadTarget)) {
+        imp.unload();
         if (!createdShadow.empty()) {
             std::filesystem::remove(createdShadow, ec);
         }
@@ -150,11 +147,11 @@ auto GameModule::load(const std::filesystem::path& path, ScriptRegistry& registr
     }
 
     using RegisterFn = void (*)(ScriptRegistry*);
-    auto* regFn = reinterpret_cast<RegisterFn>(::dlsym(handle, "onoraRegisterModule"));
-    auto* unregFn = reinterpret_cast<RegisterFn>(::dlsym(handle, "onoraUnregisterModule"));
+    auto* regFn = reinterpret_cast<RegisterFn>(imp.get_sym("onoraRegisterModule"));
+    auto* unregFn = reinterpret_cast<RegisterFn>(imp.get_sym("onoraUnregisterModule"));
     if (regFn == nullptr) {
         std::println(stderr, "onora: module '{}' missing symbol 'onoraRegisterModule'", resolved.string());
-        ::dlclose(handle);
+        imp.unload();
         if (!createdShadow.empty()) {
             std::filesystem::remove(createdShadow, ec);
         }
@@ -162,7 +159,6 @@ auto GameModule::load(const std::filesystem::path& path, ScriptRegistry& registr
     }
 
     regFn(&registry);
-    handle_ = handle;
     unregisterFn_ = unregFn;
     requestedPath_ = path;
     resolvedPath_ = resolved;
@@ -172,14 +168,13 @@ auto GameModule::load(const std::filesystem::path& path, ScriptRegistry& registr
 }
 
 void GameModule::unload(ScriptRegistry& registry) {
-    if (handle_ == nullptr) {
+    if (!imp.is_loaded()) {
         return;
     }
     if (unregisterFn_ != nullptr) {
         unregisterFn_(&registry);
     }
-    ::dlclose(handle_);
-    handle_ = nullptr;
+    imp.unload();
     unregisterFn_ = nullptr;
     if (!shadowPath_.empty()) {
         std::error_code ec;

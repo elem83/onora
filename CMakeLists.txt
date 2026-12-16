@@ -131,7 +131,8 @@ CPMAddPackage(
 )
 
 file(GLOB_RECURSE ONORA_RUNTIME_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/*.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/pal/runtime/*.cpp)
 if(ONORA_STATIC_GAME)
     add_library(onora_runtime STATIC ${ONORA_RUNTIME_SOURCES})
 else()
@@ -142,7 +143,8 @@ target_include_directories(onora_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(onora_runtime PUBLIC blutmond_lib simdjson::simdjson Jolt ${CMAKE_DL_LIBS})
 
 file(GLOB_RECURSE ONORA_EDITOR_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/*.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/pal/editor/*.cpp)
 set_source_files_properties(${ImGuizmo_SOURCE_DIR}/src/ImGuizmo.cpp PROPERTIES COMPILE_FLAGS "-w")
 add_executable(onora_editor ${ONORA_EDITOR_SOURCES} ${ImGuizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
 onora_warnings(onora_editor)

@@ -1,63 +1,143 @@
 {
-  "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
-  "configurePresets": [
-    {
-      "name": "macos-metal",
-      "displayName": "macOS + Metal (MTL4 backend, sibling blutmond)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-metal",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
-      "cacheVariables": {
-        "BLUTMOND_GPU_BACKEND": "metal",
-        "CMAKE_BUILD_TYPE": "Release",
-        "ONORA_BLUTMOND_SOURCE_DIR": "${sourceDir}/../blutmond"
-      }
+    "version": 6,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 25,
+        "patch": 0
     },
-    {
-      "name": "macos-vulkan",
-      "displayName": "macOS + Vulkan (KosmicKrisp ICD, sibling blutmond)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
-      "environment": {
-        "VK_ICD_FILENAMES": "$env{HOME}/.local/share/kosmickrisp/kosmickrisp_mesa_icd.json"
-      },
-      "cacheVariables": {
-        "BLUTMOND_GPU_BACKEND": "vulkan",
-        "CMAKE_BUILD_TYPE": "Release",
-        "ONORA_BLUTMOND_SOURCE_DIR": "${sourceDir}/../blutmond"
-      }
-    },
-    {
-      "name": "linux-vulkan",
-      "displayName": "Linux + Vulkan (sibling blutmond)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
-      "cacheVariables": {
-        "BLUTMOND_GPU_BACKEND": "vulkan",
-        "CMAKE_BUILD_TYPE": "Release",
-        "ONORA_BLUTMOND_SOURCE_DIR": "${sourceDir}/../blutmond"
-      }
-    },
-    {
-      "name": "windows-vulkan",
-      "displayName": "Windows + Vulkan (sibling blutmond)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
-      "cacheVariables": {
-        "BLUTMOND_GPU_BACKEND": "vulkan",
-        "CMAKE_BUILD_TYPE": "Release",
-        "ONORA_BLUTMOND_SOURCE_DIR": "${sourceDir}/../blutmond"
-      }
-    }
-  ],
-  "buildPresets": [
-    { "name": "macos-metal", "configurePreset": "macos-metal" },
-    { "name": "macos-vulkan", "configurePreset": "macos-vulkan" },
-    { "name": "linux-vulkan", "configurePreset": "linux-vulkan" },
-    { "name": "windows-vulkan", "configurePreset": "windows-vulkan" }
-  ]
+    "configurePresets": [
+        {
+            "name": "macos-metal",
+            "displayName": "macOS + Metal (MTL4 backend, sibling blutmond)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-metal",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "BLUTMOND_GPU_BACKEND": "metal",
+                "CMAKE_BUILD_TYPE": "Release",
+                "ONORA_BLUTMOND_SOURCE_DIR": "${sourceDir}/../blutmond",
+                "CMAKE_CXX_COMPILER": "clang++"
+            }
+        },
+        {
+            "name": "macos-vulkan",
+            "displayName": "macOS + Vulkan (KosmicKrisp ICD, sibling blutmond)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "environment": {
+                "VK_ICD_FILENAMES": "$env{HOME}/.local/share/kosmickrisp/kosmickrisp_mesa_icd.json"
+            },
+            "cacheVariables": {
+                "BLUTMOND_GPU_BACKEND": "vulkan",
+                "CMAKE_BUILD_TYPE": "Release",
+                "ONORA_BLUTMOND_SOURCE_DIR": "${sourceDir}/../blutmond",
+                "CMAKE_CXX_COMPILER": "clang++"
+            }
+        },
+        {
+            "name": "linux-vulkan",
+            "displayName": "Linux + Vulkan (sibling blutmond)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "BLUTMOND_GPU_BACKEND": "vulkan",
+                "CMAKE_BUILD_TYPE": "Release",
+                "ONORA_BLUTMOND_SOURCE_DIR": "${sourceDir}/../blutmond",
+                "CMAKE_CXX_COMPILER": "clang++"
+            }
+        },
+        {
+            "name": "windows-vulkan",
+            "displayName": "Windows + Vulkan (sibling blutmond)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "cacheVariables": {
+                "BLUTMOND_GPU_BACKEND": "vulkan",
+                "CMAKE_BUILD_TYPE": "Release",
+                "ONORA_BLUTMOND_SOURCE_DIR": "${sourceDir}/../blutmond",
+                "CMAKE_CXX_COMPILER": "clang++"
+            }
+        },
+        {
+            "name": "linux-vulkan-no-blutmond",
+            "displayName": "Linux + Vulkan (no sibling blutmond)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "cacheVariables": {
+                "BLUTMOND_GPU_BACKEND": "vulkan",
+                "CMAKE_BUILD_TYPE": "Release",
+                "ONORA_BLUTMOND_SOURCE_DIR": "${sourceDir}/../blutmond",
+                "CMAKE_CXX_COMPILER": "clang++"
+            }
+        },
+        {
+            "name": "windows-vulkan-no-blutmond",
+            "displayName": "Windows + Vulkan (no sibling blutmond)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "cacheVariables": {
+                "BLUTMOND_GPU_BACKEND": "vulkan",
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_CXX_COMPILER": "clang++"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "macos-metal",
+            "configurePreset": "macos-metal"
+        },
+        {
+            "name": "macos-vulkan",
+            "configurePreset": "macos-vulkan"
+        },
+        {
+            "name": "linux-vulkan",
+            "configurePreset": "linux-vulkan"
+        },
+        {
+            "name": "windows-vulkan",
+            "displayName": "Windows + Vulkan (sibling blutmond)",
+            "configurePreset": "windows-vulkan"
+        },
+        {
+            "name": "linux-vulkan-no-blutmond",
+            "displayName": "Linux + Vulkan (no sibling blutmond)",
+            "configurePreset": "linux-vulkan-no-blutmond"
+        },
+        {
+          "name": "windows-vulkan-no-blutmond",
+          "displayName": "Windows + Vulkan (no sibling blutmond)",
+          "configurePreset": "windows-vulkan-no-blutmond"
+        }
+    ]
 }

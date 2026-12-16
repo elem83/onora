@@ -486,7 +486,7 @@ class EditorApp final : public onora::Application {
         if (moduleReloadPending_ && moduleReloadDebounce_ <= 0.0F) {
             moduleReloadPending_ = false;
             if (runtime().reloadGameModule()) {
-                std::printf("onora_editor: auto-reloaded game module '%s'\n", path.c_str());
+                std::println("onora_editor: auto-reloaded game module '{}'", path.string());
             }
         }
     }

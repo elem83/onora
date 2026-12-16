@@ -1,7 +1,7 @@
 #pragma once
 
 #include <filesystem>
-#include <string>
+#include "pal/runtime/game_module_imp.hpp"
 
 namespace onora {
 
@@ -21,7 +21,7 @@ class GameModule {
     auto reload(ScriptRegistry& registry) -> bool;
 
     [[nodiscard]] auto isLoaded() const -> bool {
-        return handle_ != nullptr;
+        return imp.is_loaded();
     }
     [[nodiscard]] auto path() const -> const std::filesystem::path& {
         return requestedPath_;
@@ -31,7 +31,7 @@ class GameModule {
     }
 
    private:
-    void* handle_ = nullptr;
+    onora::game_module::GameModuleImp imp;
     void (*unregisterFn_)(ScriptRegistry*) = nullptr;
     std::filesystem::path requestedPath_;
     std::filesystem::path resolvedPath_;
