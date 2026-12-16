@@ -16,13 +16,19 @@ jobs:
           repository: elem83/blutmond
           path: blutmond
       - name: Install Ninja
-        run: brew install ninja
+        run: brew install ninja spirv-cross
       - name: Configure (Metal)
         working-directory: onora
         run: cmake --preset macos-metal
       - name: Build sandbox
         working-directory: onora
-        run: cmake --build --preset macos-metal -j 4 --target sandbox_game blutmond
+        run: cmake --build --preset macos-metal -j 4 --target sandbox_game
+      - name: Configure blutmond
+        working-directory: blutmond
+        run: cmake --preset macos-metal
+      - name: Build blutmond
+        working-directory: blutmond
+        run: cmake --build --preset macos-metal -j 4 --target blutmond
       - name: Run cube scene (Metal)
         working-directory: blutmond
         run: |
@@ -56,7 +62,13 @@ jobs:
         run: cmake --preset linux-vulkan
       - name: Build sandbox
         working-directory: onora
-        run: cmake --build --preset linux-vulkan -j 4 --target sandbox_game blutmond
+        run: cmake --build --preset linux-vulkan -j 4 --target sandbox_game
+      - name: Configure blutmond
+        working-directory: blutmond
+        run: cmake --preset linux-vulkan
+      - name: Build blutmond
+        working-directory: blutmond
+        run: cmake --build --preset linux-vulkan -j 4 --target blutmond
       - name: Run cube scene (Lavapipe software Vulkan)
         working-directory: blutmond
         env:
@@ -92,4 +104,10 @@ jobs:
         run: cmake --preset windows-vulkan -DCMAKE_CXX_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" -DCMAKE_C_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe"
       - name: Build sandbox
         working-directory: onora
-        run: cmake --build --preset windows-vulkan -j 4 --target sandbox_game blutmond
+        run: cmake --build --preset windows-vulkan -j 4 --target sandbox_game
+      - name: Configure blutmond
+        working-directory: blutmond
+        run: cmake --preset windows-vulkan -DCMAKE_CXX_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" -DCMAKE_C_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe"
+      - name: Build blutmond
+        working-directory: blutmond
+        run: cmake --build --preset windows-vulkan -j 4 --target blutmond
