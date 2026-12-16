@@ -2,6 +2,8 @@
 #if defined(_WIN32)
 #include "win32_utils.hpp"
 #include <libloaderapi.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace onora::path {
@@ -26,7 +28,7 @@ namespace onora::path {
             return {};
         }
         buf[static_cast<size_t>(len)] = '\0';
-        return std::filesystem::path(buf.data());
+        return { buf.data() };
     #endif
     }
 }
