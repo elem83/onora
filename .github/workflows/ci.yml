@@ -6,7 +6,7 @@ on:
 
 jobs:
   macos-metal:
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,11 +83,13 @@ jobs:
         with:
           repository: elem83/blutmond
           path: blutmond
-      - name: Install Ninja
-        run: choco install ninja -y --no-progress
+      - name: Install Ninja and LLVM
+        run: |
+          choco install ninja -y --no-progress
+          choco install llvm -y --no-progress
       - name: Configure (Vulkan)
         working-directory: onora
-        run: cmake --preset windows-vulkan
+        run: cmake --preset windows-vulkan -DCMAKE_CXX_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" -DCMAKE_C_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe"
       - name: Build sandbox
         working-directory: onora
         run: cmake --build --preset windows-vulkan -j 4 --target sandbox_game blutmond
