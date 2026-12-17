@@ -81,11 +81,43 @@ struct SceneEnvironment {
     float bloomStrength = 0.05F;
 };
 
+struct SceneShaderParam {
+    std::string name;
+    std::vector<float> values;
+};
+
+struct SceneShaderTexture {
+    std::string uniform;
+    std::string path;
+};
+
+struct SceneShaderPost {
+    std::string path;
+    std::string name;
+    std::vector<SceneShaderParam> params;
+    std::vector<SceneShaderTexture> textures;
+};
+
+struct SceneShaders {
+    std::string vertex;
+    std::string material;
+    std::vector<SceneShaderParam> vertexParams;
+    std::vector<SceneShaderParam> materialParams;
+    std::vector<SceneShaderTexture> vertexTextures;
+    std::vector<SceneShaderTexture> materialTextures;
+    std::vector<SceneShaderPost> posts;
+
+    auto empty() const -> bool {
+        return vertex.empty() && material.empty() && posts.empty();
+    }
+};
+
 struct SceneData {
     std::string name = "Untitled";
     std::string gameModule;
     SceneCamera camera;
     SceneEnvironment environment;
+    SceneShaders shaders;
     std::vector<SceneEntity> entities;
     std::vector<SceneLight> lights;
 };

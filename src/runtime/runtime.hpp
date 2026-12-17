@@ -13,6 +13,7 @@
 #include <blutmond.hpp>
 #include <filesystem>
 #include <memory>
+#include <unordered_map>
 #include <optional>
 #include <string>
 
@@ -71,6 +72,7 @@ class Runtime {
     void syncEntityTransform(Entity entity);
     void syncLight(Entity entity);
     void syncEnvironment();
+    void applyShaders();
     void syncDirtyTransforms();
     void syncActiveCamera();
 
@@ -135,6 +137,19 @@ class Runtime {
     auto sceneName() const -> const std::string& {
         return sceneName_;
     }
+    auto shaderConfig() -> SceneShaders& {
+        return shaderConfig_;
+    }
+    auto shaderConfig() const -> const SceneShaders& {
+        return shaderConfig_;
+    }
+    auto shaders() -> blutmond::ShaderSystem& {
+        return view_->shaders();
+    }
+    void reloadShaders() {
+        applyShaders();
+    }
+    void pollShaders();
     auto input() -> Input& {
         return input_;
     }
@@ -224,6 +239,9 @@ class Runtime {
     std::string gameModulePath_;
     std::string sceneName_ = "Untitled";
     SceneEnvironment environment_;
+    SceneShaders shaderConfig_;
+    std::vector<blutmond::LoadedTexture2D> shaderTextures_;
+    std::unordered_map<std::string, std::filesystem::file_time_type> shaderMtimes_;
     std::filesystem::path activeScenePath_;
     std::unordered_map<std::string, SubSceneNodeRange> loadedSubScenes_;
     std::vector<Entity> scriptScratch_;

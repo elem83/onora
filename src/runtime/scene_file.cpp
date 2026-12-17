@@ -177,6 +177,74 @@ auto shapeName(const ColliderShape s) -> std::string_view {
     }
 }
 
+auto escapeJson(std::string_view s) -> std::string;
+
+void readShaderParams(simdjson::simdjson_result<simdjson::dom::element> res,
+                      std::vector<SceneShaderParam>& out) {
+    simdjson::dom::object params;
+    if (res.get(params) != simdjson::SUCCESS) {
+        return;
+    }
+    for (auto [key, value] : params) {
+        SceneShaderParam param;
+        param.name = std::string{key};
+        double d = 0.0;
+        if (value.get(d) == simdjson::SUCCESS) {
+            param.values.push_back(static_cast<float>(d));
+        } else if (simdjson::dom::array arr; value.get(arr) == simdjson::SUCCESS) {
+            for (simdjson::dom::element item : arr) {
+                if (item.get(d) == simdjson::SUCCESS) {
+                    param.values.push_back(static_cast<float>(d));
+                }
+            }
+        }
+        out.push_back(std::move(param));
+    }
+}
+
+void readShaderTextures(simdjson::simdjson_result<simdjson::dom::element> res,
+                        std::vector<SceneShaderTexture>& out) {
+    simdjson::dom::object textures;
+    if (res.get(textures) != simdjson::SUCCESS) {
+        return;
+    }
+    for (auto [key, value] : textures) {
+        std::string_view path;
+        if (value.get(path) == simdjson::SUCCESS && !path.empty()) {
+            out.push_back(SceneShaderTexture{.uniform = std::string{key}, .path = std::string{path}});
+        }
+    }
+}
+
+void writeShaderTextures(std::ostream& out, const std::vector<SceneShaderTexture>& textures,
+                         std::string_view indent) {
+    for (size_t i = 0; i < textures.size(); ++i) {
+        const SceneShaderTexture& texture = textures[i];
+        out << std::format("{}\"{}\": \"{}\"{}", indent, escapeJson(texture.uniform), escapeJson(texture.path),
+                           i + 1 < textures.size() ? ",\n" : "\n");
+    }
+}
+
+void writeShaderParams(std::ostream& out, const std::vector<SceneShaderParam>& params, std::string_view indent) {
+    for (size_t i = 0; i < params.size(); ++i) {
+        const SceneShaderParam& param = params[i];
+        out << std::format("{}\"{}\": ", indent, escapeJson(param.name));
+        if (param.values.size() == 1) {
+            out << std::format("{:.6f}", param.values[0]);
+        } else {
+            out << "[";
+            for (size_t v = 0; v < param.values.size(); ++v) {
+                if (v > 0) {
+                    out << ", ";
+                }
+                out << std::format("{:.6f}", param.values[v]);
+            }
+            out << "]";
+        }
+        out << (i + 1 < params.size() ? ",\n" : "\n");
+    }
+}
+
 auto escapeJson(const std::string_view s) -> std::string {
     std::string out;
     out.reserve(s.size());
@@ -237,6 +305,27 @@ auto loadSceneFile(const std::filesystem::path& path) -> std::expected<SceneData
         scene.environment.sunAzimuthDeg = readFloat(env["sunAzimuthDeg"], scene.environment.sunAzimuthDeg);
         scene.environment.exposureEv = readFloat(env["exposureEv"], scene.environment.exposureEv);
         scene.environment.bloomStrength = readFloat(env["bloomStrength"], scene.environment.bloomStrength);
+    }
+
+    if (simdjson::dom::element sh; root["shaders"].get(sh) == simdjson::SUCCESS) {
+        scene.shaders.vertex = readString(sh["vertex"], "");
+        scene.shaders.material = readString(sh["material"], "");
+        readShaderParams(sh["vertexParams"], scene.shaders.vertexParams);
+        readShaderParams(sh["materialParams"], scene.shaders.materialParams);
+        readShaderTextures(sh["vertexTextures"], scene.shaders.vertexTextures);
+        readShaderTextures(sh["materialTextures"], scene.shaders.materialTextures);
+        if (simdjson::dom::array postsArr; sh["posts"].get(postsArr) == simdjson::SUCCESS) {
+            for (simdjson::dom::element p : postsArr) {
+                SceneShaderPost post;
+                post.path = readString(p["path"], "");
+                post.name = readString(p["name"], "");
+                readShaderParams(p["params"], post.params);
+                readShaderTextures(p["textures"], post.textures);
+                if (!post.path.empty()) {
+                    scene.shaders.posts.push_back(std::move(post));
+                }
+            }
+        }
     }
 
     simdjson::dom::array entitiesArr;
@@ -356,6 +445,75 @@ auto saveSceneFile(const std::filesystem::path& path, const SceneData& scene) ->
     out << std::format("    \"exposureEv\": {:.4f},\n", scene.environment.exposureEv);
     out << std::format("    \"bloomStrength\": {:.4f}\n", scene.environment.bloomStrength);
     out << "  },\n";
+
+    if (!scene.shaders.empty()) {
+        out << "  \"shaders\": {\n";
+        bool first = true;
+        auto sep = [&]() {
+            if (!first) {
+                out << ",\n";
+            }
+            first = false;
+        };
+        if (!scene.shaders.vertex.empty()) {
+            sep();
+            out << std::format("    \"vertex\": \"{}\"", escapeJson(scene.shaders.vertex));
+        }
+        if (!scene.shaders.vertexParams.empty()) {
+            sep();
+            out << "    \"vertexParams\": {\n";
+            writeShaderParams(out, scene.shaders.vertexParams, "      ");
+            out << "    }";
+        }
+        if (!scene.shaders.vertexTextures.empty()) {
+            sep();
+            out << "    \"vertexTextures\": {\n";
+            writeShaderTextures(out, scene.shaders.vertexTextures, "      ");
+            out << "    }";
+        }
+        if (!scene.shaders.material.empty()) {
+            sep();
+            out << std::format("    \"material\": \"{}\"", escapeJson(scene.shaders.material));
+        }
+        if (!scene.shaders.materialParams.empty()) {
+            sep();
+            out << "    \"materialParams\": {\n";
+            writeShaderParams(out, scene.shaders.materialParams, "      ");
+            out << "    }";
+        }
+        if (!scene.shaders.materialTextures.empty()) {
+            sep();
+            out << "    \"materialTextures\": {\n";
+            writeShaderTextures(out, scene.shaders.materialTextures, "      ");
+            out << "    }";
+        }
+        if (!scene.shaders.posts.empty()) {
+            sep();
+            out << "    \"posts\": [\n";
+            for (size_t pi = 0; pi < scene.shaders.posts.size(); ++pi) {
+                const SceneShaderPost& post = scene.shaders.posts[pi];
+                out << "      {\n";
+                out << std::format("        \"path\": \"{}\",\n", escapeJson(post.path));
+                out << std::format("        \"name\": \"{}\"", escapeJson(post.name));
+                const bool hasPostExtra = !post.params.empty() || !post.textures.empty();
+                if (!post.params.empty()) {
+                    out << ",\n        \"params\": {\n";
+                    writeShaderParams(out, post.params, "          ");
+                    out << "        }";
+                }
+                if (!post.textures.empty()) {
+                    out << (post.params.empty() ? ",\n" : ",\n");
+                    out << "        \"textures\": {\n";
+                    writeShaderTextures(out, post.textures, "          ");
+                    out << "        }";
+                }
+                out << (hasPostExtra ? "\n" : "\n");
+                out << (pi + 1 < scene.shaders.posts.size() ? "      },\n" : "      }\n");
+            }
+            out << "    ]";
+        }
+        out << "\n  },\n";
+    }
 
     out << "  \"entities\": [\n";
     for (size_t i = 0; i < scene.entities.size(); ++i) {

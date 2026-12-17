@@ -929,6 +929,7 @@ auto Application::runStandalone() -> int {
 
         runtime_->input().beginFrame(dev->window());
         onUpdate(dt);
+        runtime_->pollShaders();
         runtime_->stepSimulation(dt, true);
         runtime_->view().setFrameDt(dt);
 
@@ -1033,6 +1034,7 @@ auto Application::runEditor() -> int {
 
         ed.runtime->input().beginFrame(headless ? nullptr : ed.host.window.get());
         onUpdate(dt);
+        ed.runtime->pollShaders();
 
         ImGui_ImplVulkan_NewFrame();
         if (!headless) {
@@ -1181,6 +1183,7 @@ auto Application::runEditor() -> int {
 
         ed.runtime->input().beginFrame(headless ? nullptr : ed.parts.window);
         onUpdate(dt);
+        ed.runtime->pollShaders();
 
         if (!headless) {
             ImGui_ImplGlfw_NewFrame();

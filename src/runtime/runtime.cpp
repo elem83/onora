@@ -158,6 +158,12 @@ Runtime::~Runtime() {
     if (ctx_ != nullptr && *ctx_) {
         gfx::waitIdle(*ctx_);
     }
+    if (bindless_ != nullptr) {
+        for (const blutmond::LoadedTexture2D& texture : shaderTextures_) {
+            bindless_->remove(texture.slot);
+        }
+    }
+    shaderTextures_.clear();
     renderer_.reset();
     viewResources_.reset();
     view_.reset();
@@ -194,6 +200,146 @@ void Runtime::setTaaEnabled(const bool enabled) {
     }
     if (renderer_) {
         renderer_->configureScene(*scene_, *settings_, view_->extent());
+        view_->shaders().setCsmShadow(scene_->csm());
+    }
+}
+
+void Runtime::applyShaders() {
+    if (!view_) {
+        return;
+    }
+    const auto recordMtimes = [&]() {
+        auto record = [&](const std::string& path) {
+            if (path.empty()) {
+                return;
+            }
+            std::error_code ec;
+            const auto time = std::filesystem::last_write_time(path, ec);
+            if (!ec) {
+                shaderMtimes_[path] = time;
+            }
+        };
+        record(shaderConfig_.vertex);
+        record(shaderConfig_.material);
+        for (const SceneShaderPost& post : shaderConfig_.posts) {
+            record(post.path);
+        }
+    };
+    recordMtimes();
+    auto validate = [&](const std::string& path) -> bool {
+        if (path.empty()) {
+            return true;
+        }
+        auto result = blutmond::ShaderSystem::validateFile(path);
+        if (!result) {
+            std::println(stderr, "onora shader: {}: {}", path, result.error());
+            return false;
+        }
+        return true;
+    };
+    if (!validate(shaderConfig_.vertex) || !validate(shaderConfig_.material)) {
+        return;
+    }
+    for (const SceneShaderPost& post : shaderConfig_.posts) {
+        if (!validate(post.path)) {
+            return;
+        }
+    }
+    if (!shaderTextures_.empty()) {
+        gfx::waitIdle(*ctx_);
+        for (const blutmond::LoadedTexture2D& texture : shaderTextures_) {
+            bindless_->remove(texture.slot);
+        }
+        shaderTextures_.clear();
+    }
+    blutmond::ShaderSystem& shaders = view_->shaders();
+    auto bindTextures = [&](blutmond::ShaderEffect* effect, const std::vector<SceneShaderTexture>& textures) {
+        if (effect == nullptr) {
+            return;
+        }
+        for (const SceneShaderTexture& binding : textures) {
+            auto loaded = blutmond::loadTexture2D(*ctx_, *bindless_, *upload_, binding.path);
+            if (!loaded) {
+                std::println(stderr, "onora shader texture: {}: {}", binding.path, loaded.error());
+                continue;
+            }
+            if (!effect->setTexture(binding.uniform, loaded->slot)) {
+                std::println(stderr, "onora shader texture: no sampler uniform '{}'", binding.uniform);
+            }
+            shaderTextures_.push_back(std::move(*loaded));
+        }
+    };
+    if (shaderConfig_.vertex.empty()) {
+        if (shaders.vertexEffect() != nullptr) {
+            shaders.clearVertexShader();
+        }
+    } else if (auto r = shaders.setVertexShader(shaderConfig_.vertex); !r) {
+        std::println(stderr, "onora shader: {}: {}", shaderConfig_.vertex, r.error());
+    } else {
+        for (const SceneShaderParam& param : shaderConfig_.vertexParams) {
+            if (!(*r)->setParam(param.name, param.values.data(), param.values.size())) {
+                std::println(stderr, "onora shader: '{}' has no parameter '{}'", shaderConfig_.vertex, param.name);
+            }
+        }
+        bindTextures(*r, shaderConfig_.vertexTextures);
+    }
+    if (shaderConfig_.material.empty()) {
+        if (shaders.materialEffect() != nullptr) {
+            shaders.clearMaterialShader();
+        }
+    } else if (auto r = shaders.setMaterialShader(shaderConfig_.material); !r) {
+        std::println(stderr, "onora shader: {}: {}", shaderConfig_.material, r.error());
+    } else {
+        for (const SceneShaderParam& param : shaderConfig_.materialParams) {
+            if (!(*r)->setParam(param.name, param.values.data(), param.values.size())) {
+                std::println(stderr, "onora shader: '{}' has no parameter '{}'", shaderConfig_.material, param.name);
+            }
+        }
+        bindTextures(*r, shaderConfig_.materialTextures);
+    }
+    shaders.clearPostShaders();
+    for (const SceneShaderPost& post : shaderConfig_.posts) {
+        auto r = shaders.addPostShader(post.path, post.name);
+        if (!r) {
+            std::println(stderr, "onora shader: {}: {}", post.path, r.error());
+            continue;
+        }
+        for (const SceneShaderParam& param : post.params) {
+            if (!(*r)->setParam(param.name, param.values.data(), param.values.size())) {
+                std::println(stderr, "onora shader: '{}' has no parameter '{}'", post.path, param.name);
+            }
+        }
+        bindTextures(*r, post.textures);
+    }
+    view_->resetHistory();
+}
+
+void Runtime::pollShaders() {
+    if (!view_) {
+        return;
+    }
+    bool changed = false;
+    auto check = [&](const std::string& path) {
+        if (path.empty()) {
+            return;
+        }
+        std::error_code ec;
+        const auto time = std::filesystem::last_write_time(path, ec);
+        if (ec) {
+            return;
+        }
+        const auto it = shaderMtimes_.find(path);
+        if (it == shaderMtimes_.end() || it->second != time) {
+            changed = true;
+        }
+    };
+    check(shaderConfig_.vertex);
+    check(shaderConfig_.material);
+    for (const SceneShaderPost& post : shaderConfig_.posts) {
+        check(post.path);
+    }
+    if (changed) {
+        applyShaders();
     }
 }
 
@@ -364,6 +510,7 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
 
         blutmond::SceneLoadSettings load = textureLoadSettings();
         load.scene = uniqueAssets[0];
+        load.noRt = !data.shaders.vertex.empty();
         load.spawnLoadedInstances = false;
         for (size_t i = 1; i < uniqueAssets.size(); ++i) {
             load.sceneAdds.push_back(uniqueAssets[i]);
@@ -390,6 +537,7 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
 
         blutmond::applySceneSettings(*settings_, *scene_);
         renderer_->configureScene(*scene_, *settings_, view_->extent());
+        view_->shaders().setCsmShadow(scene_->csm());
         view_->resetHistory();
     } else {
         if (const auto* meshPool = world_.tryPool<MeshComponent>()) {
@@ -433,6 +581,7 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
     sceneName_ = data.name;
     gameModulePath_ = data.gameModule;
     environment_ = data.environment;
+    shaderConfig_ = data.shaders;
 
     if (!gameModulePath_.empty()) {
         (void)loadGameModule(gameModulePath_);
@@ -464,6 +613,7 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
     }
 
     syncEnvironment();
+    applyShaders();
     return true;
 }
 
@@ -493,6 +643,7 @@ auto Runtime::loadRawGltfScene(const std::filesystem::path& path) -> bool {
     sceneName_ = path.stem().string();
     gameModulePath_.clear();
     environment_ = SceneEnvironment{};
+    shaderConfig_ = SceneShaders{};
     SceneEntity ent;
     ent.name = path.stem().string();
     ent.asset = path.string();
@@ -515,6 +666,7 @@ auto Runtime::loadRawGltfScene(const std::filesystem::path& path) -> bool {
 
     blutmond::applySceneSettings(*settings_, *scene_);
     renderer_->configureScene(*scene_, *settings_, view_->extent());
+    view_->shaders().setCsmShadow(scene_->csm());
     view_->resetHistory();
     focusCameraOnScene();
     const auto camPose = view_->camera().pose();
@@ -528,6 +680,7 @@ auto Runtime::loadRawGltfScene(const std::filesystem::path& path) -> bool {
     camXf.worldMatrix = camXf.localMatrix();
     world_.emplace<CameraComponent>(camEnt,
                                     CameraComponent{.fovDeg = glm::degrees(view_->camera().fovY), .active = true});
+    applyShaders();
     return true;
 }
 
@@ -536,6 +689,7 @@ auto Runtime::exportSceneData() const -> SceneData {
     out.name = sceneName_;
     out.gameModule = gameModulePath_;
     out.environment = environment_;
+    out.shaders = shaderConfig_;
     out.entities.reserve(world_.aliveCount());
 
     const auto pose = view_->camera().pose();

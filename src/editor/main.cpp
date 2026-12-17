@@ -127,6 +127,97 @@ void decomposeWorldMatrix(const glm::mat4& m, glm::vec3& position, glm::vec3& ro
     rotationDeg = glm::degrees(glm::vec3{rx, ry, rz});
 }
 
+void setConfigShaderParam(std::vector<onora::SceneShaderParam>& params, const std::string& name,
+                          const std::vector<float>& values) {
+    for (onora::SceneShaderParam& param : params) {
+        if (param.name == name) {
+            param.values = values;
+            return;
+        }
+    }
+    params.push_back(onora::SceneShaderParam{.name = name, .values = values});
+}
+
+auto drawShaderParams(blutmond::ShaderEffect* effect, std::vector<onora::SceneShaderParam>& configParams) -> bool {
+    if (effect == nullptr) {
+        return false;
+    }
+    bool changed = false;
+    for (const blutmond::ShaderUniform& uniform : effect->uniforms()) {
+        if (uniform.components == 0 || uniform.components > 4) {
+            continue;
+        }
+        std::vector<float> values(uniform.components, 0.0F);
+        (void)effect->getParam(uniform.name, values.data(), values.size());
+        bool edited = false;
+        if (uniform.components == 1) {
+            edited = ImGui::DragFloat(uniform.name.c_str(), &values[0], 0.01F, 0.0F, 0.0F, "%.3f");
+        } else if (uniform.components == 2) {
+            edited = ImGui::DragFloat2(uniform.name.c_str(), values.data(), 0.01F, 0.0F, 0.0F, "%.3f");
+        } else if (uniform.components == 3) {
+            if (uniform.hint == "color") {
+                edited = ImGui::ColorEdit3(uniform.name.c_str(), values.data());
+            } else {
+                edited = ImGui::DragFloat3(uniform.name.c_str(), values.data(), 0.01F, 0.0F, 0.0F, "%.3f");
+            }
+        } else {
+            if (uniform.hint == "color") {
+                edited = ImGui::ColorEdit4(uniform.name.c_str(), values.data());
+            } else {
+                edited = ImGui::DragFloat4(uniform.name.c_str(), values.data(), 0.01F, 0.0F, 0.0F, "%.3f");
+            }
+        }
+        if (edited) {
+            (void)effect->setParam(uniform.name, values.data(), values.size());
+            setConfigShaderParam(configParams, uniform.name, values);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+void drawShaderPanel(onora::Runtime& runtime) {
+    blutmond::ShaderSystem& shaders = runtime.shaders();
+    onora::SceneShaders& config = runtime.shaderConfig();
+    bool any = false;
+    if (blutmond::ShaderEffect* effect = shaders.vertexEffect(); effect != nullptr) {
+        any = true;
+        if (ImGui::TreeNode("Vertex shader")) {
+            ImGui::TextDisabled("%s", config.vertex.c_str());
+            (void)drawShaderParams(effect, config.vertexParams);
+            ImGui::TreePop();
+        }
+    }
+    if (blutmond::ShaderEffect* effect = shaders.materialEffect(); effect != nullptr) {
+        any = true;
+        if (ImGui::TreeNode("Material shader")) {
+            ImGui::TextDisabled("%s", config.material.c_str());
+            (void)drawShaderParams(effect, config.materialParams);
+            ImGui::TreePop();
+        }
+    }
+    for (onora::SceneShaderPost& post : config.posts) {
+        const std::string lookup = post.name.empty() ? std::filesystem::path(post.path).stem().string() : post.name;
+        blutmond::ShaderEffect* effect = shaders.findPost(lookup);
+        if (effect == nullptr) {
+            continue;
+        }
+        any = true;
+        const std::string label = post.name.empty() ? lookup : post.name;
+        if (ImGui::TreeNode(label.c_str())) {
+            ImGui::TextDisabled("%s", post.path.c_str());
+            (void)drawShaderParams(effect, post.params);
+            ImGui::TreePop();
+        }
+    }
+    if (!any) {
+        ImGui::TextDisabled("No shaders assigned");
+    }
+    if (ImGui::Button("Reload Shaders")) {
+        runtime.reloadShaders();
+    }
+}
+
 auto editStringField(const char* label, std::string& value) -> bool {
     std::array<char, 128> buf{};
     const size_t n = std::min(value.size(), buf.size() - 1);
@@ -1631,6 +1722,8 @@ class EditorApp final : public onora::Application {
         if (ImGui::SliderFloat("Bloom", &runtime().environment().bloomStrength, 0.0F, 1.0F, "%.2f")) {
             runtime().syncEnvironment();
         }
+        onora::editor::sectionLabel("SHADERS");
+        drawShaderPanel(runtime());
 
         ImGui::End();
     }
