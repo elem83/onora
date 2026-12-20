@@ -465,6 +465,7 @@ void registerSandboxScripts(ScriptRegistry& registry) {
     registry.registerScript<KinematicPlatformScript>("KinematicPlatform");
     registry.registerScript<CheckpointTriggerScript>("CheckpointTrigger");
     registry.registerScript<GoalTriggerScript>("GoalTrigger");
+    registerWalkingSimScripts(registry);
 }
 
 void unregisterSandboxScripts(ScriptRegistry& registry) {
@@ -473,6 +474,7 @@ void unregisterSandboxScripts(ScriptRegistry& registry) {
     registry.unregisterScript("KinematicPlatform");
     registry.unregisterScript("CheckpointTrigger");
     registry.unregisterScript("GoalTrigger");
+    unregisterWalkingSimScripts(registry);
 }
 
 #if defined(ONORA_STATIC_GAME_MODULE)

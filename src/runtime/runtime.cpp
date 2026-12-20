@@ -1,4 +1,6 @@
 #include "runtime/runtime.hpp"
+#include "runtime/materials/compiler.hpp"
+#include "runtime/materials/serialization.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -6,10 +8,13 @@
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <fstream>
 #include <glm/glm.hpp>
 #include <memory>
 #include <print>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace onora {
@@ -23,6 +28,163 @@ namespace {
 
 auto isJsonScenePath(const std::filesystem::path& path) -> bool {
     return path.extension() == ".json";
+}
+
+auto prepareGraphAsset(SceneMaterialAsset& asset) -> bool {
+    if (asset.graph.nodes.empty() && asset.graph.mainConstants.empty()) {
+        return true;
+    }
+    auto compiled = materials::compileMaterialGraph(asset.graph);
+    if (!compiled) {
+        for (const materials::CompileError& error : compiled.error()) {
+            std::println(stderr, "onora material graph '{}' node {}: {}", asset.name, error.guid, error.message);
+        }
+        return false;
+    }
+    std::error_code ec;
+    const auto dir = std::filesystem::temp_directory_path(ec) / "onora_materials";
+    std::filesystem::create_directories(dir, ec);
+    const auto path = dir / std::format("graph-{:016x}.slang", compiled->variantHash);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        std::println(stderr, "onora material graph '{}': cannot write '{}'", asset.name, path.string());
+        return false;
+    }
+    out << compiled->source;
+    out.close();
+    if (!out) {
+        return false;
+    }
+    asset.shader = path.generic_string();
+    for (const SceneShaderParam& param : compiled->params) {
+        bool found = false;
+        for (const SceneShaderParam& existing : asset.params) {
+            if (existing.name == param.name) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            asset.params.push_back(param);
+        }
+    }
+    for (const SceneShaderTexture& texture : compiled->textures) {
+        bool found = false;
+        for (const SceneShaderTexture& existing : asset.textures) {
+            if (existing.uniform == texture.uniform) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            asset.textures.push_back(texture);
+        }
+    }
+    for (const SceneShaderFeature& feature : compiled->features) {
+        bool found = false;
+        for (const SceneShaderFeature& existing : asset.features) {
+            if (existing.name == feature.name) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            asset.features.push_back(feature);
+        }
+    }
+    return true;
+}
+
+auto escapeSlangPath(const std::string_view text) -> std::string {
+    std::string out;
+    out.reserve(text.size());
+    for (const char ch : text) {
+        if (ch == '\\' || ch == '"') {
+            out.push_back('\\');
+        }
+        out.push_back(ch);
+    }
+    return out;
+}
+
+auto synthesizeFeatureOverrides(const std::string& baseShader,
+                                const std::vector<SceneShaderFeature>& features)
+    -> std::expected<std::string, std::string> {
+    std::string source = "shader_type material;\n";
+    std::error_code ec;
+    if (!baseShader.empty()) {
+        const auto base = std::filesystem::absolute(baseShader, ec);
+        if (ec) {
+            return std::unexpected("cannot resolve base shader path '" + baseShader + "'");
+        }
+        source += "base \"" + escapeSlangPath(base.generic_string()) + "\";\n";
+    }
+    std::unordered_map<std::string, bool> featureMap;
+    for (const SceneShaderFeature& feature : features) {
+        featureMap[feature.name] = feature.value;
+    }
+    for (const auto& [name, value] : featureMap) {
+        source += "feature_override " + name + " = " + (value ? "true" : "false") + ";\n";
+    }
+    uint64_t hash = 1469598103934665603ULL;
+    for (const char ch : source) {
+        hash ^= static_cast<unsigned char>(ch);
+        hash *= 1099511628211ULL;
+    }
+    const auto dir = std::filesystem::temp_directory_path(ec) / "onora_materials";
+    std::filesystem::create_directories(dir, ec);
+    if (ec) {
+        return std::unexpected("cannot create material cache directory '" + dir.string() + "'");
+    }
+    const auto path = dir / ("mat-" + std::format("{:016x}", hash) + ".slang");
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        return std::unexpected("cannot write feature override wrapper '" + path.string() + "'");
+    }
+    out << source;
+    out.close();
+    if (!out) {
+        return std::unexpected("cannot write feature override wrapper '" + path.string() + "'");
+    }
+    return path.generic_string();
+}
+
+void overlayShaderParams(std::vector<SceneShaderParam>& target, const std::vector<SceneShaderParam>& overrides) {
+    for (const SceneShaderParam& param : overrides) {
+        auto it = std::find_if(target.begin(), target.end(),
+                               [&](const SceneShaderParam& existing) { return existing.name == param.name; });
+        if (it != target.end()) {
+            it->values = param.values;
+        } else {
+            target.push_back(param);
+        }
+    }
+}
+
+void overlayShaderTextures(std::vector<SceneShaderTexture>& target,
+                           const std::vector<SceneShaderTexture>& overrides) {
+    for (const SceneShaderTexture& texture : overrides) {
+        auto it = std::find_if(target.begin(), target.end(),
+                               [&](const SceneShaderTexture& existing) { return existing.uniform == texture.uniform; });
+        if (it != target.end()) {
+            it->path = texture.path;
+        } else {
+            target.push_back(texture);
+        }
+    }
+}
+
+void overlayShaderFeatures(std::vector<SceneShaderFeature>& target,
+                           const std::vector<SceneShaderFeature>& overrides) {
+    for (const SceneShaderFeature& feature : overrides) {
+        auto it = std::find_if(target.begin(), target.end(),
+                               [&](const SceneShaderFeature& existing) { return existing.name == feature.name; });
+        if (it != target.end()) {
+            it->value = feature.value;
+        } else {
+            target.push_back(feature);
+        }
+    }
 }
 
 auto spawnFromSubScene(blutmond::Scene& scene, const InstanceSource& colSource, const Runtime::SubSceneNodeRange range,
@@ -158,6 +320,12 @@ Runtime::~Runtime() {
     if (ctx_ != nullptr && *ctx_) {
         gfx::waitIdle(*ctx_);
     }
+    if (bindless_ != nullptr) {
+        for (const blutmond::LoadedTexture2D& texture : shaderTextures_) {
+            bindless_->remove(texture.slot);
+        }
+    }
+    shaderTextures_.clear();
     renderer_.reset();
     viewResources_.reset();
     view_.reset();
@@ -194,6 +362,878 @@ void Runtime::setTaaEnabled(const bool enabled) {
     }
     if (renderer_) {
         renderer_->configureScene(*scene_, *settings_, view_->extent());
+        view_->shaders().bindScenePasses(*scene_, *view_);
+    }
+}
+
+void Runtime::applyShaders() {
+    if (!view_) {
+        return;
+    }
+    const auto recordMtimes = [&]() {
+        auto record = [&](const std::string& path) {
+            if (path.empty()) {
+                return;
+            }
+            std::error_code ec;
+            const auto time = std::filesystem::last_write_time(path, ec);
+            if (!ec) {
+                shaderMtimes_[path] = time;
+            }
+        };
+        record(shaderConfig_.vertex);
+        record(shaderConfig_.material);
+        for (const SceneMaterialAsset& asset : shaderConfig_.materials) {
+            record(asset.shader);
+        }
+        for (const SceneShaderBinding& binding : shaderConfig_.bindings) {
+            record(binding.shader);
+        }
+        for (const SceneShaderPost& post : shaderConfig_.posts) {
+            record(post.path);
+        }
+        for (const auto& file : materialLibraryFiles_) {
+            record(file.string());
+        }
+        for (const auto& file : materialInstanceFiles_) {
+            record(file.string());
+        }
+        for (const std::string& dep : shaderDependencies_) {
+            record(dep);
+        }
+    };
+    recordMtimes();
+    auto validateFile = [&](const std::string& path) -> bool {
+        if (path.empty()) {
+            return true;
+        }
+        auto result = blutmond::ShaderSystem::validateFile(path);
+        if (!result) {
+            std::println(stderr, "onora shader: {}: {}", path, result.error());
+            return false;
+        }
+        return true;
+    };
+    auto validatePostScope = [&](const std::string& path) -> bool {
+        if (path.empty()) {
+            return true;
+        }
+        if (!validateFile(path)) {
+            return false;
+        }
+        auto info = blutmond::ShaderSystem::inspectFile(path);
+        if (!info) {
+            std::println(stderr, "onora shader: {}: {}", path, info.error());
+            return false;
+        }
+        if (info->type != blutmond::ShaderType::Post || !info->hasPost) {
+            std::println(stderr,
+                         "onora shader scope: '{}' is not a post shader; only shader_type post files belong in "
+                         "shaders.posts",
+                         path);
+            return false;
+        }
+        return true;
+    };
+    auto validateSpatialScope = [&](const std::string& path, const char* role) -> bool {
+        if (path.empty()) {
+            return true;
+        }
+        if (!validateFile(path)) {
+            return false;
+        }
+        auto info = blutmond::ShaderSystem::inspectFile(path);
+        if (!info) {
+            std::println(stderr, "onora shader: {}: {}", path, info.error());
+            return false;
+        }
+        if (info->type != blutmond::ShaderType::Spatial) {
+            std::println(stderr,
+                         "onora shader scope: '{}' is a post shader and cannot be used as {}; post shaders only "
+                         "belong in shaders.posts",
+                         path, role);
+            return false;
+        }
+        if (!info->hasVertex && !info->hasSurface && !info->hasAlpha) {
+            std::println(stderr, "onora shader scope: '{}' has no spatial hooks for {}", path, role);
+            return false;
+        }
+        return true;
+    };
+    std::string materialProgram = shaderConfig_.material;
+    if (materialProgram.empty()) {
+        for (const SceneShaderBinding& binding : shaderConfig_.bindings) {
+            if (!binding.shader.empty()) {
+                materialProgram = binding.shader;
+                break;
+            }
+        }
+    }
+    for (const SceneShaderBinding& binding : shaderConfig_.bindings) {
+        if (binding.shader.empty() && binding.materialAsset.empty()) {
+            std::println(stderr,
+                         "onora shader scope: binding has no shader, material asset or layers; remove it or pick a material");
+            return;
+        }
+        if (binding.entities.empty() && binding.materials.empty()) {
+            std::println(stderr,
+                         "onora shader scope: binding '{}' has no entities or materials; refusing to assign it "
+                         "scene-wide",
+                         !binding.materialAsset.empty() ? binding.materialAsset
+                             : (binding.shader.empty() ? materialProgram : binding.shader));
+            return;
+        }
+    }
+    std::vector<std::string> bindingPrograms(shaderConfig_.bindings.size());
+    std::vector<const SceneMaterialAsset*> bindingAssets(shaderConfig_.bindings.size(), nullptr);
+    std::vector<SceneMaterialAsset> resolvedBindingAssets(shaderConfig_.bindings.size());
+    for (size_t i = 0; i < shaderConfig_.bindings.size(); ++i) {
+        const SceneShaderBinding& binding = shaderConfig_.bindings[i];
+        const SceneMaterialAsset* asset = nullptr;
+        if (!binding.materialAsset.empty()) {
+            if (!resolveMaterialAsset(binding.materialAsset, resolvedBindingAssets[i])) {
+                std::println(stderr, "onora shader: no material asset or instance named '{}'",
+                             binding.materialAsset);
+                return;
+            }
+            asset = &resolvedBindingAssets[i];
+            bindingAssets[i] = asset;
+        }
+        std::string baseShader = asset != nullptr ? asset->shader : binding.shader;
+        std::vector<SceneShaderFeature> features;
+        if (asset != nullptr) {
+            features.insert(features.end(), asset->features.begin(), asset->features.end());
+        }
+        features.insert(features.end(), binding.features.begin(), binding.features.end());
+        if (!features.empty()) {
+            auto synthesized = synthesizeFeatureOverrides(baseShader, features);
+            if (!synthesized) {
+                std::println(stderr, "onora shader: {}", synthesized.error());
+                return;
+            }
+            bindingPrograms[i] = std::move(*synthesized);
+        } else {
+            if (baseShader.empty()) {
+                std::println(stderr, "onora shader: binding has no base shader");
+                return;
+            }
+            bindingPrograms[i] = baseShader;
+        }
+    }
+    std::vector<std::string> programPaths;
+    auto addProgram = [&](const std::string& path) {
+        if (path.empty()) {
+            return;
+        }
+        if (std::find(programPaths.begin(), programPaths.end(), path) == programPaths.end()) {
+            programPaths.push_back(path);
+        }
+    };
+    if (!shaderConfig_.material.empty()) {
+        addProgram(shaderConfig_.material);
+    }
+    for (const std::string& path : bindingPrograms) {
+        addProgram(path);
+    }
+    if (programPaths.empty() && !materialProgram.empty()) {
+        addProgram(materialProgram);
+    }
+    if (!shaderConfig_.vertex.empty()) {
+        if (!validateSpatialScope(shaderConfig_.vertex, "shaders.vertex")) {
+            return;
+        }
+        auto info = blutmond::ShaderSystem::inspectFile(shaderConfig_.vertex);
+        if (!info || !info->hasVertex) {
+            std::println(stderr, "onora shader scope: '{}' has no vertex(...) hook", shaderConfig_.vertex);
+            return;
+        }
+    }
+    for (const std::string& path : programPaths) {
+        if (!validateSpatialScope(path, "a material program")) {
+            return;
+        }
+    }
+    for (const SceneShaderPost& post : shaderConfig_.posts) {
+        if (!validatePostScope(post.path)) {
+            return;
+        }
+    }
+    if (ctx_ != nullptr) {
+        gfx::waitIdle(*ctx_);
+    }
+    entityShaderEffects_.clear();
+    materialShaderEffects_.clear();
+    materialAssetEffects_.clear();
+    if (!shaderTextures_.empty()) {
+        for (const blutmond::LoadedTexture2D& texture : shaderTextures_) {
+            bindless_->remove(texture.slot);
+        }
+        shaderTextures_.clear();
+    }
+    blutmond::ShaderSystem& shaders = view_->shaders();
+    auto bindTextures = [&](blutmond::ShaderEffect* effect, const std::vector<SceneShaderTexture>& textures) {
+        if (effect == nullptr) {
+            return;
+        }
+        for (const SceneShaderTexture& binding : textures) {
+            auto loaded = blutmond::loadTexture2D(*ctx_, *bindless_, *upload_, binding.path, binding.srgb);
+            if (!loaded) {
+                std::println(stderr, "onora shader texture: {}: {}", binding.path, loaded.error());
+                continue;
+            }
+            if (!effect->setTexture(binding.uniform, loaded->slot)) {
+                std::println(stderr, "onora shader texture: no sampler uniform '{}'", binding.uniform);
+            }
+            shaderTextures_.push_back(std::move(*loaded));
+        }
+    };
+    const bool sharedSpatialPath =
+        !shaderConfig_.vertex.empty() &&
+        std::find(programPaths.begin(), programPaths.end(), shaderConfig_.vertex) != programPaths.end();
+    auto applyShaderConfig = [&](blutmond::ShaderEffect* effect, const std::string& path,
+                                 const std::vector<SceneShaderParam>& params,
+                                 const std::vector<SceneShaderTexture>& textures) {
+        if (effect == nullptr) {
+            return;
+        }
+        for (const SceneShaderParam& param : params) {
+            if (!effect->setParam(param.name, param.values.data(), param.values.size())) {
+                std::println(stderr, "onora shader: '{}' has no parameter '{}'", path, param.name);
+            }
+        }
+        bindTextures(effect, textures);
+    };
+    if (shaderConfig_.vertex.empty() || sharedSpatialPath) {
+        if (shaders.vertexEffect() != nullptr) {
+            shaders.clearVertexShader();
+        }
+    } else if (auto r = shaders.setVertexShader(shaderConfig_.vertex, false); !r) {
+        std::println(stderr, "onora shader: {}: {}", shaderConfig_.vertex, r.error());
+    } else {
+        applyShaderConfig(*r, shaderConfig_.vertex, shaderConfig_.vertexParams, shaderConfig_.vertexTextures);
+    }
+    auto clearEntityShaderBindings = [&]() {
+        if (scene_ == nullptr) {
+            return;
+        }
+        if (const auto* meshPool = world_.tryPool<MeshComponent>()) {
+            for (const Entity e : meshPool->entities()) {
+                const MeshComponent* mesh = world_.tryGet<MeshComponent>(e);
+                if (mesh == nullptr) {
+                    continue;
+                }
+                for (const SpawnedInstance& inst : mesh->instances) {
+                    scene_->setInstanceShader(inst.handle, 0);
+                }
+            }
+        }
+    };
+    bool materialActive = false;
+    std::vector<std::filesystem::path> programFsPaths;
+    for (const std::string& path : programPaths) {
+        programFsPaths.emplace_back(path);
+    }
+    if (programFsPaths.empty()) {
+        if (shaders.materialEffect() != nullptr) {
+            shaders.clearMaterialShader();
+        }
+    } else if (auto r = shaders.setMaterialPrograms(programFsPaths); !r) {
+        std::println(stderr, "onora shader: {}", r.error());
+    } else {
+        materialActive = true;
+        if (!shaderConfig_.material.empty()) {
+            applyShaderConfig(shaders.materialProgramEffect(shaderConfig_.material), shaderConfig_.material,
+                              shaderConfig_.materialParams, shaderConfig_.materialTextures);
+        } else {
+            applyShaderConfig(shaders.materialEffect(), programPaths.front(), shaderConfig_.materialParams,
+                              shaderConfig_.materialTextures);
+        }
+        if (!shaderConfig_.vertex.empty() && sharedSpatialPath) {
+            blutmond::ShaderEffect* vertexBase = shaders.materialProgramEffect(shaderConfig_.vertex);
+            if (vertexBase != nullptr) {
+                applyShaderConfig(vertexBase, shaderConfig_.vertex, shaderConfig_.vertexParams,
+                                  shaderConfig_.vertexTextures);
+                if (shaderConfig_.vertex == shaderConfig_.material) {
+                    applyShaderConfig(vertexBase, shaderConfig_.material, shaderConfig_.materialParams,
+                                      shaderConfig_.materialTextures);
+                }
+            }
+        }
+    }
+    if (scene_ != nullptr && !scene_->materialNames().empty()) {
+        clearEntityShaderBindings();
+        std::vector<uint32_t> materialIds(scene_->materialNames().size(), 0U);
+        if (materialActive && shaders.materialEffect() != nullptr) {
+            if (shaderConfig_.bindings.empty()) {
+                std::fill(materialIds.begin(), materialIds.end(), shaders.materialEffect()->instanceId());
+                materialShaderEffects_["*"] = shaders.materialEffect();
+                for (const std::string& name : scene_->materialNames()) {
+                    materialShaderEffects_[name] = shaders.materialEffect();
+                }
+            } else {
+                const auto recordEntityEffect = [&](const Entity e, blutmond::ShaderEffect* effect) {
+                    for (auto& entry : entityShaderEffects_) {
+                        if (entry.first == e) {
+                            entry.second = effect;
+                            return;
+                        }
+                    }
+                    entityShaderEffects_.push_back({e, effect});
+                };
+                const auto applyToEntities = [&](const std::string& name, const uint32_t id,
+                                                 blutmond::ShaderEffect* effect) {
+                    if (const auto* meshPool = world_.tryPool<MeshComponent>()) {
+                        for (const Entity e : meshPool->entities()) {
+                            if (name != "*") {
+                                const NameComponent* nameComp = world_.tryGet<NameComponent>(e);
+                                if (nameComp == nullptr || nameComp->name != name) {
+                                    continue;
+                                }
+                            }
+                            const MeshComponent* mesh = world_.tryGet<MeshComponent>(e);
+                            if (mesh == nullptr) {
+                                continue;
+                            }
+                            for (const SpawnedInstance& inst : mesh->instances) {
+                                scene_->setInstanceShader(inst.handle, id);
+                            }
+                            recordEntityEffect(e, effect);
+                        }
+                    }
+                };
+                for (size_t bi = 0; bi < shaderConfig_.bindings.size(); ++bi) {
+                    const SceneShaderBinding& binding = shaderConfig_.bindings[bi];
+                    const std::string& configuredProgram = bindingPrograms[bi];
+                    const std::string bindingProgram =
+                        configuredProgram.empty() ? materialProgram : configuredProgram;
+                    auto created = shaders.createMaterialInstance(bindingProgram);
+                    if (!created) {
+                        std::println(stderr, "onora shader: {}", created.error());
+                        continue;
+                    }
+                    if (const SceneMaterialAsset* asset = bindingAssets[bi]; asset != nullptr) {
+                        applyShaderConfig(*created, bindingProgram, asset->params, asset->textures);
+                    }
+                    applyShaderConfig(*created, bindingProgram, binding.params, binding.textures);
+                    const uint32_t id = (*created)->instanceId();
+                    if (const SceneMaterialAsset* asset = bindingAssets[bi]; asset != nullptr) {
+                        auto recordAssetEffect = [&](const std::string& key) {
+                            auto& effects = materialAssetEffects_[key];
+                            if (std::find(effects.begin(), effects.end(), *created) == effects.end()) {
+                                effects.push_back(*created);
+                            }
+                        };
+                        recordAssetEffect(binding.materialAsset);
+                        if (asset->name != binding.materialAsset) {
+                            recordAssetEffect(asset->name);
+                        }
+                    }
+                    for (const std::string& entityName : binding.entities) {
+                        applyToEntities(entityName, id, *created);
+                    }
+                    for (const std::string& materialName : binding.materials) {
+                        if (materialName == "*") {
+                            std::fill(materialIds.begin(), materialIds.end(), id);
+                            materialShaderEffects_["*"] = *created;
+                            continue;
+                        }
+                        const auto& names = scene_->materialNames();
+                        const auto it = std::find(names.begin(), names.end(), materialName);
+                        if (it == names.end()) {
+                            std::println(stderr, "onora shader: no material named '{}'", materialName);
+                            continue;
+                        }
+                        const size_t index = static_cast<size_t>(it - names.begin());
+                        if (index < materialIds.size()) {
+                            materialIds[index] = id;
+                            materialShaderEffects_[materialName] = *created;
+                        }
+                    }
+                }
+            }
+        }
+        scene_->setMaterialShaderInstances(materialIds);
+    }
+    shaders.clearPostShaders();
+    for (const SceneShaderPost& post : shaderConfig_.posts) {
+        auto r = shaders.addPostShader(post.path, post.name);
+        if (!r) {
+            std::println(stderr, "onora shader: {}: {}", post.path, r.error());
+            continue;
+        }
+        for (const SceneShaderParam& param : post.params) {
+            if (!(*r)->setParam(param.name, param.values.data(), param.values.size())) {
+                std::println(stderr, "onora shader: '{}' has no parameter '{}'", post.path, param.name);
+            }
+        }
+        bindTextures(*r, post.textures);
+    }
+    const bool alphaActive = shaders.hasMaterialAlpha();
+    if (scene_ != nullptr && scene_->rt() != nullptr) {
+        scene_->rt()->setForceAlphaMasked(alphaActive);
+    }
+    shaderDependencies_.clear();
+    {
+        auto collectDeps = [&](const std::string& path) {
+            if (path.empty()) {
+                return;
+            }
+            const auto deps = blutmond::ShaderSystem::fileDependencies(path);
+            if (deps.empty()) {
+                shaderDependencies_.push_back(path);
+            } else {
+                for (const auto& dep : deps) {
+                    shaderDependencies_.push_back(dep.string());
+                }
+            }
+        };
+        collectDeps(shaderConfig_.vertex);
+        collectDeps(shaderConfig_.material);
+        for (const std::string& path : bindingPrograms) {
+            collectDeps(path);
+        }
+        for (const SceneMaterialAsset& asset : shaderConfig_.materials) {
+            if (!asset.shader.empty()) {
+                shaderDependencies_.push_back(asset.shader);
+            }
+        }
+        for (const SceneMaterialAsset& asset : materialLibrary_) {
+            if (!asset.shader.empty()) {
+                shaderDependencies_.push_back(asset.shader);
+            }
+        }
+        for (const SceneShaderPost& post : shaderConfig_.posts) {
+            collectDeps(post.path);
+        }
+        std::sort(shaderDependencies_.begin(), shaderDependencies_.end());
+        shaderDependencies_.erase(std::unique(shaderDependencies_.begin(), shaderDependencies_.end()),
+                                  shaderDependencies_.end());
+        for (const std::string& dep : shaderDependencies_) {
+            std::error_code ec;
+            const auto time = std::filesystem::last_write_time(dep, ec);
+            if (!ec) {
+                shaderMtimes_[dep] = time;
+            }
+        }
+    }
+    view_->resetHistory();
+}
+
+auto Runtime::postShaderEffect(const std::string_view nameOrPath) -> blutmond::ShaderEffect* {
+    if (!view_) {
+        return nullptr;
+    }
+    const std::filesystem::path requested{nameOrPath};
+    const std::string fileName = requested.filename().string();
+    const std::string stem = requested.stem().string();
+    for (const auto& effect : view_->shaders().postEffects()) {
+        if (effect == nullptr) {
+            continue;
+        }
+        if (effect->name() == nameOrPath || effect->path().string() == nameOrPath ||
+            effect->path().filename().string() == fileName || effect->path().stem().string() == stem) {
+            return effect.get();
+        }
+    }
+    return nullptr;
+}
+
+auto Runtime::entityShaderEffect(const Entity entity) -> blutmond::ShaderEffect* {
+    for (const auto& entry : entityShaderEffects_) {
+        if (entry.first == entity) {
+            return entry.second;
+        }
+    }
+    return nullptr;
+}
+
+auto Runtime::materialShaderEffect(const std::string_view materialName) -> blutmond::ShaderEffect* {
+    const auto it = materialShaderEffects_.find(std::string{materialName});
+    if (it != materialShaderEffects_.end()) {
+        return it->second;
+    }
+    const auto wildcard = materialShaderEffects_.find("*");
+    if (wildcard != materialShaderEffects_.end()) {
+        return wildcard->second;
+    }
+    return nullptr;
+}
+
+auto Runtime::materialAsset(const std::string_view assetName) -> blutmond::ShaderEffect* {
+    const auto it = materialAssetEffects_.find(std::string{assetName});
+    if (it == materialAssetEffects_.end() || it->second.empty()) {
+        return nullptr;
+    }
+    return it->second.front();
+}
+
+auto Runtime::materialAssetEffects(const std::string_view assetName) const
+    -> const std::vector<blutmond::ShaderEffect*>& {
+    static const std::vector<blutmond::ShaderEffect*> kEmpty;
+    const auto it = materialAssetEffects_.find(std::string{assetName});
+    return it == materialAssetEffects_.end() ? kEmpty : it->second;
+}
+
+auto Runtime::findMaterialAsset(const std::string_view name) -> SceneMaterialAsset* {
+    for (SceneMaterialAsset& asset : shaderConfig_.materials) {
+        if (asset.name == name) {
+            return &asset;
+        }
+    }
+    for (SceneMaterialAsset& asset : materialLibrary_) {
+        if (asset.name == name) {
+            return &asset;
+        }
+    }
+    return nullptr;
+}
+
+auto Runtime::findMaterialAsset(const std::string_view name) const -> const SceneMaterialAsset* {
+    for (const SceneMaterialAsset& asset : shaderConfig_.materials) {
+        if (asset.name == name) {
+            return &asset;
+        }
+    }
+    for (const SceneMaterialAsset& asset : materialLibrary_) {
+        if (asset.name == name) {
+            return &asset;
+        }
+    }
+    return nullptr;
+}
+
+auto Runtime::materialAssetNames() const -> std::vector<std::string> {
+    std::vector<std::string> names;
+    for (const SceneMaterialAsset& asset : materialLibrary_) {
+        if (std::find(names.begin(), names.end(), asset.name) == names.end()) {
+            names.push_back(asset.name);
+        }
+    }
+    for (const SceneMaterialInstance& instance : materialInstanceLibrary_) {
+        if (std::find(names.begin(), names.end(), instance.name) == names.end()) {
+            names.push_back(instance.name);
+        }
+    }
+    for (const SceneMaterialAsset& asset : shaderConfig_.materials) {
+        if (std::find(names.begin(), names.end(), asset.name) == names.end()) {
+            names.push_back(asset.name);
+        }
+    }
+    return names;
+}
+
+auto Runtime::findMaterialInstance(const std::string_view name) -> SceneMaterialInstance* {
+    for (SceneMaterialInstance& instance : materialInstanceLibrary_) {
+        if (instance.name == name) {
+            return &instance;
+        }
+    }
+    return nullptr;
+}
+
+auto Runtime::findMaterialInstance(const std::string_view name) const -> const SceneMaterialInstance* {
+    for (const SceneMaterialInstance& instance : materialInstanceLibrary_) {
+        if (instance.name == name) {
+            return &instance;
+        }
+    }
+    return nullptr;
+}
+
+auto Runtime::resolveMaterialAsset(const std::string_view name, SceneMaterialAsset& out) const -> bool {
+    if (const SceneMaterialAsset* asset = findMaterialAsset(name); asset != nullptr) {
+        out = *asset;
+        return prepareGraphAsset(out);
+    }
+    const auto instIt = std::find_if(materialInstanceLibrary_.begin(), materialInstanceLibrary_.end(),
+                                     [&](const SceneMaterialInstance& instance) { return instance.name == name; });
+    if (instIt == materialInstanceLibrary_.end()) {
+        return false;
+    }
+    const SceneMaterialAsset* parent = findMaterialAsset(instIt->parent);
+    if (parent == nullptr) {
+        return false;
+    }
+    out = *parent;
+    if (!prepareGraphAsset(out)) {
+        return false;
+    }
+    overlayShaderParams(out.params, instIt->params);
+    overlayShaderTextures(out.textures, instIt->textures);
+    overlayShaderFeatures(out.features, instIt->features);
+    return true;
+}
+
+auto Runtime::isLibraryMaterialAsset(const std::string_view name) const -> bool {
+    if (materialInstanceSources_.find(std::string{name}) != materialInstanceSources_.end()) {
+        return true;
+    }
+    if (materialLibrarySources_.find(std::string{name}) == materialLibrarySources_.end()) {
+        return false;
+    }
+    return std::none_of(shaderConfig_.materials.begin(), shaderConfig_.materials.end(),
+                        [&](const SceneMaterialAsset& asset) { return asset.name == name; });
+}
+
+void Runtime::reloadMaterialAssets() {
+    materialLibrary_.clear();
+    materialInstanceLibrary_.clear();
+    materialLibraryFiles_.clear();
+    materialInstanceFiles_.clear();
+    materialLibrarySources_.clear();
+    materialInstanceSources_.clear();
+    std::error_code ec;
+    if (!std::filesystem::is_directory("assets/materials", ec)) {
+        ec.clear();
+    }
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator("assets/materials", ec)) {
+        if (ec) {
+            break;
+        }
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::string filename = entry.path().filename().string();
+        if (entry.path().extension() != ".json") {
+            continue;
+        }
+        if (filename.find(".material.") == std::string::npos && filename.find(".material") == std::string::npos) {
+            continue;
+        }
+        files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());
+    materialLibraryFiles_ = files;
+    for (const auto& file : files) {
+        auto asset = loadMaterialAsset(file);
+        if (!asset) {
+            std::println(stderr, "onora material: {}", asset.error());
+            continue;
+        }
+        if (materialLibrarySources_.contains(asset->name)) {
+            std::println(stderr, "onora material: duplicate material asset '{}' in '{}'", asset->name,
+                         file.string());
+            continue;
+        }
+        materialLibrarySources_[asset->name] = file;
+        materialLibrary_.push_back(std::move(*asset));
+    }
+    for (const auto& file : materialLibraryFiles_) {
+        const auto time = std::filesystem::last_write_time(file, ec);
+        if (!ec) {
+            shaderMtimes_[file.string()] = time;
+        }
+    }
+    ec.clear();
+    if (std::filesystem::is_directory("assets/material_instances", ec)) {
+        std::vector<std::filesystem::path> instanceFiles;
+        for (const auto& entry :
+             std::filesystem::recursive_directory_iterator("assets/material_instances", ec)) {
+            if (ec) {
+                break;
+            }
+            if (!entry.is_regular_file() || entry.path().extension() != ".json") {
+                continue;
+            }
+            const std::string filename = entry.path().filename().string();
+            if (filename.find(".material_instance") == std::string::npos) {
+                continue;
+            }
+            instanceFiles.push_back(entry.path());
+        }
+        std::sort(instanceFiles.begin(), instanceFiles.end());
+        materialInstanceFiles_ = instanceFiles;
+        for (const auto& file : instanceFiles) {
+            auto instance = loadMaterialInstance(file);
+            if (!instance) {
+                std::println(stderr, "onora material: {}", instance.error());
+                continue;
+            }
+            if (materialInstanceSources_.contains(instance->name)) {
+                std::println(stderr, "onora material: duplicate material instance '{}' in '{}'",
+                             instance->name, file.string());
+                continue;
+            }
+            materialInstanceSources_[instance->name] = file;
+            materialInstanceLibrary_.push_back(std::move(*instance));
+        }
+        for (const auto& file : materialInstanceFiles_) {
+            const auto time = std::filesystem::last_write_time(file, ec);
+            if (!ec) {
+                shaderMtimes_[file.string()] = time;
+            }
+        }
+    }
+}
+
+auto Runtime::saveLibraryMaterialAsset(const std::string_view name) -> bool {
+    const auto sourceIt = materialLibrarySources_.find(std::string{name});
+    if (sourceIt == materialLibrarySources_.end()) {
+        return false;
+    }
+    const SceneMaterialAsset* asset = nullptr;
+    for (const SceneMaterialAsset& candidate : materialLibrary_) {
+        if (candidate.name == name) {
+            asset = &candidate;
+            break;
+        }
+    }
+    if (asset == nullptr) {
+        return false;
+    }
+    if (!saveMaterialAsset(sourceIt->second, *asset)) {
+        return false;
+    }
+    const auto time = std::filesystem::last_write_time(sourceIt->second);
+    shaderMtimes_[sourceIt->second.string()] = time;
+    return true;
+}
+
+auto Runtime::saveLibraryMaterialInstance(const std::string_view name) -> bool {
+    const auto sourceIt = materialInstanceSources_.find(std::string{name});
+    if (sourceIt == materialInstanceSources_.end()) {
+        return false;
+    }
+    const SceneMaterialInstance* instance = findMaterialInstance(name);
+    if (instance == nullptr) {
+        return false;
+    }
+    if (!saveMaterialInstance(sourceIt->second, *instance)) {
+        return false;
+    }
+    const auto time = std::filesystem::last_write_time(sourceIt->second);
+    shaderMtimes_[sourceIt->second.string()] = time;
+    return true;
+}
+
+auto Runtime::createMaterialInstance(const std::string_view parentName, const std::string_view instanceName) -> bool {
+    if (findMaterialAsset(parentName) == nullptr) {
+        return false;
+    }
+    if (instanceName.empty() || findMaterialAsset(instanceName) != nullptr ||
+        findMaterialInstance(instanceName) != nullptr) {
+        return false;
+    }
+    SceneMaterialInstance instance;
+    instance.name = std::string{instanceName};
+    instance.parent = std::string{parentName};
+    const std::filesystem::path path =
+        std::filesystem::path{"assets/material_instances"} / (instance.name + ".material_instance.json");
+    if (!saveMaterialInstance(path, instance)) {
+        return false;
+    }
+    reloadMaterialAssets();
+    return true;
+}
+
+void Runtime::pollShaders() {
+    if (!view_) {
+        return;
+    }
+    bool changed = false;
+    auto check = [&](const std::string& path) {
+        if (path.empty()) {
+            return;
+        }
+        std::error_code ec;
+        const auto time = std::filesystem::last_write_time(path, ec);
+        if (ec) {
+            return;
+        }
+        const auto it = shaderMtimes_.find(path);
+        if (it == shaderMtimes_.end() || it->second != time) {
+            changed = true;
+        }
+    };
+    check(shaderConfig_.vertex);
+    check(shaderConfig_.material);
+    bool libraryFileChanged = false;
+    for (const auto& file : materialLibraryFiles_) {
+        std::error_code ec;
+        const auto time = std::filesystem::last_write_time(file, ec);
+        if (ec) {
+            libraryFileChanged = true;
+            continue;
+        }
+        const auto it = shaderMtimes_.find(file.string());
+        if (it == shaderMtimes_.end() || it->second != time) {
+            libraryFileChanged = true;
+        }
+    }
+    for (const auto& file : materialInstanceFiles_) {
+        std::error_code ec;
+        const auto time = std::filesystem::last_write_time(file, ec);
+        if (ec) {
+            libraryFileChanged = true;
+            continue;
+        }
+        const auto it = shaderMtimes_.find(file.string());
+        if (it == shaderMtimes_.end() || it->second != time) {
+            libraryFileChanged = true;
+        }
+    }
+    if (libraryFileChanged) {
+        reloadMaterialAssets();
+        changed = true;
+    }
+    if (frameCount_ % 30 == 0) {
+        std::vector<std::filesystem::path> currentFiles;
+        std::error_code ec;
+        if (std::filesystem::is_directory("assets/materials", ec)) {
+            for (const auto& entry : std::filesystem::recursive_directory_iterator("assets/materials", ec)) {
+                if (ec) {
+                    break;
+                }
+                if (!entry.is_regular_file() || entry.path().extension() != ".json") {
+                    continue;
+                }
+                const std::string filename = entry.path().filename().string();
+                if (filename.find(".material") == std::string::npos) {
+                    continue;
+                }
+                currentFiles.push_back(entry.path());
+            }
+        }
+        std::sort(currentFiles.begin(), currentFiles.end());
+        std::vector<std::filesystem::path> currentInstances;
+        ec.clear();
+        if (std::filesystem::is_directory("assets/material_instances", ec)) {
+            for (const auto& entry :
+                 std::filesystem::recursive_directory_iterator("assets/material_instances", ec)) {
+                if (ec) {
+                    break;
+                }
+                if (!entry.is_regular_file() || entry.path().extension() != ".json") {
+                    continue;
+                }
+                const std::string filename = entry.path().filename().string();
+                if (filename.find(".material_instance") == std::string::npos) {
+                    continue;
+                }
+                currentInstances.push_back(entry.path());
+            }
+        }
+        std::sort(currentInstances.begin(), currentInstances.end());
+        if (currentFiles != materialLibraryFiles_ || currentInstances != materialInstanceFiles_) {
+            reloadMaterialAssets();
+            changed = true;
+        }
+    }
+    for (const SceneMaterialAsset& asset : shaderConfig_.materials) {
+        check(asset.shader);
+    }
+    for (const SceneShaderBinding& binding : shaderConfig_.bindings) {
+        check(binding.shader);
+    }
+    for (const SceneShaderPost& post : shaderConfig_.posts) {
+        check(post.path);
+    }
+    for (const std::string& dep : shaderDependencies_) {
+        check(dep);
+    }
+    if (changed) {
+        applyShaders();
     }
 }
 
@@ -317,6 +1357,7 @@ auto Runtime::loadScene(const std::filesystem::path& path) -> bool {
     elapsedTime_ = 0.0F;
     frameCount_ = 0;
     persistentState_.clear();
+    reloadMaterialAssets();
     return isJsonScenePath(path) ? loadStructuredScene(path) : loadRawGltfScene(path);
 }
 
@@ -390,6 +1431,7 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
 
         blutmond::applySceneSettings(*settings_, *scene_);
         renderer_->configureScene(*scene_, *settings_, view_->extent());
+        view_->shaders().bindScenePasses(*scene_, *view_);
         view_->resetHistory();
     } else {
         if (const auto* meshPool = world_.tryPool<MeshComponent>()) {
@@ -403,6 +1445,9 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
             for (const PointLightComponent& lp : lightPool->data()) {
                 scene_->removeLight(lp.handle);
             }
+        }
+        if (scene_ != nullptr) {
+            scene_->clearFogVolumes();
         }
         world_.clear();
     }
@@ -430,9 +1475,14 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
         (void)addPointLight(light);
     }
 
+    for (const SceneFogVolume& fv : data.fogVolumes) {
+        (void)addFogVolume(fv);
+    }
+
     sceneName_ = data.name;
     gameModulePath_ = data.gameModule;
     environment_ = data.environment;
+    shaderConfig_ = data.shaders;
 
     if (!gameModulePath_.empty()) {
         (void)loadGameModule(gameModulePath_);
@@ -464,6 +1514,7 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
     }
 
     syncEnvironment();
+    applyShaders();
     return true;
 }
 
@@ -493,6 +1544,7 @@ auto Runtime::loadRawGltfScene(const std::filesystem::path& path) -> bool {
     sceneName_ = path.stem().string();
     gameModulePath_.clear();
     environment_ = SceneEnvironment{};
+    shaderConfig_ = SceneShaders{};
     SceneEntity ent;
     ent.name = path.stem().string();
     ent.asset = path.string();
@@ -515,6 +1567,7 @@ auto Runtime::loadRawGltfScene(const std::filesystem::path& path) -> bool {
 
     blutmond::applySceneSettings(*settings_, *scene_);
     renderer_->configureScene(*scene_, *settings_, view_->extent());
+    view_->shaders().bindScenePasses(*scene_, *view_);
     view_->resetHistory();
     focusCameraOnScene();
     const auto camPose = view_->camera().pose();
@@ -528,6 +1581,7 @@ auto Runtime::loadRawGltfScene(const std::filesystem::path& path) -> bool {
     camXf.worldMatrix = camXf.localMatrix();
     world_.emplace<CameraComponent>(camEnt,
                                     CameraComponent{.fovDeg = glm::degrees(view_->camera().fovY), .active = true});
+    applyShaders();
     return true;
 }
 
@@ -536,6 +1590,7 @@ auto Runtime::exportSceneData() const -> SceneData {
     out.name = sceneName_;
     out.gameModule = gameModulePath_;
     out.environment = environment_;
+    out.shaders = shaderConfig_;
     out.entities.reserve(world_.aliveCount());
 
     const auto pose = view_->camera().pose();
@@ -573,6 +1628,31 @@ auto Runtime::exportSceneData() const -> SceneData {
                 l.intensity = lightComp->intensity;
                 l.radius = lightComp->radius;
                 out.lights.push_back(std::move(l));
+                continue;
+            }
+            const auto* fogComp = world_.tryGet<FogVolumeComponent>(e);
+            if (fogComp != nullptr && !world_.has<MeshComponent>(e)) {
+                SceneFogVolume fv;
+                fv.name = nameComp != nullptr ? nameComp->name : std::string{"Fog Volume"};
+                fv.position = xf.position;
+                fv.rotationDeg = xf.rotationDeg;
+                fv.scale = xf.scale;
+                fv.color = fogComp->color;
+                fv.density = fogComp->density;
+                fv.emission = fogComp->emission;
+                fv.anisotropy = fogComp->anisotropy;
+                fv.edgeFalloff = fogComp->edgeFalloff;
+                fv.heightFalloff = fogComp->heightFalloff;
+                fv.baseHeight = fogComp->baseHeight;
+                fv.noiseStrength = fogComp->noiseStrength;
+                fv.noiseScale = fogComp->noiseScale;
+                fv.noiseSpeed = fogComp->noiseSpeed;
+                fv.blend = fogComp->blend;
+                fv.shape = fogComp->shape;
+                fv.additive = fogComp->additive;
+                fv.useHeightFalloff = fogComp->useHeightFalloff;
+                fv.useNoise = fogComp->useNoise;
+                out.fogVolumes.push_back(std::move(fv));
                 continue;
             }
 
@@ -675,6 +1755,9 @@ void Runtime::syncEntityTransform(const Entity entity) {
     if (world_.has<PointLightComponent>(entity)) {
         syncLight(entity);
     }
+    if (world_.has<FogVolumeComponent>(entity)) {
+        syncFogVolume(entity);
+    }
     if (const auto* hier = world_.tryGet<HierarchyComponent>(entity)) {
         for (const Entity child : hier->children) {
             syncEntityRecursive(child, xf->worldMatrix, 1U);
@@ -703,6 +1786,9 @@ void Runtime::syncEntityRecursive(const Entity entity, const glm::mat4& parentWo
     }
     if (world_.has<PointLightComponent>(entity)) {
         syncLight(entity);
+    }
+    if (world_.has<FogVolumeComponent>(entity)) {
+        syncFogVolume(entity);
     }
     if (const auto* hier = world_.tryGet<HierarchyComponent>(entity)) {
         for (const Entity child : hier->children) {
@@ -740,15 +1826,57 @@ void Runtime::syncLight(const Entity entity) {
     gpu.color = light->color;
     gpu.intensity = light->intensity;
     gpu.radius = light->radius;
-    gpu.flags = LIGHT_FLAG_WINDOWED;
+    const bool rayShadows = scene_ != nullptr && scene_->rt() != nullptr && scene_->rt()->hasTlas();
+    gpu.flags = LIGHT_FLAG_WINDOWED | (rayShadows ? 0U : LIGHT_FLAG_NO_SHADOW);
     scene_->updateLight(light->handle, gpu);
+}
+
+static auto toGpuFogVolume(const TransformComponent& xf, const FogVolumeComponent& fv) -> blutmond::FogVolume {
+    blutmond::FogVolume gpu{};
+    gpu.world_to_local = toTransform3x4(glm::inverse(xf.worldMatrix));
+    gpu.color = fv.color;
+    gpu.density = fv.density;
+    gpu.emission = fv.emission;
+    gpu.anisotropy = fv.anisotropy;
+    gpu.edge_falloff = fv.edgeFalloff;
+    gpu.height_falloff = fv.heightFalloff;
+    gpu.base_height = fv.baseHeight;
+    gpu.noise_strength = fv.noiseStrength;
+    gpu.noise_scale = fv.noiseScale;
+    gpu.noise_speed = fv.noiseSpeed;
+    gpu.blend = fv.blend;
+    gpu.shape = static_cast<uint32_t>(fv.shape);
+    gpu.flags = 0U;
+    if (fv.additive) {
+        gpu.flags |= FOG_VOLUME_FLAG_ADDITIVE;
+    }
+    if (fv.useHeightFalloff) {
+        gpu.flags |= FOG_VOLUME_FLAG_HEIGHT_FALLOFF;
+    }
+    if (fv.useNoise) {
+        gpu.flags |= FOG_VOLUME_FLAG_NOISE;
+    }
+    return gpu;
+}
+
+void Runtime::syncFogVolume(const Entity entity) {
+    if (!world_.valid(entity) || scene_ == nullptr) {
+        return;
+    }
+    const auto* xf = world_.tryGet<TransformComponent>(entity);
+    const auto* fv = world_.tryGet<FogVolumeComponent>(entity);
+    if (xf == nullptr || fv == nullptr || fv->handle == UINT32_MAX) {
+        return;
+    }
+    scene_->updateFogVolume(fv->handle, toGpuFogVolume(*xf, *fv));
 }
 
 void Runtime::syncEnvironment() {
     auto& sun = view_->sun();
     sun.elevation = glm::radians(environment_.sunElevationDeg);
     sun.azimuth = glm::radians(environment_.sunAzimuthDeg);
-    sun.color = blutmond::sunColorForElevation(sun.elevation);
+    sun.color = blutmond::sunColorForElevation(sun.elevation) * std::max(environment_.sunIntensity, 0.0F);
+    sun.ambient = std::max(environment_.ambient, 0.0F);
     settings_->exposureCompEv = environment_.exposureEv;
     sun.exposure = std::exp2(environment_.exposureEv);
     settings_->bloomStrength = environment_.bloomStrength;
@@ -763,6 +1891,9 @@ void Runtime::syncDirtyTransforms() {
         syncEntity(e);
         if (world_.has<PointLightComponent>(e)) {
             syncLight(e);
+        }
+        if (world_.has<FogVolumeComponent>(e)) {
+            syncFogVolume(e);
         }
         world_.remove<DirtyTransformTag>(e);
     }
@@ -895,6 +2026,11 @@ void Runtime::removeEntity(const Entity entity) {
     if (const auto* light = world_.tryGet<PointLightComponent>(entity)) {
         scene_->removeLight(light->handle);
     }
+    if (const auto* fv = world_.tryGet<FogVolumeComponent>(entity)) {
+        if (fv->handle != UINT32_MAX) {
+            scene_->removeFogVolume(fv->handle);
+        }
+    }
     world_.destroy(entity);
 }
 
@@ -904,7 +2040,8 @@ auto Runtime::addPointLight(const SceneLight& light) -> Entity {
     gpu.color = light.color;
     gpu.intensity = light.intensity;
     gpu.radius = light.radius;
-    gpu.flags = LIGHT_FLAG_WINDOWED;
+    const bool rayShadows = scene_ != nullptr && scene_->rt() != nullptr && scene_->rt()->hasTlas();
+    gpu.flags = LIGHT_FLAG_WINDOWED | (rayShadows ? 0U : LIGHT_FLAG_NO_SHADOW);
     const auto handle = scene_->addLight(gpu);
 
     const Entity e = world_.create();
@@ -921,6 +2058,41 @@ auto Runtime::addPointLight(const SceneLight& light) -> Entity {
 }
 
 void Runtime::removePointLight(const Entity entity) {
+    removeEntity(entity);
+}
+
+auto Runtime::addFogVolume(const SceneFogVolume& volume) -> Entity {
+    const Entity e = world_.create();
+    world_.emplace<NameComponent>(e, NameComponent{.name = volume.name});
+    auto& xf = world_.emplace<TransformComponent>(
+        e, TransformComponent{.position = volume.position, .rotationDeg = volume.rotationDeg, .scale = volume.scale});
+    xf.worldMatrix = xf.localMatrix();
+    FogVolumeComponent comp{
+        .color = volume.color,
+        .density = volume.density,
+        .emission = volume.emission,
+        .anisotropy = volume.anisotropy,
+        .edgeFalloff = volume.edgeFalloff,
+        .heightFalloff = volume.heightFalloff,
+        .baseHeight = volume.baseHeight,
+        .noiseStrength = volume.noiseStrength,
+        .noiseScale = volume.noiseScale,
+        .noiseSpeed = volume.noiseSpeed,
+        .blend = volume.blend,
+        .shape = volume.shape,
+        .additive = volume.additive,
+        .useHeightFalloff = volume.useHeightFalloff,
+        .useNoise = volume.useNoise,
+        .handle = UINT32_MAX,
+    };
+    if (scene_ != nullptr) {
+        comp.handle = scene_->addFogVolume(toGpuFogVolume(xf, comp));
+    }
+    world_.emplace<FogVolumeComponent>(e, comp);
+    return e;
+}
+
+void Runtime::removeFogVolume(const Entity entity) {
     removeEntity(entity);
 }
 

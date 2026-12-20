@@ -1,0 +1,25 @@
+{
+  "name": "mossy_base",
+  "graph": {
+    "version": 2,
+    "props": {
+      "blendMode": "opaque",
+      "shadingModel": "default_lit",
+      "twoSided": false
+    },
+    "nodes": [
+      { "guid": 1, "type": "BaseSurface", "name": "Mesh Surface", "x": 60, "y": 140 },
+      { "guid": 2, "type": "MaterialFunctionCall", "name": "ML_Moss", "parameter": "ML_Moss", "x": 320, "y": 140 }
+    ],
+    "edges": [
+      { "fromGuid": 1, "fromPin": "BaseColor", "toGuid": 2, "toPin": "BaseColor" },
+      { "fromGuid": 1, "fromPin": "Roughness", "toGuid": 2, "toPin": "Roughness" },
+      { "fromGuid": 1, "fromPin": "AO", "toGuid": 2, "toPin": "AO" },
+      { "fromGuid": 1, "fromPin": "Normal", "toGuid": 2, "toPin": "Normal" },
+      { "fromGuid": 2, "fromPin": "BaseColor", "toGuid": 0, "toPin": "BaseColor" },
+      { "fromGuid": 2, "fromPin": "Roughness", "toGuid": 0, "toPin": "Roughness" },
+      { "fromGuid": 2, "fromPin": "AO", "toGuid": 0, "toPin": "AmbientOcclusion" },
+      { "fromGuid": 2, "fromPin": "Normal", "toGuid": 0, "toPin": "Normal" }
+    ]
+  }
+}

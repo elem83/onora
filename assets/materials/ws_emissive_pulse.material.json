@@ -1,0 +1,60 @@
+{
+  "name": "ws_emissive_pulse",
+  "graph": {
+    "version": 2,
+    "props": {
+      "blendMode": "opaque",
+      "shadingModel": "default_lit",
+      "twoSided": false
+    },
+    "nodes": [
+      {
+        "guid": 1,
+        "type": "Vector3Parameter",
+        "name": "color",
+        "parameter": "color",
+        "group": "Colors",
+        "x": 40.0,
+        "y": 40.0,
+        "values": [
+          1.0,
+          0.35,
+          0.08
+        ]
+      },
+      {
+        "guid": 2,
+        "type": "ScalarParameter",
+        "name": "strength",
+        "parameter": "strength",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 160.0,
+        "values": [
+          2.5
+        ]
+      },
+      {
+        "guid": 3,
+        "type": "ScalarParameter",
+        "name": "pulse_speed",
+        "parameter": "pulse_speed",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 250.0,
+        "values": [
+          3.0
+        ]
+      },
+      {
+        "guid": 4,
+        "type": "CustomSurface",
+        "name": "Surface",
+        "x": 340.0,
+        "y": 60.0,
+        "code": "    float pulse = 0.65 + 0.35 * sin(TIME * pulse_speed);\n    s.albedo = color * 0.15;\n    s.roughness = 0.35;\n    s.emission += color * strength * pulse;\n"
+      }
+    ],
+    "edges": []
+  }
+}

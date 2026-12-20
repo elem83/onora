@@ -1,0 +1,13 @@
+{
+  "name": "mossy_table",
+  "parent": "mossy_base",
+  "params": {
+    "moss_coverage": 0.34,
+    "moss_tint": [
+      0.86,
+      0.93,
+      0.78
+    ],
+    "moss_roughness": 0.86
+  }
+}

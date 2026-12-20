@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "props": {
+    "blendMode": "opaque",
+    "shadingModel": "default_lit",
+    "twoSided": false
+  },
+  "nodes": [
+    { "guid": 1, "type": "FunctionInput", "name": "BaseColor", "parameter": "BaseColor", "x": 40, "y": 40 },
+    { "guid": 2, "type": "FunctionInput", "name": "Roughness", "parameter": "Roughness", "x": 40, "y": 140 },
+    { "guid": 3, "type": "FunctionInput", "name": "Metallic", "parameter": "Metallic", "x": 40, "y": 240 },
+    { "guid": 4, "type": "FunctionInput", "name": "AO", "parameter": "AO", "x": 40, "y": 340 },
+    { "guid": 5, "type": "FunctionInput", "name": "Normal", "parameter": "Normal", "x": 40, "y": 440 },
+    { "guid": 6, "type": "Vector3Parameter", "name": "Blood Color", "parameter": "blood_color", "group": "Blood", "x": 40, "y": 560, "values": [0.24, 0.015, 0.015] },
+    { "guid": 7, "type": "ScalarParameter", "name": "Blood Coverage", "parameter": "blood_coverage", "group": "Blood", "hasRange": true, "minValue": 0.0, "maxValue": 1.0, "x": 40, "y": 660, "values": [0.55] },
+    { "guid": 8, "type": "ScalarParameter", "name": "Splatter Scale", "parameter": "blood_scale", "group": "Blood", "hasRange": true, "minValue": 0.25, "maxValue": 16.0, "x": 40, "y": 760, "values": [3.5] },
+    { "guid": 9, "type": "ScalarParameter", "name": "Blood Roughness", "parameter": "blood_roughness", "group": "Blood", "hasRange": true, "minValue": 0.02, "maxValue": 0.9, "x": 40, "y": 860, "values": [0.12] },
+    { "guid": 10, "type": "FBM", "name": "SplatterNoise", "x": 280, "y": 760 },
+    { "guid": 11, "type": "SmoothStep", "name": "SplatterEdge", "x": 480, "y": 760, "values": [0.42, 0.62, 0.0] },
+    { "guid": 12, "type": "Multiply", "name": "BloodMask", "x": 700, "y": 700 },
+    { "guid": 13, "type": "Lerp", "name": "ColorBlend", "x": 960, "y": 80 },
+    { "guid": 14, "type": "Lerp", "name": "RoughBlend", "x": 960, "y": 220 },
+    { "guid": 15, "type": "Constant", "name": "Zero", "x": 740, "y": 360, "values": [0.0] },
+    { "guid": 16, "type": "Lerp", "name": "MetalBlend", "x": 960, "y": 340 },
+    { "guid": 17, "type": "FunctionOutput", "name": "BaseColor", "parameter": "BaseColor", "x": 1200, "y": 80 },
+    { "guid": 18, "type": "FunctionOutput", "name": "Roughness", "parameter": "Roughness", "x": 1200, "y": 200 },
+    { "guid": 19, "type": "FunctionOutput", "name": "Metallic", "parameter": "Metallic", "x": 1200, "y": 320 },
+    { "guid": 20, "type": "FunctionOutput", "name": "AO", "parameter": "AO", "x": 1200, "y": 440 },
+    { "guid": 21, "type": "FunctionOutput", "name": "Normal", "parameter": "Normal", "x": 1200, "y": 560 },
+    { "guid": 22, "type": "FunctionOutput", "name": "Mask", "parameter": "Mask", "x": 1200, "y": 680 }
+  ],
+  "edges": [
+    { "fromGuid": 8, "fromPin": "Value", "toGuid": 10, "toPin": "Scale" },
+    { "fromGuid": 10, "fromPin": "Out", "toGuid": 11, "toPin": "Value" },
+    { "fromGuid": 11, "fromPin": "Out", "toGuid": 12, "toPin": "A" },
+    { "fromGuid": 7, "fromPin": "Value", "toGuid": 12, "toPin": "B" },
+    { "fromGuid": 1, "fromPin": "Value", "toGuid": 13, "toPin": "A" },
+    { "fromGuid": 6, "fromPin": "RGB", "toGuid": 13, "toPin": "B" },
+    { "fromGuid": 12, "fromPin": "Out", "toGuid": 13, "toPin": "Alpha" },
+    { "fromGuid": 2, "fromPin": "Value", "toGuid": 14, "toPin": "A" },
+    { "fromGuid": 9, "fromPin": "Value", "toGuid": 14, "toPin": "B" },
+    { "fromGuid": 12, "fromPin": "Out", "toGuid": 14, "toPin": "Alpha" },
+    { "fromGuid": 3, "fromPin": "Value", "toGuid": 16, "toPin": "A" },
+    { "fromGuid": 15, "fromPin": "Value", "toGuid": 16, "toPin": "B" },
+    { "fromGuid": 12, "fromPin": "Out", "toGuid": 16, "toPin": "Alpha" },
+    { "fromGuid": 13, "fromPin": "Out", "toGuid": 17, "toPin": "Value" },
+    { "fromGuid": 14, "fromPin": "Out", "toGuid": 18, "toPin": "Value" },
+    { "fromGuid": 16, "fromPin": "Out", "toGuid": 19, "toPin": "Value" },
+    { "fromGuid": 4, "fromPin": "Value", "toGuid": 20, "toPin": "Value" },
+    { "fromGuid": 5, "fromPin": "Value", "toGuid": 21, "toPin": "Value" },
+    { "fromGuid": 12, "fromPin": "Out", "toGuid": 22, "toPin": "Value" }
+  ]
+}

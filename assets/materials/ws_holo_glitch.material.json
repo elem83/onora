@@ -1,0 +1,182 @@
+{
+  "name": "ws_holo_glitch",
+  "graph": {
+    "version": 2,
+    "props": {
+      "blendMode": "opaque",
+      "shadingModel": "default_lit",
+      "twoSided": false
+    },
+    "nodes": [
+      {
+        "guid": 1,
+        "type": "ScalarParameter",
+        "name": "glitch_amount",
+        "parameter": "glitch_amount",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 40.0,
+        "values": [
+          0.05
+        ]
+      },
+      {
+        "guid": 2,
+        "type": "ScalarParameter",
+        "name": "slice_density",
+        "parameter": "slice_density",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 130.0,
+        "values": [
+          8.0
+        ]
+      },
+      {
+        "guid": 3,
+        "type": "ScalarParameter",
+        "name": "glitch_rate",
+        "parameter": "glitch_rate",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 220.0,
+        "values": [
+          8.0
+        ]
+      },
+      {
+        "guid": 4,
+        "type": "ScalarParameter",
+        "name": "scan_density",
+        "parameter": "scan_density",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 310.0,
+        "values": [
+          22.0
+        ]
+      },
+      {
+        "guid": 5,
+        "type": "ScalarParameter",
+        "name": "scan_speed",
+        "parameter": "scan_speed",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 400.0,
+        "values": [
+          1.1
+        ]
+      },
+      {
+        "guid": 6,
+        "type": "ScalarParameter",
+        "name": "wobble",
+        "parameter": "wobble",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 490.0,
+        "values": [
+          0.016
+        ]
+      },
+      {
+        "guid": 7,
+        "type": "ScalarParameter",
+        "name": "emission_power",
+        "parameter": "emission_power",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 580.0,
+        "values": [
+          0.72
+        ]
+      },
+      {
+        "guid": 8,
+        "type": "ScalarParameter",
+        "name": "flicker",
+        "parameter": "flicker",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 670.0,
+        "values": [
+          0.16
+        ]
+      },
+      {
+        "guid": 9,
+        "type": "ScalarParameter",
+        "name": "cutoff",
+        "parameter": "cutoff",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 760.0,
+        "values": [
+          0.34
+        ]
+      },
+      {
+        "guid": 10,
+        "type": "Vector3Parameter",
+        "name": "color_a",
+        "parameter": "color_a",
+        "group": "Colors",
+        "x": 40.0,
+        "y": 850.0,
+        "values": [
+          0.05,
+          0.72,
+          1.0
+        ]
+      },
+      {
+        "guid": 11,
+        "type": "Vector3Parameter",
+        "name": "color_b",
+        "parameter": "color_b",
+        "group": "Colors",
+        "x": 40.0,
+        "y": 970.0,
+        "values": [
+          0.95,
+          0.14,
+          0.58
+        ]
+      },
+      {
+        "guid": 12,
+        "type": "HelperCode",
+        "name": "Helpers",
+        "x": 340.0,
+        "y": 60.0,
+        "code": "float hash31(float3 p) {\n    return frac(sin(dot(p, float3(127.1, 311.7, 74.7))) * 43758.5453);\n}\n\nfloat vnoise(float3 p) {\n    float3 i = floor(p);\n    float3 f = frac(p);\n    f = f * f * (3.0 - 2.0 * f);\n    return lerp(\n        lerp(lerp(hash31(i + float3(0.0, 0.0, 0.0)), hash31(i + float3(1.0, 0.0, 0.0)), f.x),\n             lerp(hash31(i + float3(0.0, 1.0, 0.0)), hash31(i + float3(1.0, 1.0, 0.0)), f.x), f.y),\n        lerp(lerp(hash31(i + float3(0.0, 0.0, 1.0)), hash31(i + float3(1.0, 0.0, 1.0)), f.x),\n             lerp(hash31(i + float3(0.0, 1.0, 1.0)), hash31(i + float3(1.0, 1.0, 1.0)), f.x), f.y),\n        f.z);\n}\n\nfloat scan_band(float3 p) {\n    return frac(p.y * scan_density - TIME * scan_speed);\n}"
+      },
+      {
+        "guid": 13,
+        "type": "CustomVertex",
+        "name": "Vertex",
+        "x": 340.0,
+        "y": 200.0,
+        "code": "    float3 n = length(v.normal) > 1e-5 ? normalize(v.normal) : float3(0.0, 1.0, 0.0);\n    float t = TIME;\n    float slice = floor(v.local_pos.y * slice_density);\n    float tick = floor(t * glitch_rate);\n    float h = hash31(float3(slice, tick, 7.0));\n    float pulse = step(0.72, h);\n    float jitter = (hash31(float3(slice, tick, 19.0)) - 0.5) * 2.0;\n    v.world_pos.x += jitter * glitch_amount * (0.2 + pulse * 2.0);\n    v.world_pos.z += (hash31(float3(slice, tick, 31.0)) - 0.5) * glitch_amount * 0.6;\n    v.world_pos += n * (sin(t * 2.2 + v.local_pos.y * 8.0 + v.local_pos.x * 5.0) * wobble);\n    v.world_pos.y += sin(t * 1.3 + v.local_pos.x * 3.0) * wobble * 0.4;\n    v.normal = normalize(n + float3(sin(t * 1.8 + v.local_pos.y * 5.0), 0.0, cos(t * 1.4 + v.local_pos.x * 4.0)) * 0.14);\n"
+      },
+      {
+        "guid": 14,
+        "type": "CustomAlpha",
+        "name": "Alpha",
+        "x": 340.0,
+        "y": 340.0,
+        "code": "    float band = scan_band(f.world_pos);\n    float nz = vnoise(f.world_pos * 5.0 + float3(TIME * 0.35, 0.0, TIME * 0.18));\n    float tick = floor(TIME * glitch_rate);\n    float slice = floor(f.world_pos.y * slice_density);\n    float glitchHole = step(0.84, hash31(float3(slice, tick, 5.0)));\n    float lineGap = step(0.9, band) * step(0.2, glitchHole);\n    float noiseHole = step(0.72, nz) * step(0.35, step(0.55, hash31(float3(slice, tick, 11.0))));\n    a.alpha = (lineGap > 0.5 || noiseHole > 0.5) ? 0.0 : 1.0;\n"
+      },
+      {
+        "guid": 15,
+        "type": "CustomSurface",
+        "name": "Surface",
+        "x": 340.0,
+        "y": 480.0,
+        "code": "    float3 n = length(f.normal) > 1e-5 ? normalize(f.normal) : float3(0.0, 1.0, 0.0);\n    float3 v = length(f.view_dir) > 1e-5 ? normalize(f.view_dir) : float3(0.0, 0.0, 1.0);\n    float band = scan_band(f.world_pos);\n    float line = smoothstep(0.78, 0.94, band) * (1.0 - smoothstep(0.94, 1.0, band));\n    float nz = vnoise(f.world_pos * 8.0 + float3(TIME * 0.3, 0.0, 0.0));\n    float fres = pow(1.0 - saturate(dot(n, v)), 2.4);\n    float flick = 1.0 - flicker * (0.5 + 0.5 * sin(TIME * 43.0 + f.world_pos.y * 17.0));\n    float3 tint = mix(color_a, color_b, saturate(band * 0.8 + nz * 0.4));\n    s.albedo = tint * 0.24;\n    s.roughness = 0.13;\n    s.metalness = 0.62;\n    s.clearcoat = 0.78;\n    s.clearcoat_roughness = 0.06;\n    s.normal = n;\n    s.emission = tint * (fres * 1.0 + band * 0.09 + line * 0.72 + nz * 0.12) * emission_power * flick;\n    s.alpha = 1.0;\n"
+      }
+    ],
+    "edges": []
+  }
+}

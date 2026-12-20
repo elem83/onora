@@ -14,15 +14,41 @@
 #include <print>
 #include <string>
 #include <string_view>
+#include <vector>
+#include <cmath>
 
 namespace {
 
 class SandboxGameApp final : public onora::Application {
    public:
-    SandboxGameApp(onora::ApplicationConfig config, std::string moduleOverride)
-        : onora::Application(std::move(config)), moduleOverride_(std::move(moduleOverride)) {}
+    SandboxGameApp(onora::ApplicationConfig config, std::string moduleOverride,
+                   std::vector<std::string> engineFlags)
+        : onora::Application(std::move(config)), moduleOverride_(std::move(moduleOverride)),
+          engineFlags_(std::move(engineFlags)) {}
 
     void onInit() override {
+        auto& renderSettings = runtime().settings();
+        for (size_t i = 0; i < engineFlags_.size(); ++i) {
+            const std::string& flag = engineFlags_[i];
+            if (flag == "--no-shadows") {
+                renderSettings.noShadows = true;
+            } else if (flag == "--no-gi" || flag == "--no-pgi") {
+                renderSettings.noGi = true;
+            } else if (flag == "--no-ao") {
+                renderSettings.noAo = true;
+            } else if (flag == "--no-ambient") {
+                renderSettings.noAmbient = true;
+            } else if (flag == "--hard-shadows") {
+                renderSettings.hardShadows = true;
+            } else if (flag == "--shadow-temporal") {
+                renderSettings.shadowTemporal = true;
+            } else if (flag == "--no-shadow-temporal") {
+                renderSettings.noShadowTemporal = true;
+            } else if (flag == "--fixed-exposure" && i + 1 < engineFlags_.size()) {
+                const float ev = std::strtof(engineFlags_[++i].c_str(), nullptr);
+                runtime().view().setFrozenExposure(std::exp2(ev));
+            }
+        }
 #if defined(ONORA_STATIC_GAME_MODULE)
         onora::gameplay::registerSandboxScripts();
 #else
@@ -61,6 +87,7 @@ class SandboxGameApp final : public onora::Application {
 
    private:
     std::string moduleOverride_;
+    std::vector<std::string> engineFlags_;
 };
 
 }  // namespace
@@ -75,6 +102,7 @@ auto createApplication(int argc, char** argv) -> std::unique_ptr<Application> {
         .mode = AppMode::Standalone,
     };
     std::string moduleOverride;
+    std::vector<std::string> engineFlags;
 
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
@@ -95,10 +123,12 @@ auto createApplication(int argc, char** argv) -> std::unique_ptr<Application> {
             config.taa = true;
         } else if (arg == "--no-taa") {
             config.taa = false;
+        } else {
+            engineFlags.push_back(std::string{arg});
         }
     }
 
-    return std::make_unique<SandboxGameApp>(std::move(config), std::move(moduleOverride));
+    return std::make_unique<SandboxGameApp>(std::move(config), std::move(moduleOverride), std::move(engineFlags));
 }
 
 }  // namespace onora

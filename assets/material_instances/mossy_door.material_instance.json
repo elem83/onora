@@ -1,0 +1,16 @@
+{
+  "name": "mossy_door",
+  "parent": "mossy_base",
+  "params": {
+    "moss_coverage": 0.65,
+    "moss_tiling": 2.9,
+    "moss_patch_scale": 1.9,
+    "moss_tint": [
+      0.86,
+      0.93,
+      0.78,
+      1.0
+    ],
+    "moss_roughness": 0.92
+  }
+}

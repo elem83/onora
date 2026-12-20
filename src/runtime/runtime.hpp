@@ -13,6 +13,7 @@
 #include <blutmond.hpp>
 #include <filesystem>
 #include <memory>
+#include <unordered_map>
 #include <optional>
 #include <string>
 
@@ -70,7 +71,9 @@ class Runtime {
     void syncEntity(Entity entity);
     void syncEntityTransform(Entity entity);
     void syncLight(Entity entity);
+    void syncFogVolume(Entity entity);
     void syncEnvironment();
+    void applyShaders();
     void syncDirtyTransforms();
     void syncActiveCamera();
 
@@ -79,6 +82,8 @@ class Runtime {
     void queueDestroyEntity(Entity entity);
     auto addPointLight(const SceneLight& light) -> Entity;
     void removePointLight(Entity entity);
+    auto addFogVolume(const SceneFogVolume& volume) -> Entity;
+    void removeFogVolume(Entity entity);
 
     void setParent(Entity child, Entity parent);
     void setActiveCamera(Entity cameraEntity);
@@ -135,6 +140,36 @@ class Runtime {
     auto sceneName() const -> const std::string& {
         return sceneName_;
     }
+    auto shaderConfig() -> SceneShaders& {
+        return shaderConfig_;
+    }
+    auto shaderConfig() const -> const SceneShaders& {
+        return shaderConfig_;
+    }
+    auto shaders() -> blutmond::ShaderSystem& {
+        return view_->shaders();
+    }
+    auto postShaderEffect(std::string_view nameOrPath) -> blutmond::ShaderEffect*;
+    auto entityShaderEffect(Entity entity) -> blutmond::ShaderEffect*;
+    auto materialShaderEffect(std::string_view materialName) -> blutmond::ShaderEffect*;
+    auto materialAsset(std::string_view assetName) -> blutmond::ShaderEffect*;
+    auto materialAssetEffects(std::string_view assetName) const
+        -> const std::vector<blutmond::ShaderEffect*>&;
+    auto materialAssetNames() const -> std::vector<std::string>;
+    auto findMaterialAsset(std::string_view name) -> SceneMaterialAsset*;
+    auto findMaterialAsset(std::string_view name) const -> const SceneMaterialAsset*;
+    auto findMaterialInstance(std::string_view name) -> SceneMaterialInstance*;
+    auto findMaterialInstance(std::string_view name) const -> const SceneMaterialInstance*;
+    auto resolveMaterialAsset(std::string_view name, SceneMaterialAsset& out) const -> bool;
+    auto isLibraryMaterialAsset(std::string_view name) const -> bool;
+    void reloadMaterialAssets();
+    auto saveLibraryMaterialAsset(std::string_view name) -> bool;
+    auto saveLibraryMaterialInstance(std::string_view name) -> bool;
+    auto createMaterialInstance(std::string_view parentName, std::string_view instanceName) -> bool;
+    void reloadShaders() {
+        applyShaders();
+    }
+    void pollShaders();
     auto input() -> Input& {
         return input_;
     }
@@ -221,9 +256,22 @@ class Runtime {
     Input input_;
     PhysicsWorld physics_;
     GameModule gameModule_;
+    std::vector<std::pair<Entity, blutmond::ShaderEffect*>> entityShaderEffects_;
+    std::unordered_map<std::string, blutmond::ShaderEffect*> materialShaderEffects_;
     std::string gameModulePath_;
     std::string sceneName_ = "Untitled";
     SceneEnvironment environment_;
+    SceneShaders shaderConfig_;
+    std::vector<SceneMaterialAsset> materialLibrary_;
+    std::vector<SceneMaterialInstance> materialInstanceLibrary_;
+    std::vector<std::filesystem::path> materialLibraryFiles_;
+    std::vector<std::filesystem::path> materialInstanceFiles_;
+    std::unordered_map<std::string, std::filesystem::path> materialLibrarySources_;
+    std::unordered_map<std::string, std::filesystem::path> materialInstanceSources_;
+    std::unordered_map<std::string, std::vector<blutmond::ShaderEffect*>> materialAssetEffects_;
+    std::vector<blutmond::LoadedTexture2D> shaderTextures_;
+    std::vector<std::string> shaderDependencies_;
+    std::unordered_map<std::string, std::filesystem::file_time_type> shaderMtimes_;
     std::filesystem::path activeScenePath_;
     std::unordered_map<std::string, SubSceneNodeRange> loadedSubScenes_;
     std::vector<Entity> scriptScratch_;

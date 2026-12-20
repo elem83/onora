@@ -1,0 +1,8 @@
+{
+  "name": "Graph Test",
+  "camera": { "position": [0.0, 1.0, 2.8], "yawDeg": -90.0, "pitchDeg": -10.0, "fovDeg": 45.0, "scripts": [] },
+  "environment": { "sunElevationDeg": 25.0, "sunAzimuthDeg": 120.0, "sunIntensity": 3.0, "ambient": 0.25, "exposureEv": 0.0, "bloomStrength": 0.03 },
+  "shaders": { "materialBindings": [ { "materialAsset": "ue_graph_test", "entities": ["Cube"] } ] },
+  "entities": [ { "name": "Cube", "asset": "assets/cube.gltf", "position": [0.0, 0.5, 0.0], "rotationDeg": [0.0, 25.0, 0.0], "scale": [1.2, 1.2, 1.2], "visible": true, "castShadows": true } ],
+  "lights": []
+}

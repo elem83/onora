@@ -130,6 +130,13 @@ CPMAddPackage(
     DOWNLOAD_ONLY YES
 )
 
+CPMAddPackage(
+    NAME imgui_node_editor
+    GITHUB_REPOSITORY thedmd/imgui-node-editor
+    GIT_TAG master
+    DOWNLOAD_ONLY YES
+)
+
 file(GLOB_RECURSE ONORA_RUNTIME_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/*.cpp)
 if(ONORA_STATIC_GAME)
@@ -143,10 +150,15 @@ target_link_libraries(onora_runtime PUBLIC blutmond_lib simdjson::simdjson Jolt 
 
 file(GLOB_RECURSE ONORA_EDITOR_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/*.cpp)
-set_source_files_properties(${ImGuizmo_SOURCE_DIR}/src/ImGuizmo.cpp PROPERTIES COMPILE_FLAGS "-w")
-add_executable(onora_editor ${ONORA_EDITOR_SOURCES} ${ImGuizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
+set(IMGUI_NODE_EDITOR_SOURCES
+    ${imgui_node_editor_SOURCE_DIR}/crude_json.cpp
+    ${imgui_node_editor_SOURCE_DIR}/imgui_canvas.cpp
+    ${imgui_node_editor_SOURCE_DIR}/imgui_node_editor.cpp
+    ${imgui_node_editor_SOURCE_DIR}/imgui_node_editor_api.cpp)
+set_source_files_properties(${ImGuizmo_SOURCE_DIR}/src/ImGuizmo.cpp ${IMGUI_NODE_EDITOR_SOURCES} PROPERTIES COMPILE_FLAGS "-w")
+add_executable(onora_editor ${ONORA_EDITOR_SOURCES} ${ImGuizmo_SOURCE_DIR}/src/ImGuizmo.cpp ${IMGUI_NODE_EDITOR_SOURCES})
 onora_warnings(onora_editor)
-target_include_directories(onora_editor SYSTEM PRIVATE ${ImGuizmo_SOURCE_DIR}/src)
+target_include_directories(onora_editor SYSTEM PRIVATE ${ImGuizmo_SOURCE_DIR}/src ${imgui_node_editor_SOURCE_DIR})
 target_link_libraries(onora_editor PRIVATE onora_runtime)
 add_dependencies(onora_editor blutmond_shaders)
 
@@ -161,5 +173,9 @@ file(GLOB_RECURSE GLTF_PHYSICS_BAKE_SOURCES CONFIGURE_DEPENDS
 add_executable(gltf_physics_bake ${GLTF_PHYSICS_BAKE_SOURCES})
 onora_warnings(gltf_physics_bake)
 target_link_libraries(gltf_physics_bake PRIVATE onora_runtime)
+
+add_executable(onora_material_tests tests/material_tests.cpp)
+onora_warnings(onora_material_tests)
+target_link_libraries(onora_material_tests PRIVATE onora_runtime)
 
 add_subdirectory(games/sandbox)

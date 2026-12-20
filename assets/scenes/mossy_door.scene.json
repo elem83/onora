@@ -1,0 +1,72 @@
+{
+  "name": "Mossy Door",
+  "camera": {
+    "position": [
+      0.55,
+      1.55,
+      6.2
+    ],
+    "yawDeg": -90.0,
+    "pitchDeg": 2.0,
+    "fovDeg": 48.0,
+    "scripts": []
+  },
+  "environment": {
+    "sunElevationDeg": 22.0,
+    "sunAzimuthDeg": 125.0,
+    "sunIntensity": 4.0,
+    "ambient": 0.18,
+    "exposureEv": -0.15,
+    "bloomStrength": 0.04
+  },
+  "shaders": {
+    "materialBindings": [
+      {
+        "materialAsset": "mossy_door",
+        "entities": [
+          "Door"
+        ]
+      }
+    ]
+  },
+  "entities": [
+    {
+      "name": "Door",
+      "asset": "assets/modular_wooden_door_ugywdfqdw_mid.glb",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "visible": true,
+      "castShadows": true
+    }
+  ],
+  "lights": [
+    {
+      "name": "Fill",
+      "position": [
+        2.0,
+        1.5,
+        2.5
+      ],
+      "color": [
+        0.62,
+        0.78,
+        1.0
+      ],
+      "intensity": 10.0,
+      "radius": 8.0
+    }
+  ]
+}
