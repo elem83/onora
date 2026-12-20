@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "editor/editor_theme.hpp"
+#include "editor/material_editor.hpp"
 #include "editor/viewport_overlay.hpp"
 #include "runtime/application.hpp"
 #include "runtime/entrypoint.hpp"
@@ -22,6 +23,7 @@
 #include <mutex>
 #include <print>
 #include <thread>
+#include <unordered_map>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -176,44 +178,550 @@ auto drawShaderParams(blutmond::ShaderEffect* effect, std::vector<onora::SceneSh
     return changed;
 }
 
-void drawShaderPanel(onora::Runtime& runtime) {
-    blutmond::ShaderSystem& shaders = runtime.shaders();
+auto splitParamName(const std::string& name) -> std::pair<std::string, std::string> {
+    const size_t dot = name.find('.');
+    if (dot == std::string::npos) {
+        return {"Base", name};
+    }
+    return {name.substr(0, dot), name.substr(dot + 1)};
+}
+
+auto drawShaderParamsGrouped(blutmond::ShaderEffect* effect, std::vector<onora::SceneShaderParam>& configParams) -> bool {
+    if (effect == nullptr) {
+        return false;
+    }
+    std::vector<std::string> groups;
+    for (const blutmond::ShaderUniform& uniform : effect->uniforms()) {
+        if (uniform.components == 0 || uniform.components > 4) {
+            continue;
+        }
+        const std::string group = splitParamName(uniform.name).first;
+        if (std::find(groups.begin(), groups.end(), group) == groups.end()) {
+            groups.push_back(group);
+        }
+    }
+    bool changed = false;
+    for (const std::string& group : groups) {
+        ImGui::PushID(group.c_str());
+        if (!ImGui::TreeNodeEx(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::PopID();
+            continue;
+        }
+        for (const blutmond::ShaderUniform& uniform : effect->uniforms()) {
+            if (uniform.components == 0 || uniform.components > 4) {
+                continue;
+            }
+            if (splitParamName(uniform.name).first != group) {
+                continue;
+            }
+            const std::string label = splitParamName(uniform.name).second;
+            std::vector<float> values(uniform.components, 0.0F);
+            (void)effect->getParam(uniform.name, values.data(), values.size());
+            ImGui::PushID(uniform.name.c_str());
+            bool edited = false;
+            if (uniform.components == 1) {
+                edited = ImGui::DragFloat(label.c_str(), &values[0], 0.01F, 0.0F, 0.0F, "%.3f");
+            } else if (uniform.components == 2) {
+                edited = ImGui::DragFloat2(label.c_str(), values.data(), 0.01F, 0.0F, 0.0F, "%.3f");
+            } else if (uniform.components == 3) {
+                if (uniform.hint == "color") {
+                    edited = ImGui::ColorEdit3(label.c_str(), values.data());
+                } else {
+                    edited = ImGui::DragFloat3(label.c_str(), values.data(), 0.01F, 0.0F, 0.0F, "%.3f");
+                }
+            } else {
+                if (uniform.hint == "color") {
+                    edited = ImGui::ColorEdit4(label.c_str(), values.data());
+                } else {
+                    edited = ImGui::DragFloat4(label.c_str(), values.data(), 0.01F, 0.0F, 0.0F, "%.3f");
+                }
+            }
+            ImGui::PopID();
+            if (edited) {
+                (void)effect->setParam(uniform.name, values.data(), values.size());
+                setConfigShaderParam(configParams, uniform.name, values);
+                changed = true;
+            }
+        }
+        ImGui::TreePop();
+        ImGui::PopID();
+    }
+    return changed;
+}
+
+struct ShaderCatalog {
+    std::vector<std::string> materialPaths;
+    std::vector<std::string> postPaths;
+    std::unordered_map<std::string, ShaderFileInfo> info;
+};
+
+auto shaderCatalog(const bool refresh = false) -> const ShaderCatalog& {
+    static ShaderCatalog catalog;
+    if (refresh || (catalog.materialPaths.empty() && catalog.postPaths.empty())) {
+        catalog = ShaderCatalog{};
+        std::error_code ec;
+        const auto scan = [&](const std::filesystem::path& dir, const bool recursive) {
+            if (!std::filesystem::is_directory(dir, ec)) {
+                return;
+            }
+            auto handle = [&](const std::filesystem::directory_entry& entry) {
+                if (!entry.is_regular_file() || entry.path().extension() != ".slang") {
+                    return;
+                }
+                auto info = blutmond::ShaderSystem::inspectFile(entry.path());
+                if (!info) {
+                    return;
+                }
+                const std::string rel = entry.path().generic_string();
+                catalog.info[rel] = *info;
+                if (info->isMaterialLayer || info->isMaterialLayerBlend) {
+                    return;
+                }
+                if (info->type == blutmond::ShaderType::Post && info->hasPost) {
+                    catalog.postPaths.push_back(rel);
+                }
+                if (info->type == blutmond::ShaderType::Spatial &&
+                    (info->hasVertex || info->hasSurface || info->hasAlpha)) {
+                    catalog.materialPaths.push_back(rel);
+                }
+            };
+            if (recursive) {
+                for (const auto& entry : std::filesystem::recursive_directory_iterator(dir, ec)) {
+                    if (ec) {
+                        break;
+                    }
+                    handle(entry);
+                }
+            } else {
+                for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+                    if (ec) {
+                        break;
+                    }
+                    handle(entry);
+                }
+            }
+        };
+        scan("assets/shaders", false);
+        std::ranges::sort(catalog.materialPaths);
+        std::ranges::sort(catalog.postPaths);
+    }
+    return catalog;
+}
+
+auto bindingAppliesTo(const onora::SceneShaderBinding& binding, const std::string& entityName) -> bool {
+    return std::find(binding.entities.begin(), binding.entities.end(), entityName) != binding.entities.end() ||
+           std::find(binding.entities.begin(), binding.entities.end(), "*") != binding.entities.end();
+}
+
+auto shaderDisplayName(const std::string& path) -> std::string {
+    return std::filesystem::path(path).filename().string();
+}
+
+auto drawBaseShaderCombo(std::string& shader, const ShaderCatalog& catalog) -> bool {
+    bool changed = false;
+    const std::string preview = shader.empty() ? "Built-in material" : shaderDisplayName(shader);
+    if (ImGui::BeginCombo("Base Material", preview.c_str())) {
+        {
+            const bool selected = shader.empty();
+            if (ImGui::Selectable("Built-in material", selected)) {
+                if (!shader.empty()) {
+                    shader.clear();
+                    changed = true;
+                }
+            }
+            if (selected) {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        for (const std::string& path : catalog.materialPaths) {
+            const bool selected = path == shader;
+            if (ImGui::Selectable(shaderDisplayName(path).c_str(), selected)) {
+                if (shader != path) {
+                    shader = path;
+                    changed = true;
+                }
+            }
+            if (selected) {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+auto drawFeatureToggles(blutmond::ShaderEffect* effect, std::vector<onora::SceneShaderFeature>& features) -> bool {
+    if (effect == nullptr || effect->features().empty()) {
+        return false;
+    }
+    bool changed = false;
+    ImGui::SeparatorText("Features");
+    for (const blutmond::ShaderFeature& feature : effect->features()) {
+        bool value = feature.defaultValue;
+        const auto it = std::find_if(features.begin(), features.end(),
+                                     [&](const onora::SceneShaderFeature& item) { return item.name == feature.name; });
+        if (it != features.end()) {
+            value = it->value;
+        }
+        ImGui::PushID(feature.name.c_str());
+        if (ImGui::Checkbox(feature.name.c_str(), &value)) {
+            if (it != features.end()) {
+                it->value = value;
+            } else {
+                features.push_back(onora::SceneShaderFeature{.name = feature.name, .value = value});
+            }
+            changed = true;
+        }
+        ImGui::PopID();
+    }
+    return changed;
+}
+
+auto uniqueAssetName(const onora::Runtime& runtime, const std::string& seed) -> std::string {
+    std::string base = seed;
+    if (base.empty()) {
+        base = "material";
+    }
+    for (char& ch : base) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (std::isalnum(static_cast<unsigned char>(ch)) == 0 && ch != '_') {
+            ch = '_';
+        }
+    }
+    if (base.empty() || std::isdigit(static_cast<unsigned char>(base[0])) != 0) {
+        base.insert(base.begin(), 'm');
+        base.insert(base.begin() + 1, '_');
+    }
+    const std::vector<std::string> existing = runtime.materialAssetNames();
+    const auto used = [&](const std::string& name) {
+        return std::find(existing.begin(), existing.end(), name) != existing.end();
+    };
+    if (!used(base)) {
+        return base;
+    }
+    for (int n = 2;; ++n) {
+        const std::string candidate = base + "_" + std::to_string(n);
+        if (!used(candidate)) {
+            return candidate;
+        }
+    }
+}
+
+void drawMaterialShaderPanel(onora::Runtime& runtime, const onora::Entity entity,
+                             std::string* openInMaterialEditor) {
+    onora::editor::sectionLabel("MATERIAL SHADER");
+    const onora::World& world = runtime.world();
+    const auto* nameComp = world.tryGet<onora::NameComponent>(entity);
+    if (nameComp == nullptr) {
+        ImGui::TextDisabled("Entity has no name");
+        return;
+    }
+    const std::string entityName = nameComp->name;
     onora::SceneShaders& config = runtime.shaderConfig();
-    bool any = false;
-    if (blutmond::ShaderEffect* effect = shaders.vertexEffect(); effect != nullptr) {
-        any = true;
-        if (ImGui::TreeNode("Vertex shader")) {
-            ImGui::TextDisabled("%s", config.vertex.c_str());
-            (void)drawShaderParams(effect, config.vertexParams);
-            ImGui::TreePop();
+    const ShaderCatalog& catalog = shaderCatalog();
+
+    std::vector<size_t> matches;
+    for (size_t i = 0; i < config.bindings.size(); ++i) {
+        if (bindingAppliesTo(config.bindings[i], entityName)) {
+            matches.push_back(i);
         }
     }
-    if (blutmond::ShaderEffect* effect = shaders.materialEffect(); effect != nullptr) {
-        any = true;
-        if (ImGui::TreeNode("Material shader")) {
-            ImGui::TextDisabled("%s", config.material.c_str());
-            (void)drawShaderParams(effect, config.materialParams);
-            ImGui::TreePop();
+
+    int removeIdx = -1;
+    for (size_t m = 0; m < matches.size(); ++m) {
+        const size_t bi = matches[m];
+        onora::SceneShaderBinding& binding = config.bindings[bi];
+        ImGui::PushID(static_cast<int>(bi));
+        bool bindingChanged = false;
+        const std::string preview = !binding.materialAsset.empty()
+                                        ? "Asset: " + binding.materialAsset
+                                        : (binding.shader.empty() ? "Built-in material" : shaderDisplayName(binding.shader));
+        if (ImGui::BeginCombo("Material", preview.c_str())) {
+            {
+                const bool selected = binding.materialAsset.empty();
+                if (ImGui::Selectable("Inline material", selected)) {
+                    if (!binding.materialAsset.empty()) {
+                        onora::SceneMaterialAsset resolved;
+                        if (runtime.resolveMaterialAsset(binding.materialAsset, resolved)) {
+                            binding.shader = resolved.shader;
+                            binding.params = resolved.params;
+                            binding.textures = resolved.textures;
+                            binding.features = resolved.features;
+                        }
+                        binding.materialAsset.clear();
+                        bindingChanged = true;
+                    }
+                }
+                if (selected) {
+                    ImGui::SetItemDefaultFocus();
+                }
+            }
+            for (const std::string& assetName : runtime.materialAssetNames()) {
+                const bool selected = binding.materialAsset == assetName;
+                if (ImGui::Selectable(assetName.c_str(), selected)) {
+                    if (binding.materialAsset != assetName) {
+                        binding.materialAsset = assetName;
+                        binding.shader.clear();
+                        binding.params.clear();
+                        binding.textures.clear();
+                        binding.features.clear();
+                        bindingChanged = true;
+                    }
+                }
+                if (selected) {
+                    ImGui::SetItemDefaultFocus();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        blutmond::ShaderEffect* effect = runtime.entityShaderEffect(entity);
+        if (!binding.materialAsset.empty()) {
+            onora::SceneMaterialInstance* instance = runtime.findMaterialInstance(binding.materialAsset);
+            onora::SceneMaterialAsset* assetPtr =
+                instance != nullptr ? runtime.findMaterialAsset(instance->parent)
+                                    : runtime.findMaterialAsset(binding.materialAsset);
+            if (assetPtr == nullptr) {
+                ImGui::TextDisabled("Missing material %s '%s'",
+                                    instance != nullptr ? "parent for instance" : "asset",
+                                    instance != nullptr ? instance->parent.c_str() : binding.materialAsset.c_str());
+            } else if (instance != nullptr) {
+                onora::SceneMaterialAsset& asset = *assetPtr;
+                const bool libraryInstance = runtime.isLibraryMaterialAsset(instance->name);
+                ImGui::SeparatorText("Material Instance");
+                ImGui::TextDisabled("%s -> %s", instance->name.c_str(), asset.name.c_str());
+                bool structuralChanged = false;
+                structuralChanged |= drawBaseShaderCombo(asset.shader, catalog);
+                structuralChanged |= drawFeatureToggles(effect, asset.features);
+                if (structuralChanged) {
+                    if (runtime.isLibraryMaterialAsset(asset.name)) {
+                        (void)runtime.saveLibraryMaterialAsset(asset.name);
+                    }
+                    bindingChanged = true;
+                }
+                if (effect != nullptr) {
+                    (void)drawShaderParamsGrouped(effect, instance->params);
+                }
+                if (libraryInstance && ImGui::SmallButton("Save Material Instance File")) {
+                    (void)runtime.saveLibraryMaterialInstance(instance->name);
+                }
+                if (libraryInstance && ImGui::SmallButton("Save Parent Material File")) {
+                    (void)runtime.saveLibraryMaterialAsset(asset.name);
+                }
+                if (openInMaterialEditor != nullptr && ImGui::SmallButton("Open in Material Editor")) {
+                    *openInMaterialEditor = instance->name;
+                }
+                if (openInMaterialEditor != nullptr) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Open Parent Graph")) {
+                        *openInMaterialEditor = asset.name;
+                    }
+                }
+                if (!binding.params.empty()) {
+                    if (ImGui::TreeNodeEx("Binding Overrides", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        (void)drawShaderParamsGrouped(effect, binding.params);
+                        ImGui::TreePop();
+                    }
+                }
+            } else {
+                onora::SceneMaterialAsset& asset = *assetPtr;
+                const bool libraryAsset = runtime.isLibraryMaterialAsset(asset.name);
+                ImGui::SeparatorText("Material Asset");
+                ImGui::TextDisabled("Shared asset: %s%s", asset.name.c_str(), libraryAsset ? " (file)" : " (scene)");
+                bool structuralChanged = false;
+                structuralChanged |= drawBaseShaderCombo(asset.shader, catalog);
+                structuralChanged |= drawFeatureToggles(effect, asset.features);
+                if (structuralChanged) {
+                    if (libraryAsset) {
+                        (void)runtime.saveLibraryMaterialAsset(asset.name);
+                    }
+                    bindingChanged = true;
+                }
+                if (effect != nullptr) {
+                    (void)drawShaderParamsGrouped(effect, asset.params);
+                }
+                if (libraryAsset && ImGui::SmallButton("Save Material Asset File")) {
+                    (void)runtime.saveLibraryMaterialAsset(asset.name);
+                }
+                if (openInMaterialEditor != nullptr && ImGui::SmallButton("Open in Material Editor")) {
+                    *openInMaterialEditor = asset.name;
+                }
+                if (libraryAsset && ImGui::SmallButton("Create Material Instance")) {
+                    const std::string parentName = asset.name;
+                    const std::string instanceName = uniqueAssetName(runtime, parentName + "_inst");
+                    if (runtime.createMaterialInstance(parentName, instanceName)) {
+                        binding.materialAsset = instanceName;
+                        binding.shader.clear();
+                        binding.params.clear();
+                        binding.textures.clear();
+                        binding.features.clear();
+                        bindingChanged = true;
+                    }
+                }
+                if (!binding.params.empty()) {
+                    if (ImGui::TreeNodeEx("Binding Overrides", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        (void)drawShaderParamsGrouped(effect, binding.params);
+                        ImGui::TreePop();
+                    }
+                }
+            }
+        } else {
+            bindingChanged |= drawBaseShaderCombo(binding.shader, catalog);
+            const auto infoIt = catalog.info.find(binding.shader);
+            if (infoIt != catalog.info.end()) {
+                const ShaderFileInfo& info = infoIt->second;
+                std::string hooks;
+                if (info.hasVertex) {
+                    hooks += "vertex";
+                }
+                if (info.hasSurface) {
+                    hooks += hooks.empty() ? "surface" : " + surface";
+                }
+                if (info.hasAlpha) {
+                    hooks += hooks.empty() ? "alpha" : " + alpha";
+                }
+                if (!hooks.empty()) {
+                    ImGui::TextDisabled("%s", hooks.c_str());
+                }
+            }
+            bindingChanged |= drawFeatureToggles(effect, binding.features);
+            if (effect != nullptr) {
+                (void)drawShaderParamsGrouped(effect, binding.params);
+            }
+            if (ImGui::SmallButton("Save as Material Asset")) {
+                onora::SceneMaterialAsset asset;
+                asset.name = uniqueAssetName(runtime, entityName);
+                asset.shader = binding.shader;
+                asset.params = binding.params;
+                asset.textures = binding.textures;
+                asset.features = binding.features;
+                const std::filesystem::path assetPath =
+                    std::filesystem::path{"assets/materials"} / (asset.name + ".material.json");
+                if (onora::saveMaterialAsset(assetPath, asset)) {
+                    binding.materialAsset = asset.name;
+                    binding.shader.clear();
+                    binding.params.clear();
+                    binding.textures.clear();
+                    binding.features.clear();
+                    runtime.reloadMaterialAssets();
+                    bindingChanged = true;
+                } else {
+                    std::println(stderr, "onora editor: cannot write material asset '{}'", assetPath.string());
+                }
+            }
+        }
+        if (ImGui::SmallButton("Remove Material")) {
+            removeIdx = static_cast<int>(bi);
+        }
+        ImGui::PopID();
+        if (bindingChanged) {
+            runtime.reloadShaders();
         }
     }
-    for (onora::SceneShaderPost& post : config.posts) {
+    if (removeIdx >= 0) {
+        onora::SceneShaderBinding& binding = config.bindings[static_cast<size_t>(removeIdx)];
+        if (binding.materialAsset.empty() && binding.shader.empty()) {
+            config.bindings.erase(config.bindings.begin() + removeIdx);
+        } else {
+            binding.entities.erase(std::remove(binding.entities.begin(), binding.entities.end(), entityName),
+                                   binding.entities.end());
+            if (binding.entities.empty() && binding.materials.empty()) {
+                config.bindings.erase(config.bindings.begin() + removeIdx);
+            }
+        }
+        runtime.reloadShaders();
+    }
+
+    if (matches.empty()) {
+        ImGui::TextDisabled("No material shader assigned");
+    }
+    if (ImGui::Button("+ Add Material Shader")) {
+        ImGui::OpenPopup("##addMaterialShader");
+    }
+    if (ImGui::BeginPopup("##addMaterialShader")) {
+        if (catalog.materialPaths.empty()) {
+            ImGui::TextDisabled("No material shaders in assets/shaders");
+        }
+        for (const std::string& path : catalog.materialPaths) {
+            if (ImGui::MenuItem(shaderDisplayName(path).c_str())) {
+                onora::SceneShaderBinding binding;
+                binding.shader = path;
+                binding.entities.push_back(entityName);
+                config.bindings.push_back(std::move(binding));
+                runtime.reloadShaders();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
+    }
+    if (const size_t assetCount = runtime.materialAssetNames().size(); assetCount > 0) {
+        ImGui::TextDisabled("%zu material asset(s)", assetCount);
+    }
+}
+
+void drawPostProcessPanel(onora::Runtime& runtime) {
+    onora::editor::sectionLabel("POST PROCESSING");
+    onora::SceneShaders& config = runtime.shaderConfig();
+    blutmond::ShaderSystem& shaders = runtime.shaders();
+    const ShaderCatalog& catalog = shaderCatalog();
+
+    int removeIdx = -1;
+    for (size_t pi = 0; pi < config.posts.size(); ++pi) {
+        onora::SceneShaderPost& post = config.posts[pi];
         const std::string lookup = post.name.empty() ? std::filesystem::path(post.path).stem().string() : post.name;
         blutmond::ShaderEffect* effect = shaders.findPost(lookup);
         if (effect == nullptr) {
-            continue;
+            effect = runtime.postShaderEffect(post.path);
         }
-        any = true;
+        ImGui::PushID(static_cast<int>(pi));
         const std::string label = post.name.empty() ? lookup : post.name;
         if (ImGui::TreeNode(label.c_str())) {
             ImGui::TextDisabled("%s", post.path.c_str());
-            (void)drawShaderParams(effect, post.params);
+            if (effect != nullptr) {
+                (void)drawShaderParams(effect, post.params);
+            }
+            if (ImGui::SmallButton("Remove Post Process")) {
+                removeIdx = static_cast<int>(pi);
+            }
             ImGui::TreePop();
         }
+        ImGui::PopID();
     }
-    if (!any) {
-        ImGui::TextDisabled("No shaders assigned");
+    if (removeIdx >= 0) {
+        config.posts.erase(config.posts.begin() + removeIdx);
+        runtime.reloadShaders();
+    }
+    if (config.posts.empty()) {
+        ImGui::TextDisabled("No post processes");
+    }
+    if (ImGui::Button("+ Add Post Process")) {
+        ImGui::OpenPopup("##addPostProcess");
+    }
+    if (ImGui::BeginPopup("##addPostProcess")) {
+        bool anyAvailable = false;
+        for (const std::string& path : catalog.postPaths) {
+            const bool alreadyUsed =
+                std::any_of(config.posts.begin(), config.posts.end(),
+                            [&](const onora::SceneShaderPost& post) { return post.path == path; });
+            if (alreadyUsed) {
+                continue;
+            }
+            anyAvailable = true;
+            if (ImGui::MenuItem(shaderDisplayName(path).c_str())) {
+                onora::SceneShaderPost post;
+                post.path = path;
+                post.name = std::filesystem::path(path).stem().string();
+                config.posts.push_back(std::move(post));
+                runtime.reloadShaders();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        if (!anyAvailable) {
+            ImGui::TextDisabled("No post shaders in assets/shaders");
+        }
+        ImGui::EndPopup();
     }
     if (ImGui::Button("Reload Shaders")) {
+        (void)shaderCatalog(true);
         runtime.reloadShaders();
     }
 }
@@ -288,6 +796,9 @@ class EditorApp final : public onora::Application {
         }
         if (showProfiler_) {
             drawProfilerPanel();
+        }
+        if (showMaterialEditor_) {
+            materialEditor_.draw(runtime(), &showMaterialEditor_);
         }
     }
 
@@ -673,6 +1184,7 @@ class EditorApp final : public onora::Application {
             ImGui::MenuItem("Inspector", nullptr, &showInspector_);
             ImGui::MenuItem("Assets", nullptr, &showAssets_);
             ImGui::MenuItem("Profiler", nullptr, &showProfiler_);
+            ImGui::MenuItem("Material Editor", nullptr, &showMaterialEditor_);
             ImGui::MenuItem("All Colliders", nullptr, &showAllColliders_);
             ImGui::Separator();
             bool taaEnabled = runtime().taaEnabled();
@@ -1005,6 +1517,19 @@ class EditorApp final : public onora::Application {
                     selectedEntity_ = spawned;
                     pushUndo("Add Point Light", std::move(before), runtime().exportSceneData());
                 }
+                if (ImGui::MenuItem("Fog Volume")) {
+                    onora::SceneData before = runtime().exportSceneData();
+                    const size_t vCount = world.tryPool<onora::FogVolumeComponent>() != nullptr
+                                              ? world.tryPool<onora::FogVolumeComponent>()->size()
+                                              : 0;
+                    onora::SceneFogVolume vol;
+                    vol.name = "Fog Volume " + std::to_string(vCount + 1);
+                    vol.position = pos;
+                    const onora::Entity spawned = runtime().addFogVolume(vol);
+                    selectionKind_ = SelectionKind::Entity;
+                    selectedEntity_ = spawned;
+                    pushUndo("Add Fog Volume", std::move(before), runtime().exportSceneData());
+                }
                 ImGui::EndPopup();
             }
             ImGui::SameLine();
@@ -1077,6 +1602,15 @@ class EditorApp final : public onora::Application {
                     if (ImGui::Selectable(labelBuf.data(), selected)) {
                         selectionKind_ = SelectionKind::Entity;
                         selectedEntity_ = e;
+                    }
+                    if (!playing_ && ImGui::BeginDragDropTarget()) {
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ONORA_MATERIAL_ASSET")) {
+                            const std::string_view matName{static_cast<const char*>(payload->Data)};
+                            assignMaterialAssetToEntity(e, matName);
+                            selectionKind_ = SelectionKind::Entity;
+                            selectedEntity_ = e;
+                        }
+                        ImGui::EndDragDropTarget();
                     }
                     if (!playing_ && ImGui::BeginPopupContextItem("##entCtx")) {
                         if (ImGui::MenuItem("Focus (F)")) {
@@ -1170,6 +1704,24 @@ class EditorApp final : public onora::Application {
             const ImVec2 imgSize{static_cast<float>(ext.width), static_cast<float>(ext.height)};
             ImGui::Image(panelTextureId(), imgSize);
             const bool hovered = ImGui::IsItemHovered();
+
+            if (!playing_ && ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ONORA_MATERIAL_ASSET")) {
+                    glm::vec3 ro{};
+                    glm::vec3 rd{};
+                    onora::editor::screenPointToWorldRay(ImGui::GetMousePos(), winPos, imgSize,
+                                                         runtime().view().camera(), ro, rd);
+                    const onora::editor::PickResult pick =
+                        onora::editor::pickSceneEntity(runtime().world(), ro, rd);
+                    if (pick.hit && pick.kind == SelectionKind::Entity) {
+                        const std::string_view matName{static_cast<const char*>(payload->Data)};
+                        assignMaterialAssetToEntity(pick.entity, matName);
+                        selectionKind_ = pick.kind;
+                        selectedEntity_ = pick.entity;
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
 
             if (!playing_ && !renderViewPaused() && !gizmoEditing_) {
                 updatePreviewCamera(lastDt_, hovered);
@@ -1450,6 +2002,12 @@ class EditorApp final : public onora::Application {
                         drawBakeProgress();
                     }
                 }
+                std::string openMatName;
+                drawMaterialShaderPanel(runtime(), selectedEntity_, &openMatName);
+                if (!openMatName.empty()) {
+                    showMaterialEditor_ = true;
+                    materialEditor_.openAsset(runtime(), openMatName);
+                }
                 onora::editor::sectionLabel("ANIMATION");
                 if (auto* anim = world.tryGet<onora::AnimationComponent>(selectedEntity_)) {
                     if (editStringField("Clip", anim->clip)) {
@@ -1628,6 +2186,39 @@ class EditorApp final : public onora::Application {
                     anyEditChanged |= ImGui::SliderFloat("Friction", &rb->friction, 0.0F, 2.0F, "%.2f");
                 }
 
+                if (auto* fv = world.tryGet<onora::FogVolumeComponent>(selectedEntity_)) {
+                    onora::editor::sectionLabel("FOG VOLUME");
+                    bool changed = false;
+                    int shapeIdx = static_cast<int>(fv->shape);
+                    const char* shapes[] = {"Box", "Sphere", "Cylinder"};
+                    if (ImGui::Combo("Shape", &shapeIdx, shapes, 3)) {
+                        fv->shape = static_cast<onora::FogVolumeShape>(shapeIdx);
+                        changed = true;
+                    }
+                    changed |= ImGui::ColorEdit3("Fog Color", &fv->color.x);
+                    changed |= ImGui::DragFloat("Density", &fv->density, 0.005F, 0.0F, 5.0F, "%.4f");
+                    changed |= ImGui::ColorEdit3("Emission", &fv->emission.x);
+                    changed |= ImGui::SliderFloat("Anisotropy", &fv->anisotropy, -0.95F, 0.95F, "%.2f");
+                    changed |= ImGui::SliderFloat("Edge Falloff", &fv->edgeFalloff, 0.01F, 1.0F, "%.2f");
+                    changed |= ImGui::SliderFloat("Blend", &fv->blend, 0.0F, 1.0F, "%.2f");
+                    changed |= ImGui::Checkbox("Additive", &fv->additive);
+                    changed |= ImGui::Checkbox("Height Falloff", &fv->useHeightFalloff);
+                    if (fv->useHeightFalloff) {
+                        changed |= ImGui::DragFloat("Base Height", &fv->baseHeight, 0.05F, -100.0F, 100.0F, "%.2f");
+                        changed |= ImGui::DragFloat("Falloff Rate", &fv->heightFalloff, 0.05F, 0.0F, 10.0F, "%.2f");
+                    }
+                    changed |= ImGui::Checkbox("Animated Noise", &fv->useNoise);
+                    if (fv->useNoise) {
+                        changed |= ImGui::SliderFloat("Noise Strength", &fv->noiseStrength, 0.0F, 1.0F, "%.2f");
+                        changed |= ImGui::DragFloat("Noise Scale", &fv->noiseScale, 0.05F, 0.05F, 20.0F, "%.2f");
+                        changed |= onora::editor::drawVec3Control("Noise Speed", fv->noiseSpeed, 0.0F, 0.02F);
+                    }
+                    anyEditChanged |= changed;
+                    if (changed) {
+                        runtime().syncFogVolume(selectedEntity_);
+                    }
+                }
+
                 drawScriptInspectorSection(world, selectedEntity_);
             }
         } else if (selectionKind_ == SelectionKind::Light && world.valid(selectedEntity_) &&
@@ -1691,11 +2282,13 @@ class EditorApp final : public onora::Application {
             bool sunChanged = false;
             sunChanged |= ImGui::SliderFloat("Elevation", &env.sunElevationDeg, -5.0F, 89.0F, "%.1f deg");
             sunChanged |= ImGui::SliderFloat("Azimuth", &env.sunAzimuthDeg, -180.0F, 180.0F, "%.1f deg");
+            sunChanged |= ImGui::SliderFloat("Ambient", &env.ambient, 0.0F, 4.0F, "%.2f");
             sunChanged |= ImGui::SliderFloat("Exposure EV", &env.exposureEv, -4.0F, 4.0F, "%+.2f EV");
             anyEditChanged |= sunChanged;
             if (sunChanged) {
                 runtime().syncEnvironment();
             }
+            drawPostProcessPanel(runtime());
         }
 
         if (inspectorEditing_) {
@@ -1722,9 +2315,6 @@ class EditorApp final : public onora::Application {
         if (ImGui::SliderFloat("Bloom", &runtime().environment().bloomStrength, 0.0F, 1.0F, "%.2f")) {
             runtime().syncEnvironment();
         }
-        onora::editor::sectionLabel("SHADERS");
-        drawShaderPanel(runtime());
-
         ImGui::End();
     }
 
@@ -1843,6 +2433,39 @@ class EditorApp final : public onora::Application {
         ImGui::ProgressBar(fraction, ImVec2{-1.0F, 0.0F}, overlay.c_str());
     }
 
+    void assignMaterialAssetToEntity(const onora::Entity entity, const std::string_view assetName) {
+        if (assetName.empty()) {
+            return;
+        }
+        const auto* nameComp = runtime().world().tryGet<onora::NameComponent>(entity);
+        if (nameComp == nullptr) {
+            return;
+        }
+        const std::string entityName = nameComp->name;
+        onora::SceneData before = runtime().exportSceneData();
+        onora::SceneShaders& config = runtime().shaderConfig();
+        bool updated = false;
+        for (onora::SceneShaderBinding& binding : config.bindings) {
+            if (bindingAppliesTo(binding, entityName)) {
+                binding.materialAsset = std::string(assetName);
+                binding.shader.clear();
+                binding.params.clear();
+                binding.textures.clear();
+                binding.features.clear();
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            onora::SceneShaderBinding binding;
+            binding.materialAsset = std::string(assetName);
+            binding.entities.push_back(entityName);
+            config.bindings.push_back(std::move(binding));
+        }
+        runtime().reloadShaders();
+        pushUndo("Assign Material", std::move(before), runtime().exportSceneData());
+    }
+
     void drawAssetsPanel() {
         if (!ImGui::Begin(kAssetsTitle, &showAssets_, ImGuiWindowFlags_NoCollapse)) {
             ImGui::End();
@@ -1852,7 +2475,21 @@ class EditorApp final : public onora::Application {
             refreshAssetsList();
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("assets/ (double-click .scene.json to load, .gltf/.glb to spawn)");
+        const char* filters[] = {"All", "Scenes", "Meshes", "Materials", "Textures"};
+        for (int i = 0; i < 5; ++i) {
+            const bool active = assetFilter_ == i;
+            if (active) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.26F, 0.42F, 0.68F, 1.0F});
+            }
+            if (ImGui::SmallButton(filters[i])) {
+                assetFilter_ = i;
+            }
+            if (active) {
+                ImGui::PopStyleColor();
+            }
+            ImGui::SameLine();
+        }
+        ImGui::TextDisabled("Drag MAT/MI to Viewport | Drag TEX to Material Editor");
         if (bakeActive_) {
             ImGui::Separator();
             drawBakeProgress();
@@ -1867,17 +2504,65 @@ class EditorApp final : public onora::Application {
 
         if (ImGui::BeginTable("##assetsGrid", cols)) {
             for (const auto& entry : assetEntries_) {
+                if (assetFilter_ == 1 && entry.kind != AssetKind::Scene) {
+                    continue;
+                }
+                if (assetFilter_ == 2 && entry.kind != AssetKind::Mesh) {
+                    continue;
+                }
+                if (assetFilter_ == 3 && entry.kind != AssetKind::Material &&
+                    entry.kind != AssetKind::MaterialInstance) {
+                    continue;
+                }
+                if (assetFilter_ == 4 && entry.kind != AssetKind::Texture) {
+                    continue;
+                }
                 ImGui::TableNextColumn();
                 ImGui::PushID(entry.path.c_str());
-                const char* icon = entry.isScene ? onora::editor::icons::kLayers : onora::editor::icons::kCube;
-                ImGui::Button(icon, ImVec2{72.0F, 48.0F});
-                if (!playing_ && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    if (entry.isScene) {
+                const bool isMat = entry.kind == AssetKind::Material || entry.kind == AssetKind::MaterialInstance;
+                const bool isTex = entry.kind == AssetKind::Texture;
+                const char* label = entry.kind == AssetKind::Scene
+                                        ? onora::editor::icons::kLayers
+                                        : (entry.kind == AssetKind::Material
+                                               ? "MAT"
+                                               : (entry.kind == AssetKind::MaterialInstance
+                                                      ? "MI"
+                                                      : (isTex ? "TEX" : onora::editor::icons::kCube)));
+                if (entry.kind == AssetKind::Material) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.18F, 0.40F, 0.28F, 1.0F});
+                } else if (entry.kind == AssetKind::MaterialInstance) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.20F, 0.34F, 0.54F, 1.0F});
+                } else if (isTex) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.46F, 0.28F, 0.18F, 1.0F});
+                }
+                ImGui::Button(label, ImVec2{72.0F, 48.0F});
+                if (isMat) {
+                    ImGui::PopStyleColor();
+                    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+                        ImGui::SetDragDropPayload("ONORA_MATERIAL_ASSET", entry.assetName.c_str(),
+                                                  entry.assetName.size() + 1);
+                        ImGui::Text("%s %s", label, entry.assetName.c_str());
+                        ImGui::EndDragDropSource();
+                    }
+                } else if (isTex) {
+                    ImGui::PopStyleColor();
+                    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+                        ImGui::SetDragDropPayload("ONORA_TEXTURE_ASSET", entry.path.c_str(),
+                                                  entry.path.size() + 1);
+                        ImGui::Text("TEX %s", entry.name.c_str());
+                        ImGui::EndDragDropSource();
+                    }
+                }
+                if (!playing_ && !isTex && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    if (entry.kind == AssetKind::Scene) {
                         if (runtime().loadScene(entry.path)) {
                             selectionKind_ = SelectionKind::Entity;
                             selectedEntity_ = onora::Entity::null();
                             clearHistory();
                         }
+                    } else if (isMat) {
+                        showMaterialEditor_ = true;
+                        materialEditor_.openAsset(runtime(), entry.assetName);
                     } else {
                         onora::SceneEntity ent;
                         ent.name = std::filesystem::path(entry.name).stem().string();
@@ -1887,29 +2572,48 @@ class EditorApp final : public onora::Application {
                         spawnPresetEntity("Spawn Asset", std::move(ent));
                     }
                 }
-                if (!playing_ && !entry.isScene && ImGui::BeginPopupContextItem("##assetCtx")) {
-                    if (ImGui::MenuItem("Spawn in Scene")) {
-                        onora::SceneEntity ent;
-                        ent.name = std::filesystem::path(entry.name).stem().string();
-                        ent.asset = entry.path;
-                        ent.position = spawnPosInFront();
-                        ent.motion = onora::BodyMotion::Static;
-                        spawnPresetEntity("Spawn Asset", std::move(ent));
-                    }
-                    if (ImGui::MenuItem("Open Raw Asset")) {
-                        if (runtime().loadScene(entry.path)) {
-                            selectionKind_ = SelectionKind::Entity;
-                            selectedEntity_ = onora::Entity::null();
-                            clearHistory();
+                if (!playing_ && entry.kind != AssetKind::Scene && !isTex && ImGui::BeginPopupContextItem("##assetCtx")) {
+                    if (isMat) {
+                        if (ImGui::MenuItem("Open in Material Editor")) {
+                            showMaterialEditor_ = true;
+                            materialEditor_.openAsset(runtime(), entry.assetName);
                         }
-                    }
-                    if (isBakeableAsset(entry.path) &&
-                        ImGui::MenuItem("Bake Physics Mesh", nullptr, false, !bakeActive_)) {
-                        startBake(entry.path, false, onora::Entity::null());
+                        if (entry.kind == AssetKind::Material && ImGui::MenuItem("Create Material Instance")) {
+                            const std::string instName = uniqueAssetName(runtime(), entry.assetName + "_inst");
+                            if (runtime().createMaterialInstance(entry.assetName, instName)) {
+                                refreshAssetsList();
+                                showMaterialEditor_ = true;
+                                materialEditor_.openAsset(runtime(), instName);
+                            }
+                        }
+                        if (selectionKind_ == SelectionKind::Entity && !selectedEntity_.isNull() &&
+                            ImGui::MenuItem("Apply to Selected Entity")) {
+                            assignMaterialAssetToEntity(selectedEntity_, entry.assetName);
+                        }
+                    } else {
+                        if (ImGui::MenuItem("Spawn in Scene")) {
+                            onora::SceneEntity ent;
+                            ent.name = std::filesystem::path(entry.name).stem().string();
+                            ent.asset = entry.path;
+                            ent.position = spawnPosInFront();
+                            ent.motion = onora::BodyMotion::Static;
+                            spawnPresetEntity("Spawn Asset", std::move(ent));
+                        }
+                        if (ImGui::MenuItem("Open Raw Asset")) {
+                            if (runtime().loadScene(entry.path)) {
+                                selectionKind_ = SelectionKind::Entity;
+                                selectedEntity_ = onora::Entity::null();
+                                clearHistory();
+                            }
+                        }
+                        if (isBakeableAsset(entry.path) &&
+                            ImGui::MenuItem("Bake Physics Mesh", nullptr, false, !bakeActive_)) {
+                            startBake(entry.path, false, onora::Entity::null());
+                        }
                     }
                     ImGui::EndPopup();
                 }
-                ImGui::TextWrapped("%s", entry.name.c_str());
+                ImGui::TextWrapped("%s", isMat ? entry.assetName.c_str() : entry.name.c_str());
                 ImGui::PopID();
             }
             ImGui::EndTable();
@@ -1948,21 +2652,54 @@ class EditorApp final : public onora::Application {
             if (!entry.is_regular_file(ec)) {
                 continue;
             }
+            const auto fname = entry.path().filename().string();
             const auto ext = entry.path().extension();
-            if (ext == ".json" || ext == ".gltf" || ext == ".glb") {
-                if (entry.path().filename() == "input.json") {
-                    continue;
-                }
+            if (fname == "input.json") {
+                continue;
+            }
+            if (fname.ends_with(".material_instance.json")) {
+                const std::string base = fname.substr(0, fname.size() - std::string_view{".material_instance.json"}.size());
                 assetEntries_.push_back({
-                    .name = entry.path().filename().string(),
+                    .name = fname,
                     .path = entry.path().string(),
-                    .isScene = ext == ".json",
+                    .assetName = base,
+                    .kind = AssetKind::MaterialInstance,
+                });
+            } else if (fname.ends_with(".material.json")) {
+                const std::string base = fname.substr(0, fname.size() - std::string_view{".material.json"}.size());
+                assetEntries_.push_back({
+                    .name = fname,
+                    .path = entry.path().string(),
+                    .assetName = base,
+                    .kind = AssetKind::Material,
+                });
+            } else if (fname.ends_with(".scene.json")) {
+                assetEntries_.push_back({
+                    .name = fname,
+                    .path = entry.path().string(),
+                    .assetName = {},
+                    .kind = AssetKind::Scene,
+                });
+            } else if (ext == ".gltf" || ext == ".glb") {
+                assetEntries_.push_back({
+                    .name = fname,
+                    .path = entry.path().string(),
+                    .assetName = {},
+                    .kind = AssetKind::Mesh,
+                });
+            } else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" ||
+                       ext == ".bmp" || ext == ".webp") {
+                assetEntries_.push_back({
+                    .name = fname,
+                    .path = entry.path().string(),
+                    .assetName = {},
+                    .kind = AssetKind::Texture,
                 });
             }
         }
         std::ranges::sort(assetEntries_, [](const AssetEntry& a, const AssetEntry& b) {
-            if (a.isScene != b.isScene) {
-                return a.isScene > b.isScene;
+            if (a.kind != b.kind) {
+                return static_cast<int>(a.kind) < static_cast<int>(b.kind);
             }
             return a.name < b.name;
         });
@@ -2031,11 +2768,16 @@ class EditorApp final : public onora::Application {
         }
     }
 
+    enum class AssetKind : uint8_t { Scene, Mesh, Material, MaterialInstance, Texture };
+
     struct AssetEntry {
         std::string name;
         std::string path;
-        bool isScene = false;
+        std::string assetName;
+        AssetKind kind = AssetKind::Mesh;
     };
+
+    int assetFilter_ = 0;
 
     bool dockBuilt_ = false;
     bool viewportShown_ = false;
@@ -2043,6 +2785,7 @@ class EditorApp final : public onora::Application {
     bool showInspector_ = true;
     bool showAssets_ = true;
     bool showProfiler_ = true;
+    bool showMaterialEditor_ = false;
     bool showAllColliders_ = false;
     bool playing_ = false;
     bool gizmoLocal_ = false;
@@ -2105,6 +2848,7 @@ class EditorApp final : public onora::Application {
     BakeJob bakeJob_;
     bool bakeActive_ = false;
     std::string bakeError_;
+    onora::editor::MaterialEditorWindow materialEditor_;
 };
 
 }  // namespace

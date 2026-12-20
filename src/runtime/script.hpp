@@ -53,6 +53,31 @@ class ScriptContext {
     [[nodiscard]] auto input() const -> const Input& {
         return input_;
     }
+    auto postShader(std::string_view nameOrPath) -> blutmond::ShaderEffect*;
+    auto entityShader(Entity e) -> blutmond::ShaderEffect*;
+    auto materialShader(std::string_view materialName) -> blutmond::ShaderEffect*;
+    auto materialAsset(std::string_view assetName) -> blutmond::ShaderEffect*;
+    auto setPostParam(std::string_view target, std::string_view param, const float* values, size_t count) -> bool;
+    auto setPostParam(std::string_view target, std::string_view param, float value) -> bool;
+    auto setPostParam(std::string_view target, std::string_view param, const glm::vec2& value) -> bool;
+    auto setPostParam(std::string_view target, std::string_view param, const glm::vec3& value) -> bool;
+    auto setPostParam(std::string_view target, std::string_view param, const glm::vec4& value) -> bool;
+    auto setEntityShaderParam(Entity e, std::string_view param, const float* values, size_t count) -> bool;
+    auto setEntityShaderParam(Entity e, std::string_view param, float value) -> bool;
+    auto setEntityShaderParam(Entity e, std::string_view param, const glm::vec2& value) -> bool;
+    auto setEntityShaderParam(Entity e, std::string_view param, const glm::vec3& value) -> bool;
+    auto setEntityShaderParam(Entity e, std::string_view param, const glm::vec4& value) -> bool;
+    auto setMaterialShaderParam(std::string_view materialName, std::string_view param, const float* values,
+                                size_t count) -> bool;
+    auto setMaterialShaderParam(std::string_view materialName, std::string_view param, float value) -> bool;
+    auto setMaterialShaderParam(std::string_view materialName, std::string_view param, const glm::vec3& value)
+        -> bool;
+    auto setMaterialAssetParam(std::string_view assetName, std::string_view param, const float* values,
+                               size_t count) -> bool;
+    auto setMaterialAssetParam(std::string_view assetName, std::string_view param, float value) -> bool;
+    auto setMaterialAssetParam(std::string_view assetName, std::string_view param, const glm::vec2& value) -> bool;
+    auto setMaterialAssetParam(std::string_view assetName, std::string_view param, const glm::vec3& value) -> bool;
+    auto setMaterialAssetParam(std::string_view assetName, std::string_view param, const glm::vec4& value) -> bool;
     void setCursorLocked(bool locked);
     [[nodiscard]] auto isCursorLocked() const -> bool;
     void setInputContextEnabled(std::string_view context, bool enabled);

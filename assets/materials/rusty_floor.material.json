@@ -1,0 +1,27 @@
+{
+  "name": "rusty_floor",
+  "graph": {
+    "version": 2,
+    "props": {
+      "blendMode": "opaque",
+      "shadingModel": "default_lit",
+      "twoSided": false
+    },
+    "nodes": [
+      { "guid": 1, "type": "VectorParameter", "name": "Rust Color", "x": 40, "y": 60, "parameter": "rust_color", "group": "Rust", "values": [0.42, 0.16, 0.055] },
+      { "guid": 2, "type": "VectorParameter", "name": "Rust Dark", "x": 40, "y": 230, "parameter": "rust_dark", "group": "Rust", "values": [0.18, 0.065, 0.03] },
+      { "guid": 3, "type": "ScalarParameter", "name": "Rust Coverage", "x": 40, "y": 400, "parameter": "rust_coverage", "group": "Rust", "hasRange": true, "minValue": 0.0, "maxValue": 1.0, "values": [0.55] },
+      { "guid": 4, "type": "ScalarParameter", "name": "Rust Roughness", "x": 40, "y": 520, "parameter": "rust_roughness", "group": "Rust", "hasRange": true, "minValue": 0.05, "maxValue": 1.0, "values": [0.86] },
+      { "guid": 6, "type": "Constant", "name": "Rust Height", "x": 40, "y": 640, "values": [0.5] },
+      { "guid": 5, "type": "HeightLerp", "name": "RustBlend", "x": 320, "y": 140, "values": [0.18] }
+    ],
+    "edges": [
+      { "fromGuid": 2, "fromPin": "RGB", "toGuid": 5, "toPin": "A" },
+      { "fromGuid": 1, "fromPin": "RGB", "toGuid": 5, "toPin": "B" },
+      { "fromGuid": 3, "fromPin": "Value", "toGuid": 5, "toPin": "Blend" },
+      { "fromGuid": 6, "fromPin": "Value", "toGuid": 5, "toPin": "Height" },
+      { "fromGuid": 5, "fromPin": "Out", "toGuid": 0, "toPin": "BaseColor" },
+      { "fromGuid": 4, "fromPin": "Value", "toGuid": 0, "toPin": "Roughness" }
+    ]
+  }
+}

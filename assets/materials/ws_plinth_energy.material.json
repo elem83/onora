@@ -1,0 +1,132 @@
+{
+  "name": "ws_plinth_energy",
+  "graph": {
+    "version": 2,
+    "props": {
+      "blendMode": "opaque",
+      "shadingModel": "default_lit",
+      "twoSided": false
+    },
+    "nodes": [
+      {
+        "guid": 1,
+        "type": "ScalarParameter",
+        "name": "flow_speed",
+        "parameter": "flow_speed",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 40.0,
+        "values": [
+          1.2
+        ]
+      },
+      {
+        "guid": 2,
+        "type": "ScalarParameter",
+        "name": "vein_scale",
+        "parameter": "vein_scale",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 130.0,
+        "values": [
+          3.2
+        ]
+      },
+      {
+        "guid": 3,
+        "type": "ScalarParameter",
+        "name": "vein_width",
+        "parameter": "vein_width",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 220.0,
+        "values": [
+          0.055
+        ]
+      },
+      {
+        "guid": 4,
+        "type": "ScalarParameter",
+        "name": "emission_power",
+        "parameter": "emission_power",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 310.0,
+        "values": [
+          1.35
+        ]
+      },
+      {
+        "guid": 5,
+        "type": "ScalarParameter",
+        "name": "gloss",
+        "parameter": "gloss",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 400.0,
+        "values": [
+          0.68
+        ]
+      },
+      {
+        "guid": 6,
+        "type": "Vector3Parameter",
+        "name": "color_a",
+        "parameter": "color_a",
+        "group": "Colors",
+        "x": 40.0,
+        "y": 490.0,
+        "values": [
+          0.12,
+          0.75,
+          1.0
+        ]
+      },
+      {
+        "guid": 7,
+        "type": "Vector3Parameter",
+        "name": "color_b",
+        "parameter": "color_b",
+        "group": "Colors",
+        "x": 40.0,
+        "y": 610.0,
+        "values": [
+          1.0,
+          0.2,
+          0.68
+        ]
+      },
+      {
+        "guid": 8,
+        "type": "Vector3Parameter",
+        "name": "base_color",
+        "parameter": "base_color",
+        "group": "Colors",
+        "x": 40.0,
+        "y": 730.0,
+        "values": [
+          0.03,
+          0.035,
+          0.055
+        ]
+      },
+      {
+        "guid": 9,
+        "type": "HelperCode",
+        "name": "Helpers",
+        "x": 340.0,
+        "y": 60.0,
+        "code": "float hash31(float3 p) {\n    return frac(sin(dot(p, float3(127.1, 311.7, 74.7))) * 43758.5453);\n}\n\nfloat vnoise(float3 p) {\n    float3 i = floor(p);\n    float3 f = frac(p);\n    f = f * f * (3.0 - 2.0 * f);\n    return lerp(\n        lerp(lerp(hash31(i + float3(0.0, 0.0, 0.0)), hash31(i + float3(1.0, 0.0, 0.0)), f.x),\n             lerp(hash31(i + float3(0.0, 1.0, 0.0)), hash31(i + float3(1.0, 1.0, 0.0)), f.x), f.y),\n        lerp(lerp(hash31(i + float3(0.0, 0.0, 1.0)), hash31(i + float3(1.0, 0.0, 1.0)), f.x),\n             lerp(hash31(i + float3(0.0, 1.0, 1.0)), hash31(i + float3(1.0, 1.0, 1.0)), f.x), f.y),\n        f.z);\n}\n\nfloat fbm(float3 p) {\n    float n = 0.0;\n    float a = 0.5;\n    for (int i = 0; i < 4; i++) {\n        n += vnoise(p) * a;\n        p *= 2.05;\n        a *= 0.5;\n    }\n    return n;\n}"
+      },
+      {
+        "guid": 10,
+        "type": "CustomSurface",
+        "name": "Surface",
+        "x": 340.0,
+        "y": 200.0,
+        "code": "    float3 n = length(f.normal) > 1e-5 ? normalize(f.normal) : float3(0.0, 1.0, 0.0);\n    float3 v = length(f.view_dir) > 1e-5 ? normalize(f.view_dir) : float3(0.0, 0.0, 1.0);\n    float3 p = f.world_pos * vein_scale;\n    float t = TIME * flow_speed;\n    float warp = fbm(p * 0.9 + float3(0.0, -t * 0.22, t * 0.16));\n    float n1 = fbm(p + float3(warp * 1.6, -t * 0.35, warp * 0.7));\n    float n2 = fbm(p * 2.2 - float3(t * 0.22, warp * 1.1, -t * 0.18));\n    float ridge = abs(n1 * 1.18 - n2 * 0.92 - 0.13);\n    float vein = pow(1.0 - smoothstep(0.0, vein_width, ridge), 2.6);\n    float flow = 0.5 + 0.5 * sin(n1 * 7.0 + n2 * 3.6 + t * 1.35);\n    float fres = pow(1.0 - saturate(dot(n, v)), 2.8);\n    float3 tint = mix(color_a, color_b, saturate(flow * 0.7 + warp * 0.45));\n    float3 base = mix(base_color, tint * 0.12, smoothstep(0.2, 0.85, n2));\n    s.albedo = mix(base, tint * 0.55, vein * 0.45);\n    s.metalness = 0.55;\n    s.roughness = mix(0.28, 0.12, vein * 0.7 + gloss * 0.3);\n    s.clearcoat = gloss;\n    s.clearcoat_roughness = 0.07;\n    s.normal = n;\n    float pulse = 0.7 + 0.3 * sin(TIME * 1.7 + n1 * 8.0);\n    float3 glow = tint * vein * emission_power * pulse;\n    glow += tint * fres * (0.22 + vein * 0.55) * emission_power * 0.55;\n    glow += tint * flow * 0.035 * emission_power;\n    s.emission = glow;\n    s.alpha = 1.0;\n"
+      }
+    ],
+    "edges": []
+  }
+}

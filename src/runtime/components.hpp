@@ -118,6 +118,31 @@ struct PointLightComponent {
     blutmond::scene::LightHandle handle{};
 };
 
+enum class FogVolumeShape : uint8_t {
+    Box = 0,
+    Sphere = 1,
+    Cylinder = 2,
+};
+
+struct FogVolumeComponent {
+    glm::vec3 color{0.82F, 0.86F, 0.92F};
+    float density = 0.05F;
+    glm::vec3 emission{0.0F, 0.0F, 0.0F};
+    float anisotropy = 0.65F;
+    float edgeFalloff = 0.2F;
+    float heightFalloff = 0.5F;
+    float baseHeight = 0.0F;
+    float noiseStrength = 0.0F;
+    float noiseScale = 1.0F;
+    glm::vec3 noiseSpeed{0.0F, 0.0F, 0.0F};
+    float blend = 1.0F;
+    FogVolumeShape shape = FogVolumeShape::Box;
+    bool additive = true;
+    bool useHeightFalloff = false;
+    bool useNoise = false;
+    uint32_t handle = UINT32_MAX;
+};
+
 struct RigidBodyComponent {
     BodyMotion motion = BodyMotion::None;
     float mass = 1.0F;

@@ -73,6 +73,13 @@ void vertex(inout Vertex v) {
     }
 }
 
+void alpha(inout Alpha a, Fragment f) {
+    float d = sweep_amount();
+    float mask = sweep_mask(f.world_pos);
+    float detail = smoothstep(-0.99, -0.72, f.world_pos.y);
+    a.alpha = (detail < 0.01 || mask >= d) ? 1.0 : 0.0;
+}
+
 void surface(inout Surface s, in Fragment f) {
     float d = sweep_amount();
     float mask = sweep_mask(f.world_pos);

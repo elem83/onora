@@ -1,0 +1,161 @@
+{
+  "name": "Sponza Volumetrics",
+  "camera": {
+    "position": [-11.1625, 1.7037, 2.4800],
+    "yawDeg": 0.0000,
+    "pitchDeg": 3.4377,
+    "fovDeg": 60.0000
+  },
+  "environment": {
+    "sunElevationDeg": 38.0000,
+    "sunAzimuthDeg": 45.0000,
+    "exposureEv": 0.0000,
+    "bloomStrength": 0.0800
+  },
+  "entities": [
+    {
+      "name": "Sponza",
+      "asset": "assets/scenes/intel-sponza/scene.gltf",
+      "position": [0.0000, 0.0000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [1.0000, 1.0000, 1.0000],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "mesh",
+        "halfExtents": [0.5000, 0.5000, 0.5000],
+        "radius": 0.5000,
+        "halfHeight": 0.5000,
+        "offset": [0.0000, 0.0000, 0.0000],
+        "mass": 1.0000,
+        "restitution": 0.1000,
+        "friction": 0.7000,
+        "lockRotation": [false, false, false],
+        "isTrigger": false
+      },
+      "bakedMesh": {
+        "asset": "cache/physics/assets_scenes_intel-sponza_scene.gltf.preview.gltf",
+        "visible": false,
+        "sourceTriangles": 3747018,
+        "bakedTriangles": 63064
+      }
+    }
+  ],
+  "lights": [
+    {
+      "name": "Emergency Vent Light",
+      "position": [6.5000, 1.2000, -1.8000],
+      "color": [0.3500, 0.9500, 0.4500],
+      "intensity": 18.0000,
+      "radius": 7.0000
+    }
+  ],
+  "fogVolumes": [
+    {
+      "name": "Steam Vent Plume",
+      "position": [-2.2000, 2.2000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [1.2000, 2.4000, 1.2000],
+      "color": [0.8800, 0.9000, 0.9400],
+      "density": 0.2200,
+      "emission": [0.0000, 0.0000, 0.0000],
+      "anisotropy": 0.7200,
+      "edgeFalloff": 0.4500,
+      "heightFalloff": 0.7500,
+      "baseHeight": 0.2000,
+      "noiseStrength": 0.8500,
+      "noiseScale": 1.3500,
+      "noiseSpeed": [0.1000, 0.8500, 0.0500],
+      "blend": 1.0000,
+      "shape": "cylinder",
+      "additive": true,
+      "useHeightFalloff": true,
+      "useNoise": true
+    },
+    {
+      "name": "Cold Breath Puff",
+      "position": [-9.8000, 1.6200, 2.4800],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [0.4500, 0.3000, 0.4500],
+      "color": [0.9000, 0.9300, 0.9800],
+      "density": 0.3200,
+      "emission": [0.0000, 0.0000, 0.0000],
+      "anisotropy": 0.6800,
+      "edgeFalloff": 0.6500,
+      "heightFalloff": 0.0000,
+      "baseHeight": 0.0000,
+      "noiseStrength": 0.9000,
+      "noiseScale": 2.8000,
+      "noiseSpeed": [0.4500, 0.1800, 0.0800],
+      "blend": 1.0000,
+      "shape": "sphere",
+      "additive": true,
+      "useHeightFalloff": false,
+      "useNoise": true
+    },
+    {
+      "name": "Courtyard Dust Shaft",
+      "position": [0.0000, 5.5000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [8.0000, 6.0000, 4.0000],
+      "color": [0.9500, 0.9000, 0.8000],
+      "density": 0.0350,
+      "emission": [0.0000, 0.0000, 0.0000],
+      "anisotropy": 0.8200,
+      "edgeFalloff": 0.2500,
+      "heightFalloff": 0.0000,
+      "baseHeight": 0.0000,
+      "noiseStrength": 0.6500,
+      "noiseScale": 0.6500,
+      "noiseSpeed": [0.0400, 0.0600, 0.0200],
+      "blend": 1.0000,
+      "shape": "box",
+      "additive": true,
+      "useHeightFalloff": false,
+      "useNoise": true
+    },
+    {
+      "name": "Floor Mist Layer",
+      "position": [0.0000, 0.9000, 0.0000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [12.0000, 1.1000, 6.5000],
+      "color": [0.7200, 0.7800, 0.8600],
+      "density": 0.0900,
+      "emission": [0.0000, 0.0000, 0.0000],
+      "anisotropy": 0.5500,
+      "edgeFalloff": 0.3000,
+      "heightFalloff": 1.8000,
+      "baseHeight": 0.0000,
+      "noiseStrength": 0.7500,
+      "noiseScale": 0.4500,
+      "noiseSpeed": [0.0800, 0.0100, 0.0300],
+      "blend": 1.0000,
+      "shape": "box",
+      "additive": true,
+      "useHeightFalloff": true,
+      "useNoise": true
+    },
+    {
+      "name": "Toxic Vent Glow",
+      "position": [6.5000, 1.2000, -1.8000],
+      "rotationDeg": [0.0000, 0.0000, 0.0000],
+      "scale": [2.2000, 1.8000, 2.2000],
+      "color": [0.4000, 0.9000, 0.4800],
+      "density": 0.1400,
+      "emission": [0.0250, 0.1200, 0.0400],
+      "anisotropy": 0.6000,
+      "edgeFalloff": 0.5500,
+      "heightFalloff": 0.6000,
+      "baseHeight": 0.0000,
+      "noiseStrength": 0.8000,
+      "noiseScale": 1.1000,
+      "noiseSpeed": [0.0500, 0.2500, -0.0400],
+      "blend": 1.0000,
+      "shape": "sphere",
+      "additive": true,
+      "useHeightFalloff": true,
+      "useNoise": true
+    }
+  ]
+}

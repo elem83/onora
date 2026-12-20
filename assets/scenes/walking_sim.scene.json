@@ -1,0 +1,1989 @@
+{
+  "name": "Liminal Gallery",
+  "module": "libsandbox_game_module.so",
+  "camera": {
+    "position": [
+      0.0,
+      1.6,
+      11.2
+    ],
+    "yawDeg": -90.0,
+    "pitchDeg": 0.0,
+    "fovDeg": 64.0,
+    "scripts": []
+  },
+  "environment": {
+    "sunElevationDeg": -5.0,
+    "sunAzimuthDeg": 35.0,
+    "sunIntensity": 0.0,
+    "ambient": 0.95,
+    "exposureEv": -0.28,
+    "bloomStrength": 0.06
+  },
+  "shaders": {
+    "posts": [
+      {
+        "path": "assets/shaders/color_grade.slang",
+        "name": "color_grade",
+        "params": {
+          "bloom": 0.08,
+          "bloom_radius": 0.014,
+          "streak": 0.04,
+          "aberration": 0.0006,
+          "vignette": 0.25,
+          "saturation": 1.03,
+          "contrast": 1.02,
+          "tint_amount": 0.28,
+          "cool_tint": [
+            0.92,
+            0.97,
+            1.08
+          ],
+          "warm_tint": [
+            1.08,
+            0.93,
+            1.02
+          ]
+        }
+      },
+      {
+        "path": "assets/shaders/infection.slang",
+        "name": "infection",
+        "params": {
+          "infection": 0.0,
+          "pulse": 0.0,
+          "vein_scale": 2.7,
+          "vein_width": 0.055,
+          "aberration": 0.0042,
+          "contrast": 0.22,
+          "saturation_drop": 0.44,
+          "vignette": 0.4,
+          "pulse_darkening": 0.24,
+          "pulse_glow": 0.55,
+          "sick_tint_amount": 0.65,
+          "vein_color": [
+            0.58,
+            0.05,
+            0.13
+          ],
+          "vein_hot": [
+            1.0,
+            0.25,
+            0.32
+          ],
+          "sick_tint": [
+            0.9,
+            1.02,
+            0.8
+          ]
+        }
+      },
+      {
+        "path": "assets/shaders/screen_fade.slang",
+        "name": "screen_fade",
+        "params": {
+          "blur": 0.0,
+          "fade": 0.0
+        }
+      }
+    ],
+    "materialBindings": [
+      {
+        "materialAsset": "ws_tile_floor",
+        "entities": [
+          "Floor Atrium",
+          "Floor Gallery"
+        ],
+        "params": {
+          "tile_scale": 0.8,
+          "seam_width": 0.032,
+          "emission_power": 0.3,
+          "roughness_base": 0.38,
+          "clearcoat_amount": 0.42,
+          "tone_dark": [
+            0.032,
+            0.042,
+            0.058
+          ],
+          "tone_light": [
+            0.085,
+            0.1,
+            0.13
+          ],
+          "seam_color": [
+            0.12,
+            0.48,
+            0.78
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_tile_floor",
+        "entities": [
+          "Floor Chamber"
+        ],
+        "params": {
+          "tile_scale": 0.72,
+          "seam_width": 0.03,
+          "emission_power": 0.26,
+          "roughness_base": 0.4,
+          "clearcoat_amount": 0.38,
+          "tone_dark": [
+            0.03,
+            0.02,
+            0.034
+          ],
+          "tone_light": [
+            0.075,
+            0.05,
+            0.085
+          ],
+          "seam_color": [
+            0.55,
+            0.12,
+            0.32
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_tile_floor",
+        "entities": [
+          "Floor Warp"
+        ],
+        "params": {
+          "tile_scale": 0.72,
+          "seam_width": 0.03,
+          "emission_power": 0.22,
+          "roughness_base": 0.36,
+          "clearcoat_amount": 0.4,
+          "tone_dark": [
+            0.025,
+            0.025,
+            0.04
+          ],
+          "tone_light": [
+            0.065,
+            0.065,
+            0.095
+          ],
+          "seam_color": [
+            0.55,
+            0.58,
+            0.85
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_gallery_wall",
+        "entities": [
+          "Ceiling Warp",
+          "Wall Warp L",
+          "Wall Warp R",
+          "Wall Back",
+          "Wall Partition Warp L",
+          "Wall Partition Warp R",
+          "Wall Lintel Warp"
+        ],
+        "params": {
+          "panel_scale": 0.68,
+          "seam_width": 0.03,
+          "emission_power": 0.22,
+          "roughness_base": 0.72,
+          "clearcoat_amount": 0.08,
+          "tone_dark": [
+            0.032,
+            0.025,
+            0.05
+          ],
+          "tone_light": [
+            0.08,
+            0.065,
+            0.115
+          ],
+          "seam_color": [
+            0.62,
+            0.12,
+            0.48
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_gallery_wall",
+        "entities": [
+          "Ceiling Atrium",
+          "Ceiling Gallery",
+          "Ceiling Chamber",
+          "Wall Atrium L",
+          "Wall Atrium R",
+          "Wall Gallery L",
+          "Wall Gallery R",
+          "Wall Chamber L",
+          "Wall Chamber R",
+          "Wall Front",
+          "Wall Partition Atrium L",
+          "Wall Partition Atrium R",
+          "Wall Lintel Atrium",
+          "Wall Partition Chamber L",
+          "Wall Partition Chamber R",
+          "Wall Lintel Chamber"
+        ],
+        "params": {
+          "panel_scale": 0.55,
+          "seam_width": 0.032,
+          "emission_power": 0.15,
+          "roughness_base": 0.7,
+          "clearcoat_amount": 0.08,
+          "tone_dark": [
+            0.034,
+            0.04,
+            0.058
+          ],
+          "tone_light": [
+            0.095,
+            0.105,
+            0.14
+          ],
+          "seam_color": [
+            0.12,
+            0.42,
+            0.65
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_plinth_energy",
+        "entities": [
+          "Pedestal Holo",
+          "Pedestal Relic",
+          "Pedestal Core"
+        ],
+        "params": {
+          "flow_speed": 0.8,
+          "vein_scale": 2.7,
+          "vein_width": 0.036,
+          "emission_power": 0.62,
+          "gloss": 0.6,
+          "color_a": [
+            0.1,
+            0.56,
+            0.92
+          ],
+          "color_b": [
+            0.78,
+            0.16,
+            0.66
+          ],
+          "base_color": [
+            0.022,
+            0.026,
+            0.042
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_plinth_energy",
+        "entities": [
+          "Warp Arch L",
+          "Warp Arch R",
+          "Warp Arch Top",
+          "Warp Rib L 18.8",
+          "Warp Rib R 18.8",
+          "Warp Rib L 22.6",
+          "Warp Rib R 22.6",
+          "Warp Rib L 26.4",
+          "Warp Rib R 26.4",
+          "Warp Rib L 30.2",
+          "Warp Rib R 30.2",
+          "Warp Rib L 34.0",
+          "Warp Rib R 34.0",
+          "Warp Rib L 37.8",
+          "Warp Rib R 37.8",
+          "Warp Rib L 41.6",
+          "Warp Rib R 41.6"
+        ],
+        "params": {
+          "flow_speed": 1.5,
+          "vein_scale": 3.2,
+          "vein_width": 0.035,
+          "emission_power": 0.95,
+          "gloss": 0.66,
+          "color_a": [
+            0.55,
+            0.42,
+            0.95
+          ],
+          "color_b": [
+            0.9,
+            0.95,
+            1.0
+          ],
+          "base_color": [
+            0.025,
+            0.012,
+            0.03
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_emissive_pulse",
+        "entities": [
+          "Warp Door"
+        ],
+        "params": {
+          "color": [
+            0.96,
+            0.98,
+            1.0
+          ],
+          "strength": 1.0,
+          "pulse_speed": 1.2
+        }
+      },
+      {
+        "materialAsset": "ws_holo_glitch",
+        "entities": [
+          "Holo Scribe"
+        ],
+        "params": {
+          "glitch_amount": 0.04,
+          "slice_density": 8.0,
+          "glitch_rate": 7.0,
+          "scan_density": 9.0,
+          "scan_speed": 0.9,
+          "wobble": 0.012,
+          "emission_power": 0.78,
+          "flicker": 0.12,
+          "cutoff": 0.34,
+          "color_a": [
+            0.05,
+            0.72,
+            1.0
+          ],
+          "color_b": [
+            0.95,
+            0.14,
+            0.58
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_liquid_metal",
+        "entities": [
+          "Liquid Relic"
+        ],
+        "params": {
+          "flow_speed": 1.05,
+          "wave_scale": 3.6,
+          "displacement": 0.065,
+          "pulse": 0.025,
+          "roughness_amount": 0.12,
+          "metal_amount": 0.92,
+          "emission_power": 0.45,
+          "clearcoat_amount": 0.9,
+          "ripple_normal": 0.18,
+          "tint_a": [
+            0.16,
+            0.56,
+            0.95
+          ],
+          "tint_b": [
+            0.92,
+            0.3,
+            0.78
+          ],
+          "highlight": [
+            0.78,
+            0.86,
+            0.95
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_parasite_core",
+        "entities": [
+          "Parasite Relic"
+        ],
+        "params": {
+          "infection": 0.0,
+          "pulse": 0.0,
+          "displacement": 0.085,
+          "vein_scale": 3.4,
+          "vein_width": 0.06,
+          "emission_power": 1.65,
+          "gloss": 0.72,
+          "base_color": [
+            0.035,
+            0.012,
+            0.025
+          ],
+          "vein_color": [
+            0.85,
+            0.08,
+            0.22
+          ],
+          "hot_color": [
+            1.0,
+            0.32,
+            0.42
+          ]
+        }
+      },
+      {
+        "materialAsset": "ws_dissolve_scan",
+        "entities": [
+          "Dissolve Gate"
+        ],
+        "params": {
+          "auto_animate": 0.0,
+          "auto_speed": 0.0,
+          "phase": 0.0,
+          "dissolve_amount": 0.0,
+          "directionality": 0.35,
+          "noise_scale": 26.0,
+          "noise_power": 1.35,
+          "core_width": 0.006,
+          "halo_width": 0.15,
+          "displacement": 0.025,
+          "emission_power": 1.25,
+          "metallic_amount": 0.74,
+          "roughness_amount": 0.26,
+          "core_color": [
+            6.0,
+            8.0,
+            10.0
+          ],
+          "halo_color": [
+            0.22,
+            1.0,
+            2.8
+          ]
+        }
+      }
+    ]
+  },
+  "entities": [
+    {
+      "name": "Floor Atrium",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        -0.1,
+        8.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.0,
+        0.2,
+        8.0
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Floor Gallery",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        -0.1,
+        -1.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.0,
+        0.2,
+        10.0
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Floor Chamber",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        -0.1,
+        -11.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.0,
+        0.2,
+        10.0
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Floor Warp",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        -0.1,
+        -31.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.0,
+        0.2,
+        30.0
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Ceiling Atrium",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        3.28,
+        8.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.6,
+        0.16,
+        8.4
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Ceiling Gallery",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        3.48,
+        -1.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.6,
+        0.16,
+        10.4
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Ceiling Chamber",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        2.98,
+        -11.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.6,
+        0.16,
+        10.4
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Wall Atrium L",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -3.06,
+        1.7,
+        8.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.16,
+        3.8,
+        8.2
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Atrium R",
+      "asset": "assets/cube.gltf",
+      "position": [
+        3.06,
+        1.7,
+        8.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.16,
+        3.8,
+        8.2
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Gallery L",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -3.06,
+        1.8,
+        -1.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.16,
+        4.0,
+        10.2
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Gallery R",
+      "asset": "assets/cube.gltf",
+      "position": [
+        3.06,
+        1.8,
+        -1.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.16,
+        4.0,
+        10.2
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Chamber L",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -3.06,
+        1.55,
+        -11.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.16,
+        3.4,
+        10.2
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Chamber R",
+      "asset": "assets/cube.gltf",
+      "position": [
+        3.06,
+        1.55,
+        -11.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.16,
+        3.4,
+        10.2
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Front",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        1.8,
+        12.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.4,
+        4.0,
+        0.16
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Ceiling Warp",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        2.78,
+        -31.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.6,
+        0.16,
+        30.4
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Wall Warp L",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -3.06,
+        1.4,
+        -31.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.16,
+        3.0,
+        30.2
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Warp R",
+      "asset": "assets/cube.gltf",
+      "position": [
+        3.06,
+        1.4,
+        -31.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.16,
+        3.0,
+        30.2
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Back",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        1.45,
+        -46.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.4,
+        3.1,
+        0.16
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Partition Atrium L",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -2.025,
+        1.8,
+        4.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        2.25,
+        3.8,
+        0.3
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Partition Atrium R",
+      "asset": "assets/cube.gltf",
+      "position": [
+        2.025,
+        1.8,
+        4.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        2.25,
+        3.8,
+        0.3
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Lintel Atrium",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        2.975,
+        4.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.8,
+        1.45,
+        0.3
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Partition Chamber L",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -1.925,
+        1.75,
+        -6.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        2.45,
+        3.7,
+        0.3
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Partition Chamber R",
+      "asset": "assets/cube.gltf",
+      "position": [
+        1.925,
+        1.75,
+        -6.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        2.45,
+        3.7,
+        0.3
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Lintel Chamber",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        2.825,
+        -6.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.4,
+        1.55,
+        0.3
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Partition Warp L",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -1.9125,
+        1.75,
+        -16.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        2.475,
+        3.7,
+        0.3
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Partition Warp R",
+      "asset": "assets/cube.gltf",
+      "position": [
+        1.9125,
+        1.75,
+        -16.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        2.475,
+        3.7,
+        0.3
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Wall Lintel Warp",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        2.8,
+        -16.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.35,
+        1.6,
+        0.3
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Pedestal Holo",
+      "asset": "assets/cube.gltf",
+      "position": [
+        1.15,
+        0.42,
+        7.0557
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.75,
+        0.84,
+        0.75
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Pedestal Relic",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        0.5,
+        -2.1803
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.05,
+        1.0,
+        1.05
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Pedestal Core",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        0.58,
+        -12.1803
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.05,
+        1.16,
+        1.05
+      ],
+      "visible": true,
+      "castShadows": true,
+      "physics": {
+        "motion": "static",
+        "shape": "box",
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "restitution": 0.05,
+        "friction": 0.78
+      }
+    },
+    {
+      "name": "Holo Scribe",
+      "asset": "assets/models/helmet.glb",
+      "position": [
+        1.15,
+        1.24,
+        7.055728090000842
+      ],
+      "rotationDeg": [
+        4.0,
+        -28.0,
+        0.0
+      ],
+      "scale": [
+        0.44,
+        0.44,
+        0.44
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Liquid Relic",
+      "asset": "assets/models/helmet.glb",
+      "position": [
+        0.0,
+        1.52,
+        -2.180339887498948
+      ],
+      "rotationDeg": [
+        0.0,
+        -16.0,
+        0.0
+      ],
+      "scale": [
+        0.72,
+        0.72,
+        0.72
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Parasite Relic",
+      "asset": "assets/models/helmet.glb",
+      "position": [
+        0.0,
+        1.72,
+        -12.180339887498949
+      ],
+      "rotationDeg": [
+        0.0,
+        12.0,
+        0.0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Warp Arch L",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -1.12,
+        1.4,
+        -45.45
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.18,
+        2.55,
+        0.24
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Warp Arch R",
+      "asset": "assets/cube.gltf",
+      "position": [
+        1.12,
+        1.4,
+        -45.45
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.18,
+        2.55,
+        0.24
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Warp Arch Top",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        2.65,
+        -45.45
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        2.42,
+        0.18,
+        0.24
+      ],
+      "visible": true,
+      "castShadows": true
+    },
+    {
+      "name": "Warp Rib L 18.8",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -2.95,
+        1.4,
+        -18.8
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib R 18.8",
+      "asset": "assets/cube.gltf",
+      "position": [
+        2.95,
+        1.4,
+        -18.8
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib L 22.6",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -2.95,
+        1.4,
+        -22.6
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib R 22.6",
+      "asset": "assets/cube.gltf",
+      "position": [
+        2.95,
+        1.4,
+        -22.6
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib L 26.4",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -2.95,
+        1.4,
+        -26.4
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib R 26.4",
+      "asset": "assets/cube.gltf",
+      "position": [
+        2.95,
+        1.4,
+        -26.4
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib L 30.2",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -2.95,
+        1.4,
+        -30.2
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib R 30.2",
+      "asset": "assets/cube.gltf",
+      "position": [
+        2.95,
+        1.4,
+        -30.2
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib L 34.0",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -2.95,
+        1.4,
+        -34.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib R 34.0",
+      "asset": "assets/cube.gltf",
+      "position": [
+        2.95,
+        1.4,
+        -34.0
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib L 37.8",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -2.95,
+        1.4,
+        -37.8
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib R 37.8",
+      "asset": "assets/cube.gltf",
+      "position": [
+        2.95,
+        1.4,
+        -37.8
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib L 41.6",
+      "asset": "assets/cube.gltf",
+      "position": [
+        -2.95,
+        1.4,
+        -41.6
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Rib R 41.6",
+      "asset": "assets/cube.gltf",
+      "position": [
+        2.95,
+        1.4,
+        -41.6
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        2.55,
+        0.18
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Warp Door",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        1.35,
+        -45.480000000000004
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.8,
+        2.5,
+        0.06
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Dissolve Gate",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        1.075,
+        -6.06
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.4,
+        2.15,
+        0.12
+      ],
+      "visible": true,
+      "castShadows": false
+    },
+    {
+      "name": "Player",
+      "asset": "assets/cube.gltf",
+      "position": [
+        0.0,
+        0.95,
+        11.2
+      ],
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "visible": false,
+      "castShadows": false,
+      "physics": {
+        "motion": "dynamic",
+        "shape": "capsule",
+        "radius": 0.32,
+        "halfHeight": 0.45,
+        "mass": 70.0,
+        "restitution": 0.0,
+        "friction": 0.0,
+        "lockRotation": [
+          true,
+          true,
+          true
+        ]
+      },
+      "scripts": [
+        "WalkingSimPlayer"
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "name": "Atrium Key",
+      "position": [
+        1.9,
+        1.9,
+        5.0
+      ],
+      "color": [
+        1.0,
+        0.86,
+        0.74
+      ],
+      "intensity": 12.0,
+      "radius": 11.0
+    },
+    {
+      "name": "Gallery Key",
+      "position": [
+        -1.7,
+        1.9,
+        -4.2
+      ],
+      "color": [
+        0.78,
+        0.68,
+        1.0
+      ],
+      "intensity": 14.0,
+      "radius": 13.0
+    },
+    {
+      "name": "Chamber Entry",
+      "position": [
+        -1.6,
+        1.9,
+        -8.0
+      ],
+      "color": [
+        0.62,
+        0.3,
+        0.46
+      ],
+      "intensity": 10.0,
+      "radius": 12.0
+    },
+    {
+      "name": "Parasite Light",
+      "position": [
+        1.4,
+        1.9,
+        -14.180339887498949
+      ],
+      "color": [
+        0.75,
+        0.28,
+        0.42
+      ],
+      "intensity": 6.0,
+      "radius": 9.5
+    },
+    {
+      "name": "Warp Entry",
+      "position": [
+        1.6,
+        1.9,
+        -18.0
+      ],
+      "color": [
+        0.62,
+        0.5,
+        0.95
+      ],
+      "intensity": 12.0,
+      "radius": 12.0
+    },
+    {
+      "name": "Warp Mid",
+      "position": [
+        -1.6,
+        2.0,
+        -33.0
+      ],
+      "color": [
+        0.82,
+        0.84,
+        1.0
+      ],
+      "intensity": 12.0,
+      "radius": 14.0
+    },
+    {
+      "name": "Warp Door Light",
+      "position": [
+        0.0,
+        1.45,
+        -44.25
+      ],
+      "color": [
+        0.86,
+        0.9,
+        1.0
+      ],
+      "intensity": 5.0,
+      "radius": 10.0
+    }
+  ]
+}

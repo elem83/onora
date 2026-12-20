@@ -1,0 +1,18 @@
+{
+  "name": "ue_graph_test",
+  "graph": {
+    "version": 2,
+    "nodes": [
+      { "guid": 2, "type": "Constant3Vector", "name": "Base", "x": 80.0, "y": 80.0, "values": [0.55, 0.42, 0.30] },
+      { "guid": 3, "type": "VectorParameter", "name": "Tint", "x": 80.0, "y": 220.0, "parameter": "tint", "values": [1.0, 0.9, 0.8] },
+      { "guid": 4, "type": "Multiply", "name": "Multiply", "x": 340.0, "y": 140.0 },
+      { "guid": 5, "type": "ScalarParameter", "name": "Roughness", "x": 80.0, "y": 380.0, "parameter": "roughness", "values": [0.65] }
+    ],
+    "edges": [
+      { "from_guid": 2, "from_pin": "RGB", "to_guid": 4, "to_pin": "A" },
+      { "from_guid": 3, "from_pin": "RGB", "to_guid": 4, "to_pin": "B" },
+      { "from_guid": 4, "from_pin": "Out", "to_guid": 0, "to_pin": "BaseColor" },
+      { "from_guid": 5, "from_pin": "Value", "to_guid": 0, "to_pin": "Roughness" }
+    ]
+  }
+}

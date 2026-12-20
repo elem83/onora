@@ -19,6 +19,119 @@ ScriptContext::ScriptContext(Runtime& runtime, World& world, CommandBuffer& comm
       camera_(camera),
       self_(self) {}
 
+auto ScriptContext::postShader(const std::string_view nameOrPath) -> blutmond::ShaderEffect* {
+    return runtime_.postShaderEffect(nameOrPath);
+}
+
+auto ScriptContext::entityShader(const Entity e) -> blutmond::ShaderEffect* {
+    return runtime_.entityShaderEffect(e);
+}
+
+auto ScriptContext::materialShader(const std::string_view materialName) -> blutmond::ShaderEffect* {
+    return runtime_.materialShaderEffect(materialName);
+}
+
+auto ScriptContext::materialAsset(const std::string_view assetName) -> blutmond::ShaderEffect* {
+    return runtime_.materialAsset(assetName);
+}
+
+auto ScriptContext::setPostParam(const std::string_view target, const std::string_view param, const float* values,
+                                 const size_t count) -> bool {
+    blutmond::ShaderEffect* effect = runtime_.postShaderEffect(target);
+    return effect != nullptr && effect->setParam(param, values, count);
+}
+
+auto ScriptContext::setPostParam(const std::string_view target, const std::string_view param, const float value)
+    -> bool {
+    return setPostParam(target, param, &value, 1);
+}
+
+auto ScriptContext::setPostParam(const std::string_view target, const std::string_view param,
+                                 const glm::vec2& value) -> bool {
+    return setPostParam(target, param, &value.x, 2);
+}
+
+auto ScriptContext::setPostParam(const std::string_view target, const std::string_view param,
+                                 const glm::vec3& value) -> bool {
+    return setPostParam(target, param, &value.x, 3);
+}
+
+auto ScriptContext::setPostParam(const std::string_view target, const std::string_view param,
+                                 const glm::vec4& value) -> bool {
+    return setPostParam(target, param, &value.x, 4);
+}
+
+auto ScriptContext::setEntityShaderParam(const Entity e, const std::string_view param, const float* values,
+                                         const size_t count) -> bool {
+    blutmond::ShaderEffect* effect = runtime_.entityShaderEffect(e);
+    return effect != nullptr && effect->setParam(param, values, count);
+}
+
+auto ScriptContext::setEntityShaderParam(const Entity e, const std::string_view param, const float value) -> bool {
+    return setEntityShaderParam(e, param, &value, 1);
+}
+
+auto ScriptContext::setEntityShaderParam(const Entity e, const std::string_view param, const glm::vec2& value)
+    -> bool {
+    return setEntityShaderParam(e, param, &value.x, 2);
+}
+
+auto ScriptContext::setEntityShaderParam(const Entity e, const std::string_view param, const glm::vec3& value)
+    -> bool {
+    return setEntityShaderParam(e, param, &value.x, 3);
+}
+
+auto ScriptContext::setEntityShaderParam(const Entity e, const std::string_view param, const glm::vec4& value)
+    -> bool {
+    return setEntityShaderParam(e, param, &value.x, 4);
+}
+
+auto ScriptContext::setMaterialShaderParam(const std::string_view materialName, const std::string_view param,
+                                           const float* values, const size_t count) -> bool {
+    blutmond::ShaderEffect* effect = runtime_.materialShaderEffect(materialName);
+    return effect != nullptr && effect->setParam(param, values, count);
+}
+
+auto ScriptContext::setMaterialShaderParam(const std::string_view materialName, const std::string_view param,
+                                           const float value) -> bool {
+    return setMaterialShaderParam(materialName, param, &value, 1);
+}
+
+auto ScriptContext::setMaterialShaderParam(const std::string_view materialName, const std::string_view param,
+                                           const glm::vec3& value) -> bool {
+    return setMaterialShaderParam(materialName, param, &value.x, 3);
+}
+auto ScriptContext::setMaterialAssetParam(const std::string_view assetName, const std::string_view param,
+                                          const float* values, const size_t count) -> bool {
+    bool any = false;
+    for (blutmond::ShaderEffect* effect : runtime_.materialAssetEffects(assetName)) {
+        if (effect != nullptr && effect->setParam(param, values, count)) {
+            any = true;
+        }
+    }
+    return any;
+}
+
+auto ScriptContext::setMaterialAssetParam(const std::string_view assetName, const std::string_view param,
+                                          const float value) -> bool {
+    return setMaterialAssetParam(assetName, param, &value, 1);
+}
+
+auto ScriptContext::setMaterialAssetParam(const std::string_view assetName, const std::string_view param,
+                                          const glm::vec2& value) -> bool {
+    return setMaterialAssetParam(assetName, param, &value.x, 2);
+}
+
+auto ScriptContext::setMaterialAssetParam(const std::string_view assetName, const std::string_view param,
+                                          const glm::vec3& value) -> bool {
+    return setMaterialAssetParam(assetName, param, &value.x, 3);
+}
+
+auto ScriptContext::setMaterialAssetParam(const std::string_view assetName, const std::string_view param,
+                                          const glm::vec4& value) -> bool {
+    return setMaterialAssetParam(assetName, param, &value.x, 4);
+}
+
 void ScriptContext::setCursorLocked(const bool locked) {
     input_.setCursorLocked(locked);
 }

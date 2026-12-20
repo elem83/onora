@@ -1,0 +1,230 @@
+{
+  "name": "ws_dissolve_scan",
+  "graph": {
+    "version": 2,
+    "props": {
+      "blendMode": "opaque",
+      "shadingModel": "default_lit",
+      "twoSided": false
+    },
+    "nodes": [
+      {
+        "guid": 1,
+        "type": "ScalarParameter",
+        "name": "auto_animate",
+        "parameter": "auto_animate",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 40.0,
+        "values": [
+          1.0
+        ]
+      },
+      {
+        "guid": 2,
+        "type": "ScalarParameter",
+        "name": "auto_speed",
+        "parameter": "auto_speed",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 130.0,
+        "values": [
+          0.18
+        ]
+      },
+      {
+        "guid": 3,
+        "type": "ScalarParameter",
+        "name": "phase",
+        "parameter": "phase",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 220.0,
+        "values": [
+          0.15
+        ]
+      },
+      {
+        "guid": 4,
+        "type": "ScalarParameter",
+        "name": "dissolve_amount",
+        "parameter": "dissolve_amount",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 310.0,
+        "values": [
+          0.0
+        ]
+      },
+      {
+        "guid": 5,
+        "type": "ScalarParameter",
+        "name": "directionality",
+        "parameter": "directionality",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 400.0,
+        "values": [
+          0.62
+        ]
+      },
+      {
+        "guid": 6,
+        "type": "ScalarParameter",
+        "name": "noise_scale",
+        "parameter": "noise_scale",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 490.0,
+        "values": [
+          30.0
+        ]
+      },
+      {
+        "guid": 7,
+        "type": "ScalarParameter",
+        "name": "noise_power",
+        "parameter": "noise_power",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 580.0,
+        "values": [
+          1.4
+        ]
+      },
+      {
+        "guid": 8,
+        "type": "ScalarParameter",
+        "name": "core_width",
+        "parameter": "core_width",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 670.0,
+        "values": [
+          0.006
+        ]
+      },
+      {
+        "guid": 9,
+        "type": "ScalarParameter",
+        "name": "halo_width",
+        "parameter": "halo_width",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 760.0,
+        "values": [
+          0.22
+        ]
+      },
+      {
+        "guid": 10,
+        "type": "ScalarParameter",
+        "name": "displacement",
+        "parameter": "displacement",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 850.0,
+        "values": [
+          0.055
+        ]
+      },
+      {
+        "guid": 11,
+        "type": "ScalarParameter",
+        "name": "emission_power",
+        "parameter": "emission_power",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 940.0,
+        "values": [
+          3.0
+        ]
+      },
+      {
+        "guid": 12,
+        "type": "ScalarParameter",
+        "name": "metallic_amount",
+        "parameter": "metallic_amount",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 1030.0,
+        "values": [
+          0.82
+        ]
+      },
+      {
+        "guid": 13,
+        "type": "ScalarParameter",
+        "name": "roughness_amount",
+        "parameter": "roughness_amount",
+        "group": "Parameters",
+        "x": 40.0,
+        "y": 1120.0,
+        "values": [
+          0.24
+        ]
+      },
+      {
+        "guid": 14,
+        "type": "Vector3Parameter",
+        "name": "core_color",
+        "parameter": "core_color",
+        "group": "Colors",
+        "x": 40.0,
+        "y": 1210.0,
+        "values": [
+          8.0,
+          10.0,
+          12.0
+        ]
+      },
+      {
+        "guid": 15,
+        "type": "Vector3Parameter",
+        "name": "halo_color",
+        "parameter": "halo_color",
+        "group": "Colors",
+        "x": 40.0,
+        "y": 1330.0,
+        "values": [
+          0.15,
+          1.1,
+          3.5
+        ]
+      },
+      {
+        "guid": 16,
+        "type": "HelperCode",
+        "name": "Helpers",
+        "x": 340.0,
+        "y": 60.0,
+        "code": "float hash31(float3 p) {\n    p = frac(p * 0.3183099 + float3(0.71, 0.113, 0.419));\n    p *= 17.0;\n    return frac(p.x * p.y * p.z * (p.x + p.y + p.z));\n}\n\nfloat vnoise(float3 p) {\n    float3 i = floor(p);\n    float3 f = frac(p);\n    f = f * f * (3.0 - 2.0 * f);\n    return mix(\n        mix(mix(hash31(i + float3(0.0, 0.0, 0.0)), hash31(i + float3(1.0, 0.0, 0.0)), f.x),\n            mix(hash31(i + float3(0.0, 1.0, 0.0)), hash31(i + float3(1.0, 1.0, 0.0)), f.x), f.y),\n        mix(mix(hash31(i + float3(0.0, 0.0, 1.0)), hash31(i + float3(1.0, 0.0, 1.0)), f.x),\n            mix(hash31(i + float3(0.0, 1.0, 1.0)), hash31(i + float3(1.0, 1.0, 1.0)), f.x), f.y),\n        f.z);\n}\n\nfloat fbm(float3 p) {\n    float n = 0.0;\n    float amp = 0.5;\n    for (int i = 0; i < 4; i++) {\n        n += vnoise(p) * amp;\n        p *= 2.07;\n        amp *= 0.5;\n    }\n    return n;\n}\n\nfloat sweep_amount() {\n    float t = frac(TIME * auto_speed + phase);\n    float pingpong = 1.0 - abs(t * 2.0 - 1.0);\n    pingpong = pingpong * pingpong * (3.0 - 2.0 * pingpong);\n    return mix(dissolve_amount, pingpong, saturate(auto_animate));\n}\n\nfloat sweep_mask(float3 p) {\n    float n = fbm(p * noise_scale * 0.08);\n    n = pow(clamp(n, 0.0, 1.0), noise_power);\n    float directional = clamp(p.y * 0.35 + 0.5, 0.0, 1.0);\n    return mix(n, directional * 0.55 + n * 0.45, directionality);\n}"
+      },
+      {
+        "guid": 17,
+        "type": "CustomVertex",
+        "name": "Vertex",
+        "x": 340.0,
+        "y": 200.0,
+        "code": "    float d = sweep_amount();\n    float mask = sweep_mask(v.world_pos);\n    float dist = mask - d;\n    if (dist > 0.0 && dist < halo_width) {\n        float t = 1.0 - dist / halo_width;\n        t = t * t * t;\n        float detail = smoothstep(-0.95, -0.7, v.world_pos.y);\n        float3 n = length(v.normal) > 1e-5 ? normalize(v.normal) : float3(0.0, 1.0, 0.0);\n        v.world_pos += n * t * displacement * detail;\n    }\n"
+      },
+      {
+        "guid": 18,
+        "type": "CustomAlpha",
+        "name": "Alpha",
+        "x": 340.0,
+        "y": 340.0,
+        "code": "    float d = sweep_amount();\n    float mask = sweep_mask(f.world_pos);\n    float detail = smoothstep(-0.99, -0.72, f.world_pos.y);\n    a.alpha = (detail < 0.01 || mask >= d) ? 1.0 : 0.0;\n"
+      },
+      {
+        "guid": 19,
+        "type": "CustomSurface",
+        "name": "Surface",
+        "x": 340.0,
+        "y": 480.0,
+        "code": "    float d = sweep_amount();\n    float mask = sweep_mask(f.world_pos);\n    float dist = mask - d;\n    float3 n = length(f.normal) > 1e-5 ? normalize(f.normal) : float3(0.0, 1.0, 0.0);\n    float3 v = length(f.view_dir) > 1e-5 ? normalize(f.view_dir) : float3(0.0, 0.0, 1.0);\n    float detail = smoothstep(-0.97, -0.72, f.world_pos.y);\n    float active = smoothstep(-0.04, halo_width * 0.35, dist);\n    active = mix(1.0, active, detail);\n    float core = 1.0 - smoothstep(0.0, core_width, abs(dist));\n    core = pow(core, 0.25);\n    float halo = 1.0 - smoothstep(0.0, halo_width, abs(dist));\n    halo = pow(halo, 3.0);\n    float fres = pow(1.0 - saturate(dot(n, v)), 3.0);\n    float flicker = 0.88 + 0.12 * sin(TIME * 53.0 + f.world_pos.y * 8.0);\n    float3 dark = s.albedo * 0.18 + float3(0.008, 0.012, 0.02);\n    s.albedo = mix(dark, s.albedo * 0.72, active);\n    float activeRough = mix(0.62, mix(roughness_amount, s.roughness * 0.72, 0.35), active);\n    float activeMetal = mix(0.3, saturate(s.metalness * 0.85 + fres * 0.12), active);\n    s.roughness = mix(s.roughness, activeRough, detail);\n    s.metalness = mix(s.metalness, activeMetal, detail);\n    float3 emission = halo_color * halo * halo * emission_power;\n    emission += core_color * core * emission_power * 0.5;\n    emission += halo_color * fres * halo * emission_power * 0.9;\n    emission *= flicker * mix(0.008, 1.0, detail);\n    s.roughness = mix(s.roughness, s.roughness, active);\n    s.emission += emission;\n"
+      }
+    ],
+    "edges": []
+  }
+}
