@@ -1,4 +1,5 @@
 #include "editor/material_editor.hpp"
+#include "editor/editor_theme.hpp"
 #include "editor/gpu_preview.hpp"
 
 #include <algorithm>
@@ -123,7 +124,7 @@ void drawPinSocket(const ImVec4 color, const bool connected) {
     if (connected) {
         dl->AddCircleFilled(center, r, col, 12);
     } else {
-        dl->AddCircleFilled(center, r, IM_COL32(22, 22, 26, 255), 12);
+        dl->AddCircleFilled(center, r, IM_COL32(12, 12, 13, 255), 12);
         dl->AddCircle(center, r, col, 12, 1.7F);
     }
     ImGui::Dummy(ImVec2{r * 2.0F + 3.0F, ImGui::GetTextLineHeight()});
@@ -990,6 +991,32 @@ MaterialEditorWindow::MaterialEditorWindow()
     ed::Config cfg;
     cfg.SettingsFile = nullptr;
     context_ = ed::CreateEditor(&cfg);
+    ed::SetCurrentEditor(context_);
+    ed::Style& style = ed::GetStyle();
+    style.NodeRounding = 4.0F;
+    style.GroupRounding = 4.0F;
+    style.NodeBorderWidth = 1.0F;
+    style.HoveredNodeBorderWidth = 1.5F;
+    style.SelectedNodeBorderWidth = 1.5F;
+    style.Colors[ed::StyleColor_Bg] = ImColor(palette::kBgVoid);
+    style.Colors[ed::StyleColor_Grid] = ImColor(255, 255, 255, 16);
+    style.Colors[ed::StyleColor_NodeBg] = ImColor(palette::kBgPanel);
+    style.Colors[ed::StyleColor_NodeBorder] = ImColor(255, 255, 255, 40);
+    style.Colors[ed::StyleColor_HovNodeBorder] = ImColor(50, 176, 255, 255);
+    style.Colors[ed::StyleColor_SelNodeBorder] = ImColor(120, 190, 255, 255);
+    style.Colors[ed::StyleColor_NodeSelRect] = ImColor(5, 130, 255, 64);
+    style.Colors[ed::StyleColor_NodeSelRectBorder] = ImColor(5, 130, 255, 128);
+    style.Colors[ed::StyleColor_HovLinkBorder] = ImColor(50, 176, 255, 255);
+    style.Colors[ed::StyleColor_SelLinkBorder] = ImColor(120, 190, 255, 255);
+    style.Colors[ed::StyleColor_HighlightLinkBorder] = ImColor(90, 170, 255, 255);
+    style.Colors[ed::StyleColor_LinkSelRect] = ImColor(5, 130, 255, 64);
+    style.Colors[ed::StyleColor_LinkSelRectBorder] = ImColor(5, 130, 255, 128);
+    style.Colors[ed::StyleColor_PinRect] = ImColor(60, 180, 255, 100);
+    style.Colors[ed::StyleColor_PinRectBorder] = ImColor(60, 180, 255, 128);
+    style.Colors[ed::StyleColor_Flow] = ImColor(120, 180, 255, 255);
+    style.Colors[ed::StyleColor_FlowMarker] = ImColor(120, 180, 255, 255);
+    style.Colors[ed::StyleColor_GroupBg] = ImColor(0, 0, 0, 160);
+    style.Colors[ed::StyleColor_GroupBorder] = ImColor(255, 255, 255, 32);
 }
 
 MaterialEditorWindow::~MaterialEditorWindow() {
@@ -1539,11 +1566,11 @@ void MaterialEditorWindow::drawToolbar(Runtime& runtime) {
     }
 
     ImGui::SameLine();
-    if (ImGui::Button("Save") && loaded_) {
+    if (actionButton("Save") && loaded_) {
         saveCurrent(runtime);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Apply") && loaded_) {
+    if (actionButton("Apply") && loaded_) {
         if (activeIsInstance_) {
             runtime.applyShaders();
             lastStatus_ = "Instance applied";
@@ -1567,11 +1594,11 @@ void MaterialEditorWindow::drawToolbar(Runtime& runtime) {
     }
     if (!activeIsInstance_ && loaded_) {
         ImGui::SameLine();
-        if (ImGui::Button("Frame")) {
+        if (actionButton("Frame")) {
             pendingFit_ = true;
         }
         ImGui::SameLine();
-        if (ImGui::Button("Shader Code")) {
+        if (actionButton("Shader Code")) {
             compileCurrent(runtime, false);
             showShaderCode_ = true;
         }
@@ -1588,8 +1615,8 @@ void MaterialEditorWindow::drawToolbar(Runtime& runtime) {
     }
     if (!lastStatus_.empty()) {
         ImGui::SameLine();
-        ImGui::TextColored(lastCompileOk_ ? ImVec4{0.45F, 0.85F, 0.45F, 1.0F}
-                                          : ImVec4{0.95F, 0.45F, 0.42F, 1.0F},
+        ImGui::TextColored(lastCompileOk_ ? ImColor(palette::kPlayGreen).Value
+                                          : ImColor(palette::kStopRed).Value,
                            "%s",
                            lastStatus_.c_str());
     }
@@ -1652,16 +1679,16 @@ void MaterialEditorWindow::drawPreviewPane(Runtime& runtime, const float width, 
     }
     if (previewNodeGuid_ != 0) {
         ImGui::SetCursorPos(ImVec2{8.0F, 8.0F});
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.68F, 0.42F, 0.12F, 0.92F});
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.18F, 0.34F, 0.54F, 0.92F});
         std::string label = "PREVIEWING #" + std::to_string(previewNodeGuid_) + " [Stop]";
-        if (ImGui::SmallButton(label.c_str())) {
+        if (actionButton(label.c_str())) {
             previewNodeGuid_ = 0;
             previewDirty_ = true;
         }
         ImGui::PopStyleColor();
     } else if (!lastErrors_.empty()) {
         ImGui::SetCursorPos(ImVec2{8.0F, 8.0F});
-        ImGui::TextColored(ImVec4{0.98F, 0.32F, 0.30F, 1.0F}, "%zu compile error(s)", lastErrors_.size());
+        ImGui::TextColored(ImColor(palette::kStopRed).Value, "%zu compile error(s)", lastErrors_.size());
     }
     ImGui::EndChild();
 }
@@ -1842,7 +1869,7 @@ void MaterialEditorWindow::drawShaderCodeModal() {
     }
     ImGui::SetNextWindowSize(ImVec2{760.0F, 520.0F}, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Generated Slang Shader", &showShaderCode_)) {
-        if (ImGui::Button("Copy to Clipboard")) {
+        if (actionButton("Copy to Clipboard")) {
             ImGui::SetClipboardText(lastGeneratedSource_.c_str());
         }
         ImGui::SameLine();
@@ -1907,7 +1934,7 @@ void MaterialEditorWindow::drawCanvas(Runtime& runtime) {
         if (nodeErr) {
             ed::PushStyleColor(ed::StyleColor_NodeBorder, ImVec4{0.95F, 0.25F, 0.25F, 1.0F});
         } else if (isPreviewing) {
-            ed::PushStyleColor(ed::StyleColor_NodeBorder, ImVec4{0.96F, 0.65F, 0.16F, 1.0F});
+            ed::PushStyleColor(ed::StyleColor_NodeBorder, ImVec4{0.35F, 0.70F, 1.0F, 1.0F});
         }
         ImGui::PushID(static_cast<int>(node.guid));
         ed::BeginNode(makeNodeId(node.guid));
@@ -1916,7 +1943,7 @@ void MaterialEditorWindow::drawCanvas(Runtime& runtime) {
             ImGui::TextColored(exprHeaderColor(desc->color), "%s", title.c_str());
             if (isPreviewing) {
                 ImGui::SameLine();
-                ImGui::TextColored(ImVec4{0.96F, 0.65F, 0.16F, 1.0F}, "[P]");
+                ImGui::TextColored(ImVec4{0.35F, 0.70F, 1.0F, 1.0F}, "[P]");
             }
 
             if (node.values.size() == 1 && (node.typeId == "Constant" || node.typeId == "ScalarParameter")) {
@@ -2223,7 +2250,7 @@ void MaterialEditorWindow::drawMainDetails() {
                                        [&pin](const materials::MainPinConstant& c) { return c.pin == pin.name; });
         ImGui::PushID(pin.name);
         if (it == graph_.mainConstants.end()) {
-            if (ImGui::SmallButton("+")) {
+            if (actionButton("+", 24.0F)) {
                 graph_.mainConstants.push_back(materials::MainPinConstant{
                     .pin = pin.name,
                     .values = mainPinDefaultValues(pin.name),
@@ -2242,7 +2269,7 @@ void MaterialEditorWindow::drawMainDetails() {
                 changed = ImGui::DragFloat(pin.name, it->values.data(), 0.01F, 0.0F, 1.0F);
             }
             ImGui::SameLine();
-            if (ImGui::SmallButton("x")) {
+            if (actionButton("x", 24.0F, true)) {
                 graph_.mainConstants.erase(it);
                 changed = true;
             }
@@ -2261,15 +2288,13 @@ void MaterialEditorWindow::drawNodeDetails(materials::GraphNode& node) {
     ImGui::TextDisabled("GUID: %llu  Type: %s", static_cast<unsigned long long>(node.guid), node.typeId.c_str());
 
     const bool isPreviewing = previewNodeGuid_ == node.guid;
-    if (ImGui::SmallButton(isPreviewing ? "Stop Previewing" : "Preview Node")) {
+    if (fullWidthButton(isPreviewing ? "Stop Previewing" : "Preview Node")) {
         previewNodeGuid_ = isPreviewing ? 0 : node.guid;
         previewDirty_ = true;
     }
-    if (node.typeId == "Constant" || node.typeId == "Constant3Vector" || node.typeId == "TextureSample") {
-        ImGui::SameLine();
-        if (ImGui::SmallButton("To Parameter")) {
-            convertNodeToParameter(node.guid);
-        }
+    if ((node.typeId == "Constant" || node.typeId == "Constant3Vector" || node.typeId == "TextureSample") &&
+        fullWidthButton("To Parameter")) {
+        convertNodeToParameter(node.guid);
     }
 
     if (hasErrorForNode(node.guid)) {
@@ -2378,7 +2403,7 @@ void MaterialEditorWindow::drawNodeDetails(materials::GraphNode& node) {
             dirty_ = true;
             needsCompile_ = realtime_;
         }
-        if (ImGui::SmallButton("Apply Code")) {
+        if (fullWidthButton("Apply Code")) {
             needsCompile_ = true;
             previewDirty_ = true;
         }
@@ -2393,7 +2418,7 @@ void MaterialEditorWindow::drawInstanceDetails(Runtime& runtime) {
     }
     ImGui::SeparatorText("Material Instance");
     ImGui::TextDisabled("Parent: %s", instance->parent.c_str());
-    if (ImGui::SmallButton("Open Parent Material")) {
+    if (fullWidthButton("Open Parent Material")) {
         loadAsset(runtime, instance->parent);
         return;
     }
@@ -2536,7 +2561,7 @@ void MaterialEditorWindow::drawInstanceDetails(Runtime& runtime) {
                 ImGui::EndDisabled();
                 if (param != nullptr) {
                     ImGui::SameLine();
-                    if (ImGui::SmallButton("R")) {
+                    if (actionButton("R", 24.0F, true)) {
                         std::erase_if(instance->params, [&](const SceneShaderParam& p) {
                             return p.name == node->parameter;
                         });

@@ -1079,7 +1079,7 @@ auto Application::runEditor() -> int {
                 .view = targetView,
                 .layout = gfx::ImageState::ColorAttachment,
                 .loadOp = gfx::LoadOp::Clear,
-                .clear = gfx::ClearValue::fromFloat({0.043F, 0.043F, 0.051F, 1.0F})}},
+                .clear = gfx::ClearValue::fromFloat({0.024F, 0.024F, 0.027F, 1.0F})}},
             .colorAttachmentCount = 1,
         };
         frame.encoder->beginRendering(renderingInfo);
@@ -1229,7 +1229,7 @@ auto Application::runEditor() -> int {
                 .view = targetView,
                 .layout = gfx::ImageState::ColorAttachment,
                 .loadOp = gfx::LoadOp::Clear,
-                .clear = gfx::ClearValue::fromFloat({0.043F, 0.043F, 0.051F, 1.0F})}},
+                .clear = gfx::ClearValue::fromFloat({0.024F, 0.024F, 0.027F, 1.0F})}},
             .colorAttachmentCount = 1,
         };
         frame.encoder->beginRendering(renderingInfo);
