@@ -4,6 +4,7 @@ use gpui::{
 };
 use onora_core::doctor::{self, DoctorReport};
 use onora_core::ipc;
+use onora_core::library::{self, LibraryAsset, LibraryFilter, LibraryImportOptions};
 use onora_core::project::{self, ProjectSummary};
 use onora_core::settings::UserSettings;
 use onora_core::toolchain::{self, DiscoveredBinary};
@@ -22,6 +23,7 @@ mod ui;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Projects,
+    Library,
     Fab,
     Engine,
     Settings,
@@ -37,6 +39,10 @@ enum FabSubTab {
 enum ActiveField {
     None,
     NewProjectName,
+    LibraryPath,
+    LibraryQuery,
+    LibraryCollection,
+    LibraryTags,
     FabQuery,
     FabCode,
     SettingValue,
@@ -69,6 +75,13 @@ struct LauncherApp {
     fab_account: Option<FabAccount>,
     fab_library: Vec<FabLibraryItem>,
     fab_catalog: Vec<FabCatalogItem>,
+    library_assets: Vec<LibraryAsset>,
+    library_roots: Vec<PathBuf>,
+    library_query: String,
+    library_type: String,
+    library_path_draft: String,
+    library_collection: String,
+    library_tags: String,
     tools: Vec<DiscoveredBinary>,
     doctor_report: Option<DoctorReport>,
     selected_setting_key: String,
@@ -105,6 +118,13 @@ impl LauncherApp {
             fab_account: None,
             fab_library: Vec::new(),
             fab_catalog: Vec::new(),
+            library_assets: Vec::new(),
+            library_roots: Vec::new(),
+            library_query: String::new(),
+            library_type: String::new(),
+            library_path_draft: String::new(),
+            library_collection: String::new(),
+            library_tags: String::new(),
             tools,
             doctor_report: None,
             selected_setting_key: "blender_binary".to_string(),
@@ -116,6 +136,7 @@ impl LauncherApp {
             rx,
         };
         app.sync_setting_draft();
+        app.refresh_library();
         if onora_fab::has_session(&app.paths) {
             app.refresh_fab_account();
         }
@@ -168,9 +189,23 @@ impl LauncherApp {
         }
     }
 
+    fn remove_project(&mut self, path: &str) {
+        match project::remove_project(&self.paths, path) {
+            Ok(entry) => {
+                self.refresh_projects();
+                self.set_status(
+                    format!("Removed '{}' from the project list (files kept)", entry.name),
+                    false,
+                );
+            }
+            Err(e) => self.set_status(format!("Remove failed: {}", e.message), true),
+        }
+    }
+
     fn refresh_current_tab(&mut self) {
         match self.active_tab {
             Tab::Projects => self.refresh_projects(),
+            Tab::Library => self.refresh_library(),
             Tab::Fab => {
                 if self.fab_account.is_none() {
                     self.refresh_fab_account();
@@ -188,6 +223,95 @@ impl LauncherApp {
                 self.sync_setting_draft();
                 self.set_status("Reloaded setting value.", false);
             }
+        }
+    }
+
+    fn refresh_library(&mut self) {
+        let settings = UserSettings::load(&self.paths).unwrap_or_default();
+        self.settings = settings.clone();
+        self.library_roots = library::effective_library_roots(&self.paths, &settings);
+        let filter = LibraryFilter {
+            query: if self.library_query.trim().is_empty() {
+                None
+            } else {
+                Some(self.library_query.clone())
+            },
+            asset_type: if self.library_type.is_empty() {
+                None
+            } else {
+                Some(self.library_type.clone())
+            },
+            root: None,
+        };
+        match library::scan_library_assets(&self.paths, &settings) {
+            Ok(assets) => {
+                self.library_assets = library::filter_library_assets(assets, &filter);
+            }
+            Err(e) => self.set_status(format!("Library scan failed: {}", e.message), true),
+        }
+    }
+
+    fn add_library_path(&mut self) {
+        let raw = self.library_path_draft.trim().to_string();
+        if raw.is_empty() {
+            self.set_status("Enter a library folder path first.", true);
+            return;
+        }
+        let path = PathBuf::from(&raw);
+        if !path.is_dir() {
+            self.set_status(format!("Not a directory: {raw}"), true);
+            return;
+        }
+        let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+        let entry = canonical.display().to_string();
+        if !self.settings.library_dirs.iter().any(|p| p == &entry) {
+            self.settings.library_dirs.push(entry.clone());
+            if let Err(e) = self.settings.save(&self.paths) {
+                self.set_status(format!("Save failed: {}", e.message), true);
+                return;
+            }
+        }
+        self.library_path_draft.clear();
+        self.refresh_library();
+        self.set_status(format!("Added library folder: {entry}"), false);
+    }
+
+    fn remove_library_path(&mut self, path: &str) {
+        self.settings.library_dirs.retain(|p| p != path);
+        if let Err(e) = self.settings.save(&self.paths) {
+            self.set_status(format!("Save failed: {}", e.message), true);
+            return;
+        }
+        self.refresh_library();
+        self.set_status(format!("Removed library folder: {path}"), false);
+    }
+
+    fn import_library_asset(&mut self, asset: &LibraryAsset) {
+        let Some(root) = self.active_project_root() else {
+            self.set_status("Select or create a project before importing assets.", true);
+            return;
+        };
+        let options = LibraryImportOptions {
+            name: None,
+            collection: if self.library_collection.trim().is_empty() {
+                None
+            } else {
+                Some(self.library_collection.trim().to_string())
+            },
+            tags: self
+                .library_tags
+                .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect(),
+        };
+        match library::import_asset(&root, asset, &options) {
+            Ok(report) => {
+                let msg = format!("Imported {} -> {}", report.asset.name, report.destination);
+                self.refresh_projects();
+                self.set_status(msg, false);
+            }
+            Err(e) => self.set_status(format!("Import failed: {}", e.message), true),
         }
     }
 
@@ -583,6 +707,13 @@ impl LauncherApp {
                     cx.notify();
                     return;
                 }
+                "5" => {
+                    self.active_tab = Tab::Library;
+                    self.active_field = ActiveField::None;
+                    self.refresh_library();
+                    cx.notify();
+                    return;
+                }
                 "r" => {
                     self.refresh_current_tab();
                     cx.notify();
@@ -601,6 +732,10 @@ impl LauncherApp {
         }
         let target = match self.active_field {
             ActiveField::NewProjectName => &mut self.new_project_name,
+            ActiveField::LibraryPath => &mut self.library_path_draft,
+            ActiveField::LibraryQuery => &mut self.library_query,
+            ActiveField::LibraryCollection => &mut self.library_collection,
+            ActiveField::LibraryTags => &mut self.library_tags,
             ActiveField::FabQuery => &mut self.fab_query,
             ActiveField::FabCode => &mut self.fab_code,
             ActiveField::SettingValue => &mut self.setting_value_draft,
@@ -621,6 +756,10 @@ impl LauncherApp {
                 self.active_field = ActiveField::None;
                 match field {
                     ActiveField::NewProjectName => self.create_project(),
+                    ActiveField::LibraryPath => self.add_library_path(),
+                    ActiveField::LibraryQuery => self.refresh_library(),
+                    ActiveField::LibraryCollection => {}
+                    ActiveField::LibraryTags => {}
                     ActiveField::FabQuery => {
                         if self.fab_sub_tab == FabSubTab::Catalog {
                             self.search_fab_catalog();

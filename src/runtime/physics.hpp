@@ -46,6 +46,7 @@ class PhysicsWorld {
     auto operator=(PhysicsWorld&&) -> PhysicsWorld& = delete;
 
     void rebuild(const World& world, const blutmond::Scene* scene = nullptr);
+    void swap(PhysicsWorld& other) noexcept;
     void addBody(Entity entity, const World& world, const blutmond::Scene* scene = nullptr);
     void removeBody(Entity entity);
     void clear();

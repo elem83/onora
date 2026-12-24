@@ -1,6 +1,9 @@
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <thread>
 
 #include "runtime/components.hpp"
 #include "runtime/ecs.hpp"
@@ -91,6 +94,8 @@ class Runtime {
     [[nodiscard]] auto screenPointToRay(const glm::vec2& screenPx, glm::vec3& outOrigin,
                                           glm::vec3& outDir) const -> bool;
     [[nodiscard]] auto worldToScreen(const glm::vec3& worldPos, glm::vec2& outPx) const -> bool;
+    [[nodiscard]] auto meshLocalBounds(std::string_view assetPath, glm::vec3& outMin, glm::vec3& outMax) const
+        -> bool;
 
     [[nodiscard]] auto elapsedTime() const -> float {
         return elapsedTime_;
@@ -103,6 +108,13 @@ class Runtime {
     void clearPersistentState();
 
     void rebuildPhysics();
+    void startPhysicsRebuildAsync();
+    void pollPhysicsRebuild();
+    void cancelPhysicsRebuild();
+    [[nodiscard]] auto physicsRebuildInProgress() const -> bool {
+        return physicsBuildPending_;
+    }
+    [[nodiscard]] auto physicsRebuildElapsedSeconds() const -> double;
     void stepSimulation(float dt, bool runScripts = true);
     void stopPhysics();
 
@@ -182,6 +194,9 @@ class Runtime {
     auto activeScenePath() const -> const std::filesystem::path& {
         return activeScenePath_;
     }
+    auto lastLoadError() const -> const std::string& {
+        return lastLoadError_;
+    }
 
     auto context() -> blutmond::Context& {
         return *ctx_;
@@ -250,6 +265,13 @@ class Runtime {
     std::unique_ptr<blutmond::View> view_;
     std::unique_ptr<blutmond::ViewResources> viewResources_;
     std::unique_ptr<blutmond::Renderer> renderer_;
+    std::thread physicsBuildThread_;
+    std::atomic<bool> physicsBuildDone_{false};
+    std::unique_ptr<PhysicsWorld> physicsBuildResult_;
+    std::chrono::steady_clock::time_point physicsBuildStart_{};
+    bool physicsBuildPending_ = false;
+    std::chrono::steady_clock::time_point lastShaderPoll_{};
+    std::chrono::steady_clock::time_point lastMaterialDirScan_{};
 
     World world_;
     CommandBuffer commands_;
@@ -273,6 +295,7 @@ class Runtime {
     std::vector<std::string> shaderDependencies_;
     std::unordered_map<std::string, std::filesystem::file_time_type> shaderMtimes_;
     std::filesystem::path activeScenePath_;
+    std::string lastLoadError_;
     std::unordered_map<std::string, SubSceneNodeRange> loadedSubScenes_;
     std::vector<Entity> scriptScratch_;
     std::vector<Entity> pendingDestroyEntities_;

@@ -241,6 +241,198 @@ auto DaemonClient::fetchAssets(std::vector<RegistryAsset>& outAssets) -> bool {
     return true;
 }
 
+auto DaemonClient::fetchLibraryAssets(std::vector<RegistryAsset>& outAssets) -> bool {
+    if (socketPath_.empty()) {
+        return false;
+    }
+    std::string response;
+    if (!sendCommand(socketPath_, "{\"cmd\":\"library_list\",\"args\":null}\n", response)) {
+        return false;
+    }
+    simdjson::dom::parser parser;
+    simdjson::dom::element doc;
+    if (parser.parse(response).get(doc) != simdjson::SUCCESS) {
+        return false;
+    }
+    bool ok = false;
+    if (doc["ok"].get(ok) != simdjson::SUCCESS || !ok) {
+        return false;
+    }
+    simdjson::dom::array items;
+    if (doc["data"]["assets"].get(items) != simdjson::SUCCESS) {
+        return false;
+    }
+    outAssets.clear();
+    for (const simdjson::dom::element item : items) {
+        RegistryAsset asset;
+        asset.isLibrary = true;
+        std::string_view sv;
+        if (item["name"].get(sv) == simdjson::SUCCESS) asset.name = std::string{sv};
+        if (item["path"].get(sv) == simdjson::SUCCESS) asset.path = std::string{sv};
+        if (item["asset_type"].get(sv) == simdjson::SUCCESS) asset.assetType = std::string{sv};
+        if (item["root"].get(sv) == simdjson::SUCCESS) asset.collection = std::string{sv};
+        if (item["metadata"].get(sv) == simdjson::SUCCESS) asset.metadata = std::string{sv};
+        if (item["thumbnail_path"].get(sv) == simdjson::SUCCESS) asset.thumbnailPath = std::string{sv};
+        uint64_t sizeBytes = 0;
+        if (item["size_bytes"].get(sizeBytes) == simdjson::SUCCESS) asset.sizeBytes = sizeBytes;
+        asset.status = "library";
+        outAssets.push_back(std::move(asset));
+    }
+    return true;
+}
+
+auto DaemonClient::importLibraryAsset(const std::string& path, const std::string& collection,
+                                      const std::string& tags) -> bool {
+    if (socketPath_.empty()) {
+        return false;
+    }
+    auto escape = [](const std::string& s) {
+        std::string out;
+        out.reserve(s.size() + 8);
+        for (const char c : s) {
+            if (c == '"' || c == '\\') {
+                out.push_back('\\');
+            }
+            out.push_back(c);
+        }
+        return out;
+    };
+    std::string req = "{\"cmd\":\"library_import\",\"args\":{\"target\":\"" + escape(path) + "\"";
+    if (!collection.empty()) {
+        req += ",\"collection\":\"" + escape(collection) + "\"";
+    }
+    if (!tags.empty()) {
+        req += ",\"tags\":[";
+        bool first = true;
+        std::string token;
+        auto flushToken = [&]() {
+            if (token.empty()) {
+                return;
+            }
+            if (!first) {
+                req += ",";
+            }
+            req += "\"" + escape(token) + "\"";
+            first = false;
+            token.clear();
+        };
+        for (const char c : tags) {
+            if (c == ',' || c == ' ' || c == ';') {
+                flushToken();
+            } else {
+                token.push_back(c);
+            }
+        }
+        flushToken();
+        req += "]";
+    }
+    req += "}}\n";
+    std::string response;
+    if (!sendCommand(socketPath_, req, response)) {
+        return false;
+    }
+    simdjson::dom::parser parser;
+    simdjson::dom::element doc;
+    if (parser.parse(response).get(doc) != simdjson::SUCCESS) {
+        return false;
+    }
+    bool ok = false;
+    return doc["ok"].get(ok) == simdjson::SUCCESS && ok;
+}
+
+auto DaemonClient::fetchLibraryRoots(std::vector<std::string>& outRoots,
+                                     std::vector<std::string>& outConfigured) -> bool {
+    if (socketPath_.empty()) {
+        return false;
+    }
+    std::string response;
+    if (!sendCommand(socketPath_, "{\"cmd\":\"library_roots\",\"args\":null}\n", response)) {
+        return false;
+    }
+    simdjson::dom::parser parser;
+    simdjson::dom::element doc;
+    if (parser.parse(response).get(doc) != simdjson::SUCCESS) {
+        return false;
+    }
+    bool ok = false;
+    if (doc["ok"].get(ok) != simdjson::SUCCESS || !ok) {
+        return false;
+    }
+    outRoots.clear();
+    outConfigured.clear();
+    if (simdjson::dom::array roots; doc["data"]["roots"].get(roots) == simdjson::SUCCESS) {
+        for (const simdjson::dom::element r : roots) {
+            if (std::string_view sv; r.get(sv) == simdjson::SUCCESS) {
+                outRoots.emplace_back(sv);
+            }
+        }
+    }
+    if (simdjson::dom::array configured; doc["data"]["configured"].get(configured) == simdjson::SUCCESS) {
+        for (const simdjson::dom::element r : configured) {
+            if (std::string_view sv; r.get(sv) == simdjson::SUCCESS) {
+                outConfigured.emplace_back(sv);
+            }
+        }
+    }
+    return true;
+}
+
+auto DaemonClient::addLibraryRoot(const std::string& path) -> bool {
+    if (socketPath_.empty()) {
+        return false;
+    }
+    auto escape = [](const std::string& s) {
+        std::string out;
+        for (const char c : s) {
+            if (c == '"' || c == '\\') {
+                out.push_back('\\');
+            }
+            out.push_back(c);
+        }
+        return out;
+    };
+    const std::string req = "{\"cmd\":\"library_add_root\",\"args\":{\"path\":\"" + escape(path) + "\"}}\n";
+    std::string response;
+    if (!sendCommand(socketPath_, req, response)) {
+        return false;
+    }
+    simdjson::dom::parser parser;
+    simdjson::dom::element doc;
+    if (parser.parse(response).get(doc) != simdjson::SUCCESS) {
+        return false;
+    }
+    bool ok = false;
+    return doc["ok"].get(ok) == simdjson::SUCCESS && ok;
+}
+
+auto DaemonClient::removeLibraryRoot(const std::string& path) -> bool {
+    if (socketPath_.empty()) {
+        return false;
+    }
+    auto escape = [](const std::string& s) {
+        std::string out;
+        for (const char c : s) {
+            if (c == '"' || c == '\\') {
+                out.push_back('\\');
+            }
+            out.push_back(c);
+        }
+        return out;
+    };
+    const std::string req = "{\"cmd\":\"library_remove_root\",\"args\":{\"path\":\"" + escape(path) + "\"}}\n";
+    std::string response;
+    if (!sendCommand(socketPath_, req, response)) {
+        return false;
+    }
+    simdjson::dom::parser parser;
+    simdjson::dom::element doc;
+    if (parser.parse(response).get(doc) != simdjson::SUCCESS) {
+        return false;
+    }
+    bool ok = false;
+    return doc["ok"].get(ok) == simdjson::SUCCESS && ok;
+}
+
 auto DaemonClient::triggerBakeThumbs(const bool force) -> bool {
     if (socketPath_.empty()) {
         return false;

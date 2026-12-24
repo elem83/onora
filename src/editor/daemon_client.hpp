@@ -17,8 +17,11 @@ struct RegistryAsset {
     std::string diagnosticsSummary;
     std::string usedBySummary;
     std::string thumbnailPath;
+    std::string metadata;
+    uint64_t sizeBytes = 0;
     size_t dependencyCount = 0;
     size_t usedByCount = 0;
+    bool isLibrary = false;
 };
 
 struct DaemonQueueStatus {
@@ -35,6 +38,11 @@ class DaemonClient {
     [[nodiscard]] auto queueStatus() const -> const DaemonQueueStatus& { return status_; }
     auto pollForUpdates(float dt, std::string& outMessage) -> bool;
     auto fetchAssets(std::vector<RegistryAsset>& outAssets) -> bool;
+    auto fetchLibraryAssets(std::vector<RegistryAsset>& outAssets) -> bool;
+    auto importLibraryAsset(const std::string& path, const std::string& collection, const std::string& tags) -> bool;
+    auto fetchLibraryRoots(std::vector<std::string>& outRoots, std::vector<std::string>& outConfigured) -> bool;
+    auto addLibraryRoot(const std::string& path) -> bool;
+    auto removeLibraryRoot(const std::string& path) -> bool;
     auto triggerBakeThumbs(bool force = false) -> bool;
     auto triggerCook() -> bool;
     auto triggerCookAsset(const std::string& target) -> bool;

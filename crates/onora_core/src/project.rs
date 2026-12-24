@@ -478,6 +478,28 @@ pub fn archive_project(paths: &XdgPaths, target: &str) -> Result<ProjectIndexEnt
     Ok(cloned)
 }
 
+pub fn remove_project(paths: &XdgPaths, target: &str) -> Result<ProjectIndexEntry> {
+    let root = resolve_project_root(paths, Some(target))?;
+    let root_str = root.display().to_string();
+    let mut index = ProjectIndex::load(paths)?;
+    let pos = index
+        .projects
+        .iter()
+        .position(|p| p.path == root_str || p.name == target || p.id == target)
+        .ok_or_else(|| {
+            OnoraError::not_found("Indexed project", target)
+                .with_hint("Run 'onora open <path>' first to register the project.")
+        })?;
+    let entry = index.projects.remove(pos);
+    index.save(paths)?;
+    let mut settings = UserSettings::load(paths)?;
+    if settings.active_project.as_deref() == Some(entry.path.as_str()) {
+        settings.active_project = None;
+        settings.save(paths)?;
+    }
+    Ok(entry)
+}
+
 pub fn repair_project(paths: &XdgPaths, root: &Path) -> Result<RepairReport> {
     let manifest = load_manifest(root)?;
     let mut actions = Vec::new();

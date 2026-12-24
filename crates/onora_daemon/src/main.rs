@@ -1,6 +1,7 @@
 use clap::Parser;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use onora_core::ipc::{self, IpcRequest, IpcResponse};
+use onora_core::library::{self as asset_library, LibraryFilter, LibraryImportOptions};
 use onora_core::project;
 use onora_core::registry::AssetRegistry;
 use onora_core::settings::UserSettings;
@@ -633,6 +634,122 @@ fn dispatch(
             },
             Err(e) => err_resp(e.to_string()),
         },
+        "library_roots" => {
+            let paths = match XdgPaths::resolve() {
+                Ok(p) => p,
+                Err(e) => return err_resp(e.message),
+            };
+            let settings = UserSettings::load(&paths).unwrap_or_default();
+            let roots: Vec<String> = asset_library::effective_library_roots(&paths, &settings)
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            ok_json(json!({ "roots": roots, "configured": settings.library_dirs }))
+        }
+        "library_add_root" => {
+            let Some(raw) = req.args.get("path").and_then(|v| v.as_str()) else {
+                return err_resp("missing required arg 'path'");
+            };
+            let path = PathBuf::from(raw);
+            if !path.is_dir() {
+                return err_resp(format!("not a directory: {raw}"));
+            }
+            let paths = match XdgPaths::resolve() {
+                Ok(p) => p,
+                Err(e) => return err_resp(e.message),
+            };
+            let canonical = fs::canonicalize(&path).unwrap_or(path);
+            let entry = canonical.display().to_string();
+            let mut settings = UserSettings::load(&paths).unwrap_or_default();
+            if !settings.library_dirs.iter().any(|p| p == &entry) {
+                settings.library_dirs.push(entry.clone());
+                if let Err(e) = settings.save(&paths) {
+                    return err_resp(e.message);
+                }
+            }
+            ok_json(json!({ "roots": settings.library_dirs }))
+        }
+        "library_remove_root" => {
+            let Some(raw) = req.args.get("path").and_then(|v| v.as_str()) else {
+                return err_resp("missing required arg 'path'");
+            };
+            let paths = match XdgPaths::resolve() {
+                Ok(p) => p,
+                Err(e) => return err_resp(e.message),
+            };
+            let mut settings = UserSettings::load(&paths).unwrap_or_default();
+            settings.library_dirs.retain(|p| p != raw);
+            if let Err(e) = settings.save(&paths) {
+                return err_resp(e.message);
+            }
+            ok_json(json!({ "roots": settings.library_dirs }))
+        }
+        "library_list" => {
+            let paths = match XdgPaths::resolve() {
+                Ok(p) => p,
+                Err(e) => return err_resp(e.message),
+            };
+            let settings = UserSettings::load(&paths).unwrap_or_default();
+            let filter = LibraryFilter {
+                query: req.args.get("query").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                asset_type: req.args.get("type").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                root: req.args.get("root").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            };
+            match asset_library::scan_library_assets(&paths, &settings) {
+                Ok(assets) => ok_json(json!({ "assets": asset_library::filter_library_assets(assets, &filter) })),
+                Err(e) => err_resp(e.message),
+            }
+        }
+        "library_import" => {
+            let Some(target) = req.args.get("target").and_then(|v| v.as_str()) else {
+                return err_resp("missing required arg 'target'");
+            };
+            let paths = match XdgPaths::resolve() {
+                Ok(p) => p,
+                Err(e) => return err_resp(e.message),
+            };
+            let settings = UserSettings::load(&paths).unwrap_or_default();
+            let assets = match asset_library::scan_library_assets(&paths, &settings) {
+                Ok(a) => a,
+                Err(e) => return err_resp(e.message),
+            };
+            let target_path = PathBuf::from(target);
+            let chosen = if target_path.is_file() {
+                assets.into_iter().find(|a| PathBuf::from(&a.path) == target_path)
+            } else {
+                asset_library::filter_library_assets(
+                    assets,
+                    &LibraryFilter { query: Some(target.to_string()), asset_type: None, root: None },
+                )
+                .into_iter()
+                .next()
+            };
+            let Some(chosen) = chosen else {
+                return err_resp(format!("library asset not found: {target}"));
+            };
+            let options = LibraryImportOptions {
+                name: req.args.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                collection: req.args.get("collection").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                tags: req
+                    .args
+                    .get("tags")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                    .unwrap_or_default(),
+            };
+            match asset_library::import_asset(root, &chosen, &options) {
+                Ok(report) => {
+                    if let Ok(mut s) = state.lock() {
+                        s.push_event(
+                            "asset_imported",
+                            json!({ "path": report.destination, "source": report.source }),
+                        );
+                    }
+                    ok_json(json!({ "import": report }))
+                }
+                Err(e) => err_resp(e.message),
+            }
+        }
         "scan" => match enqueue_job(state, job_tx, JobKind::Scan, "scan") {
             Some(job_id) => {
                 let _ = enqueue_job(state, job_tx, JobKind::BakeThumbnails { force: false }, "bake_thumbs");

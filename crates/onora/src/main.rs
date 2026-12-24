@@ -5,12 +5,14 @@ mod tui;
 use clap::Parser;
 use cli::{
     AssetsAction, CacheAction, Cli, Command, CookArgs, DaemonAction, EngineAction, FabAction,
-    ProjectsAction, SettingsAction,
+    LibraryAction, ProjectsAction, SettingsAction,
 };
+use onora_core::assets::AssetType;
 use onora_core::doctor::{self, CheckStatus};
 use onora_core::errors::OnoraError;
 use onora_core::install::{self, InstallOptions};
 use onora_core::ipc::{self, IpcRequest};
+use onora_core::library::{self, LibraryFilter, LibraryImportOptions};
 use onora_core::registry::AssetRegistry;
 use onora_core::{cache, project, settings::UserSettings, toolchain, Result, TemplateKind, XdgPaths};
 use serde::Serialize;
@@ -240,6 +242,7 @@ fn run(cli: Cli) -> Result<()> {
         }
 
         Command::Daemon { action } => handle_daemon(&paths, action, json_mode)?,
+        Command::Library { action } => handle_library(&paths, action, json_mode)?,
         Command::Assets { action } => handle_assets(&paths, action, json_mode)?,
         Command::Fab { action } => handle_fab(&paths, action, json_mode)?,
     }
@@ -311,6 +314,14 @@ fn handle_projects(paths: &XdgPaths, action: ProjectsAction, json_mode: bool) ->
                 emit_json(&json!({ "ok": true, "project": entry }))?;
             } else {
                 println!("Archived project '{}' ({})", entry.name, entry.path);
+            }
+        }
+        ProjectsAction::Remove { project: target } => {
+            let entry = project::remove_project(paths, &target)?;
+            if json_mode {
+                emit_json(&json!({ "ok": true, "project": entry }))?;
+            } else {
+                println!("Removed project '{}' from the project list (files kept)", entry.name);
             }
         }
         ProjectsAction::Repair { project: target } => {
@@ -671,6 +682,146 @@ fn handle_daemon(paths: &XdgPaths, action: DaemonAction, json_mode: bool) -> Res
                     let kind = ev.get("kind").and_then(|v| v.as_str()).unwrap_or("unknown");
                     println!("[{ts}] {kind}: {}", ev.get("detail").unwrap_or(&Value::Null));
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn handle_library(paths: &XdgPaths, action: LibraryAction, json_mode: bool) -> Result<()> {
+    match action {
+        LibraryAction::List { asset_type } => {
+            let settings = UserSettings::load(paths)?;
+            let roots = library::effective_library_roots(paths, &settings);
+            let assets = library::filter_library_assets(
+                library::scan_library_assets(paths, &settings)?,
+                &LibraryFilter {
+                    query: None,
+                    asset_type,
+                    root: None,
+                },
+            );
+            if json_mode {
+                emit_json(&json!({
+                    "ok": true,
+                    "roots": roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                    "assets": assets,
+                }))?;
+            } else {
+                println!("Library roots:");
+                for root in &roots {
+                    let mark = if root.exists() { "" } else { " (missing)" };
+                    println!("  {}{mark}", root.display());
+                }
+                if assets.is_empty() {
+                    println!("No library assets found. Drop supported asset files in a root above or run 'onora library add <path>'.");
+                } else {
+                    println!("Library assets ({}):", assets.len());
+                    for a in &assets {
+                        println!(
+                            "  [{:10}] {:28} {}",
+                            a.asset_type,
+                            a.name,
+                            a.path
+                        );
+                    }
+                }
+            }
+        }
+        LibraryAction::Add { path } => {
+            if !path.exists() || !path.is_dir() {
+                return Err(OnoraError::not_found("Library directory", path.display().to_string())
+                    .with_path(path));
+            }
+            let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+            let mut settings = UserSettings::load(paths)?;
+            let entry = canonical.display().to_string();
+            if !settings.library_dirs.iter().any(|p| p == &entry) {
+                settings.library_dirs.push(entry.clone());
+                settings.save(paths)?;
+            }
+            if json_mode {
+                emit_json(&json!({ "ok": true, "library_dirs": settings.library_dirs }))?;
+            } else {
+                println!("Added library path: {entry}");
+            }
+        }
+        LibraryAction::Remove { path } => {
+            let mut settings = UserSettings::load(paths)?;
+            let before = settings.library_dirs.len();
+            settings.library_dirs.retain(|p| p != &path && !p.ends_with(&format!("/{path}")));
+            if settings.library_dirs.len() == before {
+                return Err(OnoraError::not_found("Library path", path));
+            }
+            settings.save(paths)?;
+            if json_mode {
+                emit_json(&json!({ "ok": true, "library_dirs": settings.library_dirs }))?;
+            } else {
+                println!("Removed library path: {path}");
+            }
+        }
+        LibraryAction::Find { query, asset_type, root } => {
+            let settings = UserSettings::load(paths)?;
+            let assets = library::filter_library_assets(
+                library::scan_library_assets(paths, &settings)?,
+                &LibraryFilter { query, asset_type, root },
+            );
+            if json_mode {
+                emit_json(&json!({ "ok": true, "assets": assets }))?;
+            } else if assets.is_empty() {
+                println!("No matching library assets.");
+            } else {
+                for a in &assets {
+                    println!("[{:10}] {:30} {}", a.asset_type, a.name, a.path);
+                }
+            }
+        }
+        LibraryAction::Import { target, name, collection, tags, project: project_target } => {
+            let root = project::resolve_project_root(paths, project_target.as_deref())?;
+            let settings = UserSettings::load(paths)?;
+            let assets = library::scan_library_assets(paths, &settings)?;
+            let direct_path = PathBuf::from(&target);
+            let chosen = if direct_path.is_file() {
+                assets.into_iter().find(|a| PathBuf::from(&a.path) == direct_path).or_else(|| {
+                    AssetType::infer(&direct_path).map(|kind| library::LibraryAsset {
+                        name: direct_path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| target.clone()),
+                        path: direct_path.display().to_string(),
+                        asset_type: kind.as_str().to_string(),
+                        root: direct_path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+                        size_bytes: std::fs::metadata(&direct_path).map(|m| m.len()).unwrap_or(0),
+                        metadata: String::new(),
+                        thumbnail_path: None,
+                    })
+                })
+            } else {
+                let matches = library::filter_library_assets(
+                    assets,
+                    &LibraryFilter { query: Some(target.clone()), asset_type: None, root: None },
+                );
+                match matches.len() {
+                    0 => return Err(OnoraError::not_found("Library asset", target)
+                        .with_hint("Run 'onora library find <query>' to see available assets.")),
+                    1 => matches.into_iter().next(),
+                    _ => return Err(OnoraError::invalid_argument(
+                        "target",
+                        format!("Ambiguous library asset '{target}' ({} matches); pass a full path.", matches.len()),
+                    )),
+                }
+            };
+            let chosen = chosen.ok_or_else(|| OnoraError::not_found("Library asset", target))?;
+            let report = library::import_asset(
+                &root,
+                &chosen,
+                &LibraryImportOptions { name, collection, tags },
+            )?;
+            if json_mode {
+                emit_json(&json!({ "ok": true, "import": report }))?;
+            } else {
+                println!("Imported {}", report.destination);
+                println!("  from:       {}", report.source);
+                println!("  collection: {}", report.collection);
+                println!("  tags:       {}", report.tags.join(", "));
+                println!("  guid:       {}", report.asset.guid);
             }
         }
     }

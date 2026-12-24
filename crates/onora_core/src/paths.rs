@@ -62,6 +62,10 @@ impl XdgPaths {
         self.data_dir.join("templates")
     }
 
+    pub fn library_dir(&self) -> PathBuf {
+        self.data_dir.join("library")
+    }
+
     pub fn daemon_socket(&self, project_root: &Path) -> PathBuf {
         let mut hasher = Sha256::new();
         hasher.update(project_root.to_string_lossy().as_bytes());
@@ -74,12 +78,14 @@ impl XdgPaths {
     }
 
     pub fn ensure_all(&self) -> Result<()> {
+        let library_dir = self.library_dir();
         for dir in [
             &self.config_dir,
             &self.data_dir,
             &self.state_dir,
             &self.cache_dir,
             &self.runtime_dir,
+            &library_dir,
         ] {
             fs::create_dir_all(dir).map_err(|e| OnoraError::io(dir, e))?;
         }

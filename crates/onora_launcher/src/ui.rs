@@ -3,6 +3,7 @@ use gpui::{
     Render, SharedString, Window,
 };
 use onora_core::doctor::CheckStatus;
+use onora_core::library::LibraryAsset;
 use std::process::Command;
 
 use super::{ActiveField, FabSubTab, LauncherApp, Tab};
@@ -375,6 +376,7 @@ impl Render for LauncherApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.active_tab {
             Tab::Projects => self.render_projects_tab(cx).into_any_element(),
+            Tab::Library => self.render_library_tab(cx).into_any_element(),
             Tab::Fab => self.render_fab_tab(cx).into_any_element(),
             Tab::Engine => self.render_engine_tab(cx).into_any_element(),
             Tab::Settings => self.render_settings_tab(cx).into_any_element(),
@@ -539,6 +541,7 @@ impl LauncherApp {
                             .flex_col()
                             .gap(px(2.0))
                             .child(nav_item("Projects", Tab::Projects, cx))
+                            .child(nav_item("Asset Library", Tab::Library, cx))
                             .child(nav_item("Fab / Quixel", Tab::Fab, cx))
                             .child(nav_item("Engine & Tools", Tab::Engine, cx))
                             .child(nav_item("Settings", Tab::Settings, cx)),
@@ -683,7 +686,7 @@ impl LauncherApp {
                 .child(header_cell(64.0, "Scenes"))
                 .child(header_cell(64.0, "Assets"))
                 .child(header_cell(84.0, "Size"))
-                .child(header_cell(280.0, "")),
+                .child(header_cell(348.0, "")),
         );
 
         if self.projects.is_empty() {
@@ -699,6 +702,7 @@ impl LauncherApp {
                 let path_cook = proj.path.clone();
                 let path_folder = proj.path.clone();
                 let path_active = proj.path.clone();
+                let path_remove = proj.path.clone();
                 let is_active = active_path.as_deref() == Some(proj.path.as_str());
                 let health_color = match proj.health {
                     "ok" => TEXT_MUTED,
@@ -794,7 +798,7 @@ impl LauncherApp {
                             ))
                             .child(
                                 div()
-                                    .w(px(280.0))
+                                    .w(px(348.0))
                                     .flex_none()
                                     .flex()
                                     .flex_row()
@@ -836,6 +840,15 @@ impl LauncherApp {
                                             this.open_folder(&path_folder);
                                             cx.notify();
                                         }),
+                                    ))
+                                    .child(button_w(
+                                        "Remove",
+                                        ButtonKind::Ghost,
+                                        64.0,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.remove_project(&path_remove);
+                                            cx.notify();
+                                        }),
                                     )),
                             ),
                     );
@@ -862,6 +875,317 @@ impl LauncherApp {
 }
 
 impl LauncherApp {
+    fn render_library_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_name = self
+            .active_project_root()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_else(|| "none".to_string());
+        let mut body = div().flex().flex_col();
+
+        body = body.child(
+            div()
+                .px(px(20.0))
+                .py(px(10.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .flex_none()
+                .bg(rgb(BG_APP))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(TEXT_SMALL))
+                        .text_color(rgb(TEXT_MUTED))
+                        .whitespace_nowrap()
+                        .child("Add folder"),
+                )
+                .child(div().w(px(360.0)).flex_none().child(self.render_input(
+                    "Path to a folder of assets (FL-style library root)",
+                    &self.library_path_draft,
+                    ActiveField::LibraryPath,
+                    cx,
+                )))
+                .child(button_w(
+                    "Add Path",
+                    ButtonKind::Primary,
+                    84.0,
+                    cx.listener(|this, _, _, cx| {
+                        this.add_library_path();
+                        cx.notify();
+                    }),
+                ))
+                .child(button_w(
+                    "Refresh",
+                    ButtonKind::Secondary,
+                    78.0,
+                    cx.listener(|this, _, _, cx| {
+                        this.refresh_library();
+                        cx.notify();
+                    }),
+                )),
+        );
+
+        body = body.child(
+            div()
+                .px(px(20.0))
+                .py(px(8.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(TEXT_SMALL))
+                        .text_color(rgb(TEXT_MUTED))
+                        .child("Import to"),
+                )
+                .child(div().w(px(180.0)).flex_none().child(self.render_input(
+                    "Collection",
+                    &self.library_collection,
+                    ActiveField::LibraryCollection,
+                    cx,
+                )))
+                .child(div().w(px(260.0)).flex_none().child(self.render_input(
+                    "Tags (comma separated)",
+                    &self.library_tags,
+                    ActiveField::LibraryTags,
+                    cx,
+                ))),
+        );
+
+        let mut roots_row = div()
+            .px(px(20.0))
+            .py(px(8.0))
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .text_size(px(TEXT_SMALL))
+                    .text_color(rgb(TEXT_MUTED))
+                    .child("Roots:"),
+            );
+        for root in &self.library_roots {
+            let root_label = root.display().to_string();
+            let removable = self.settings.library_dirs.iter().any(|p| p == &root_label);
+            let path_to_remove = root_label.clone();
+            let mut chip = div()
+                .h(px(24.0))
+                .px(px(8.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .rounded(px(R_CTRL))
+                .bg(rgb(BG_WELL))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .font_family(FONT_MONO)
+                .text_size(px(TEXT_MICRO))
+                .text_color(rgb(if root.exists() { TEXT_SECONDARY } else { TEXT_MUTED }))
+                .child(root_label.clone());
+            if removable {
+                chip = chip.child(button_w(
+                    "x",
+                    ButtonKind::Ghost,
+                    20.0,
+                    cx.listener(move |this, _, _, cx| {
+                        this.remove_library_path(&path_to_remove);
+                        cx.notify();
+                    }),
+                ));
+            }
+            roots_row = roots_row.child(chip);
+        }
+        body = body.child(roots_row);
+
+        let mut filters = div()
+            .px(px(20.0))
+            .py(px(8.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div().w(px(240.0)).flex_none().child(self.render_input(
+                    "Filter library assets...",
+                    &self.library_query,
+                    ActiveField::LibraryQuery,
+                    cx,
+                )),
+            )
+            .child(button_w(
+                "Search",
+                ButtonKind::Secondary,
+                68.0,
+                cx.listener(|this, _, _, cx| {
+                    this.refresh_library();
+                    cx.notify();
+                }),
+            ));
+        for (kind, label) in [
+            ("", "All"),
+            ("mesh", "Meshes"),
+            ("texture", "Textures"),
+            ("material", "Materials"),
+            ("scene", "Scenes"),
+        ] {
+            let selected = self.library_type == kind;
+            let kind_owned = kind.to_string();
+            if selected {
+                filters = filters.child(
+                    div()
+                        .h(px(BUTTON_H))
+                        .px(px(8.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(R_CTRL))
+                        .bg(rgb(BTN_PRIMARY_BG))
+                        .text_size(px(TEXT_SMALL))
+                        .text_color(rgb(BTN_PRIMARY_TEXT))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.library_type = kind_owned.clone();
+                                this.refresh_library();
+                                cx.notify();
+                            }),
+                        )
+                        .child(label),
+                );
+            } else {
+                filters = filters.child(button_w(
+                    label,
+                    ButtonKind::Ghost,
+                    72.0,
+                    cx.listener(move |this, _, _, cx| {
+                        this.library_type = kind_owned.clone();
+                        this.refresh_library();
+                        cx.notify();
+                    }),
+                ));
+            }
+        }
+        body = body.child(filters);
+
+        body = body.child(
+            table_head()
+                .child(header_cell_flex("Asset"))
+                .child(header_cell(92.0, "Type"))
+                .child(header_cell(150.0, "Info"))
+                .child(header_cell(220.0, "Source folder"))
+                .child(header_cell(84.0, "Size"))
+                .child(header_cell(96.0, "")),
+        );
+
+        if self.library_assets.is_empty() {
+            body = body.child(empty_state(
+                "No library assets found",
+                "Drop supported files into a root above, or add a folder of assets.",
+            ));
+        } else {
+            let mut rows = div().flex().flex_col();
+            for asset in &self.library_assets {
+                let asset_clone: LibraryAsset = asset.clone();
+                let row = div()
+                    .h(px(ROW_H))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .hover(|s| s.bg(rgb(BG_HOVER)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .px(px(18.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_BODY))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .truncate()
+                                    .child(asset.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(TEXT_MICRO))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .truncate()
+                                    .child(asset.path.clone()),
+                            ),
+                    )
+                    .child(status_text(asset.asset_type.clone(), TEXT_SECONDARY))
+                    .child(mono_cell(150.0, asset.metadata.clone(), TEXT_MUTED))
+                    .child(
+                        div()
+                            .w(px(220.0))
+                            .flex_none()
+                            .font_family(FONT_MONO)
+                            .text_size(px(TEXT_MICRO))
+                            .text_color(rgb(TEXT_MUTED))
+                            .truncate()
+                            .child(asset.root.clone()),
+                    )
+                    .child(mono_cell(
+                        84.0,
+                        super::fmt_bytes(asset.size_bytes),
+                        TEXT_SECONDARY,
+                    ))
+                    .child(
+                        div()
+                            .w(px(96.0))
+                            .flex_none()
+                            .flex()
+                            .justify_end()
+                            .pr(px(14.0))
+                            .child(button_w(
+                                "Import",
+                                ButtonKind::Primary,
+                                72.0,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.import_library_asset(&asset_clone);
+                                    cx.notify();
+                                }),
+                            )),
+                    );
+                rows = rows.child(row);
+            }
+            body = body.child(rows);
+        }
+
+        pane(
+            "Asset Library",
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(status_text(format!("project: {active_name}"), TEXT_MUTED)),
+            "library-scroll",
+            body,
+        )
+    }
+
     fn render_fab_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lower_q = self.fab_query.to_lowercase();
         let is_catalog = self.fab_sub_tab == FabSubTab::Catalog;

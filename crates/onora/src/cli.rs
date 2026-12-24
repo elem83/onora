@@ -88,6 +88,12 @@ pub enum Command {
         action: DaemonAction,
     },
 
+    #[command(about = "Browse and import assets from external library folders")]
+    Library {
+        #[command(subcommand)]
+        action: LibraryAction,
+    },
+
     #[command(about = "Inspect and manage project assets")]
     Assets {
         #[command(subcommand)]
@@ -112,6 +118,9 @@ pub enum ProjectsAction {
         new_name: String,
     },
     Archive {
+        project: String,
+    },
+    Remove {
         project: String,
     },
     Repair {
@@ -239,6 +248,39 @@ pub enum AssetsAction {
     Thumbs {
         #[arg(long)]
         force: bool,
+        #[arg(long)]
+        project: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LibraryAction {
+    #[command(about = "List configured library roots and discovered assets")]
+    List {
+        #[arg(long = "type")]
+        asset_type: Option<String>,
+    },
+    #[command(about = "Add an external asset folder to the library paths")]
+    Add { path: PathBuf },
+    #[command(about = "Remove an external asset folder from the library paths")]
+    Remove { path: String },
+    #[command(about = "Search library assets")]
+    Find {
+        query: Option<String>,
+        #[arg(long = "type")]
+        asset_type: Option<String>,
+        #[arg(long)]
+        root: Option<String>,
+    },
+    #[command(about = "Copy a library asset into the active project")]
+    Import {
+        target: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        collection: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
         #[arg(long)]
         project: Option<String>,
     },

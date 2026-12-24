@@ -30,6 +30,8 @@ pub struct UserSettings {
     pub prune_days: i32,
     #[serde(default)]
     pub inbox_dir: Option<String>,
+    #[serde(default)]
+    pub library_dirs: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -49,6 +51,7 @@ impl Default for UserSettings {
             max_texture_size: 2048,
             prune_days: 30,
             inbox_dir: None,
+            library_dirs: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -86,6 +89,7 @@ impl UserSettings {
             "max_texture_size" => Ok(Value::from(self.max_texture_size)),
             "prune_days" => Ok(Value::from(self.prune_days)),
             "inbox_dir" => Ok(opt_string_value(&self.inbox_dir)),
+            "library_dirs" => Ok(Value::from(self.library_dirs.clone())),
             other => self.extra.get(other).cloned().ok_or_else(|| {
                 OnoraError::invalid_argument(other, format!("Unknown setting key '{other}'"))
                     .with_hint("Run 'onora settings list' to see available keys.")
@@ -137,6 +141,17 @@ impl UserSettings {
             "inbox_dir" => {
                 self.inbox_dir = non_empty_opt(raw_value);
                 opt_string_value(&self.inbox_dir)
+            }
+            "library_dirs" => {
+                let list: Vec<String> = serde_json::from_str(raw_value).unwrap_or_else(|_| {
+                    raw_value
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                });
+                self.library_dirs = list;
+                Value::from(self.library_dirs.clone())
             }
             "max_texture_size" => {
                 let parsed: u32 = raw_value.parse().map_err(|_| {

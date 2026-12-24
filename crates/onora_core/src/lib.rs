@@ -3,6 +3,7 @@ pub mod cache;
 pub mod doctor;
 pub mod errors;
 pub mod install;
+pub mod library;
 pub mod ipc;
 pub mod paths;
 pub mod project;

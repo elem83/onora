@@ -321,6 +321,12 @@ auto buildMeshShape(const std::string& name, const std::string& assetPath, const
     if (triangles.empty()) {
         return nullptr;
     }
+    if (triangles.size() > 200000) {
+        std::println(stderr,
+                     "physics: building unbaked mesh shape for '{}' ({} triangles); run scripts/bake_physics.sh to "
+                     "prebake it",
+                     name, triangles.size());
+    }
 
     JPH::MeshShapeSettings settings(std::move(triangles));
     const JPH::ShapeSettings::ShapeResult res = settings.Create();
@@ -523,6 +529,10 @@ void PhysicsWorld::clear() {
     impl_->dynamicBodies.clear();
     impl_->movedScratch.clear();
     impl_->contactListener.clearState();
+}
+
+void PhysicsWorld::swap(PhysicsWorld& other) noexcept {
+    impl_.swap(other.impl_);
 }
 
 void PhysicsWorld::rebuild(const World& world, const blutmond::Scene* scene) {

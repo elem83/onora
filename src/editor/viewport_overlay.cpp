@@ -1,4 +1,5 @@
 #include "editor/viewport_overlay.hpp"
+#include "runtime/mesh_primitives.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -387,12 +388,15 @@ auto pickSceneEntity(const World& world, const glm::vec3& rayOrigin, const glm::
                     .kind = SelectionKind::Light,
                     .entity = e,
                     .distance = lightT,
+                    .point = rayOrigin + (rayDir * lightT),
+                    .normal = -rayDir,
                 };
             }
             continue;
         }
 
         const bool hasMesh = world.has<MeshComponent>(e);
+        const auto* meshComp = world.tryGet<MeshComponent>(e);
         const auto* col = world.tryGet<ColliderComponent>(e);
         if (!hasMesh && col == nullptr) {
             float emptyT = 0.0F;
@@ -403,6 +407,8 @@ auto pickSceneEntity(const World& world, const glm::vec3& rayOrigin, const glm::
                     .kind = SelectionKind::Entity,
                     .entity = e,
                     .distance = emptyT,
+                    .point = rayOrigin + (rayDir * emptyT),
+                    .normal = -rayDir,
                 };
             }
             continue;
@@ -415,7 +421,10 @@ auto pickSceneEntity(const World& world, const glm::vec3& rayOrigin, const glm::
 
         glm::vec3 localHalf{0.5F, 0.5F, 0.5F};
         glm::vec3 localCenter{0.0F};
-        if (!hasMesh && col != nullptr) {
+        if (hasMesh && meshComp != nullptr &&
+            (meshComp->asset == kGreyboxBoxAsset || meshComp->asset == kGreyboxRampAsset)) {
+            localCenter = glm::vec3{0.0F, 0.5F, 0.0F};
+        } else if (!hasMesh && col != nullptr) {
             localCenter = col->offset;
             if (col->shape == ColliderShape::Sphere) {
                 localHalf = glm::vec3{col->radius};
@@ -428,7 +437,26 @@ auto pickSceneEntity(const World& world, const glm::vec3& rayOrigin, const glm::
 
         float localT = 0.0F;
         if (intersectRayAABB(localRo, localRd, localCenter - localHalf, localCenter + localHalf, localT)) {
-            const glm::vec3 worldHit = glm::vec3{worldMat * glm::vec4{localRo + (localRd * localT), 1.0F}};
+            const glm::vec3 localHit = localRo + (localRd * localT);
+            const glm::vec3 fromCenter = (localHit - localCenter) / glm::max(localHalf, glm::vec3{1e-5F});
+            glm::vec3 localNormal{0.0F};
+            const float ax = std::abs(fromCenter.x);
+            const float ay = std::abs(fromCenter.y);
+            const float az = std::abs(fromCenter.z);
+            if (ax >= ay && ax >= az) {
+                localNormal.x = fromCenter.x >= 0.0F ? 1.0F : -1.0F;
+            } else if (ay >= ax && ay >= az) {
+                localNormal.y = fromCenter.y >= 0.0F ? 1.0F : -1.0F;
+            } else {
+                localNormal.z = fromCenter.z >= 0.0F ? 1.0F : -1.0F;
+            }
+            const glm::vec3 worldHit = glm::vec3{worldMat * glm::vec4{localHit, 1.0F}};
+            const glm::mat3 normalMat = glm::transpose(glm::inverse(glm::mat3{worldMat}));
+            glm::vec3 worldNormal = normalMat * localNormal;
+            const float normalLen = glm::length(worldNormal);
+            if (normalLen > 1e-6F) {
+                worldNormal /= normalLen;
+            }
             const float worldDist = glm::length(worldHit - rayOrigin);
             if (worldDist < closestT) {
                 closestT = worldDist;
@@ -437,6 +465,8 @@ auto pickSceneEntity(const World& world, const glm::vec3& rayOrigin, const glm::
                     .kind = SelectionKind::Entity,
                     .entity = e,
                     .distance = worldDist,
+                    .point = worldHit,
+                    .normal = worldNormal,
                 };
             }
         }
@@ -447,7 +477,9 @@ auto pickSceneEntity(const World& world, const glm::vec3& rayOrigin, const glm::
 
 void drawViewportWireframes(ImDrawList* dl, const ImVec2 viewportOrigin, const ImVec2 viewportSize,
                             const blutmond::Camera& camera, const World& world, const Entity selectedEntity,
-                            const SelectionKind selectionKind, const bool drawAllColliders) {
+                            const SelectionKind selectionKind, const bool drawAllColliders,
+                            const Entity* selectedEntities, const size_t selectedEntityCount,
+                            const bool drawGrid) {
     if (dl == nullptr || viewportSize.x < 16.0F || viewportSize.y < 16.0F) {
         return;
     }
@@ -460,8 +492,40 @@ void drawViewportWireframes(ImDrawList* dl, const ImVec2 viewportOrigin, const I
     dl->PushClipRect(viewportOrigin, ImVec2{viewportOrigin.x + viewportSize.x, viewportOrigin.y + viewportSize.y},
                      true);
 
+    if (drawGrid) {
+        const int gridCenterX = static_cast<int>(std::floor(camera.position.x / 10.0F)) * 10;
+        const int gridCenterZ = static_cast<int>(std::floor(camera.position.z / 10.0F)) * 10;
+        constexpr int kGridRadius = 50;
+        for (int offset = -kGridRadius; offset <= kGridRadius; ++offset) {
+            const int gx = gridCenterX + offset;
+            const int gz = gridCenterZ + offset;
+            const bool majorX = (gx % 10) == 0;
+            const bool majorZ = (gz % 10) == 0;
+            const ImU32 colX = gx == 0 ? IM_COL32(204, 68, 72, 70)
+                                       : (majorX ? IM_COL32(255, 255, 255, 34) : IM_COL32(255, 255, 255, 14));
+            const ImU32 colZ = gz == 0 ? IM_COL32(68, 128, 214, 70)
+                                       : (majorZ ? IM_COL32(255, 255, 255, 34) : IM_COL32(255, 255, 255, 14));
+            drawLine3D(dl, viewProj, viewportOrigin, viewportSize,
+                       glm::vec3{static_cast<float>(gx), 0.0F, static_cast<float>(gridCenterZ - kGridRadius)},
+                       glm::vec3{static_cast<float>(gx), 0.0F, static_cast<float>(gridCenterZ + kGridRadius)}, colX,
+                       majorX ? 1.2F : 1.0F);
+            drawLine3D(dl, viewProj, viewportOrigin, viewportSize,
+                       glm::vec3{static_cast<float>(gridCenterX - kGridRadius), 0.0F, static_cast<float>(gz)},
+                       glm::vec3{static_cast<float>(gridCenterX + kGridRadius), 0.0F, static_cast<float>(gz)}, colZ,
+                       majorZ ? 1.2F : 1.0F);
+        }
+    }
+
     for (const auto& [e, xf] : world.query<const TransformComponent, Without<CameraComponent>>()) {
-        const bool isSelected = (e == selectedEntity);
+        bool isSelected = (e == selectedEntity);
+        if (!isSelected && selectedEntities != nullptr) {
+            for (size_t si = 0; si < selectedEntityCount; ++si) {
+                if (selectedEntities[si] == e) {
+                    isSelected = true;
+                    break;
+                }
+            }
+        }
 
         if (const auto* light = world.tryGet<PointLightComponent>(e);
             light != nullptr && !world.has<MeshComponent>(e)) {
@@ -552,6 +616,30 @@ void drawViewportWireframes(ImDrawList* dl, const ImVec2 viewportOrigin, const I
                                botCenter + (axisX * r), wireCol, thick);
                     drawLine3D(dl, viewProj, viewportOrigin, viewportSize, worldCenter - (axisY * totalHh),
                                botCenter - (axisX * r), wireCol, thick);
+                }
+            } else if (col->shape == ColliderShape::Mesh) {
+                const auto* meshComp = world.tryGet<MeshComponent>(e);
+                if (meshComp != nullptr && meshComp->asset == kGreyboxRampAsset) {
+                    const auto worldFromLocal = [&](const glm::vec3& p) {
+                        return glm::vec3{noScaleMat * glm::vec4{p * absScale, 1.0F}};
+                    };
+                    const glm::vec3 l0 = worldFromLocal(glm::vec3{-0.5F, 0.0F, -0.5F});
+                    const glm::vec3 l1 = worldFromLocal(glm::vec3{-0.5F, 0.0F, 0.5F});
+                    const glm::vec3 l2 = worldFromLocal(glm::vec3{-0.5F, 1.0F, 0.5F});
+                    const glm::vec3 r0 = worldFromLocal(glm::vec3{0.5F, 0.0F, -0.5F});
+                    const glm::vec3 r1 = worldFromLocal(glm::vec3{0.5F, 0.0F, 0.5F});
+                    const glm::vec3 r2 = worldFromLocal(glm::vec3{0.5F, 1.0F, 0.5F});
+                    const std::array<std::array<glm::vec3, 2>, 9> rampEdges{{
+                        {l0, l1}, {l1, l2}, {l2, l0}, {r0, r1}, {r1, r2}, {r2, r0},
+                        {l0, r0}, {l1, r1}, {l2, r2},
+                    }};
+                    for (const auto& edge : rampEdges) {
+                        drawLine3D(dl, viewProj, viewportOrigin, viewportSize, edge[0], edge[1], wireCol, thick);
+                    }
+                } else {
+                    const glm::vec3 he = glm::max(col->halfExtents * absScale, glm::vec3{0.05F});
+                    drawBoxWireframe(dl, viewProj, viewportOrigin, viewportSize, noScaleMat, offset, he, wireCol,
+                                     thick);
                 }
             } else {
                 const glm::vec3 he = glm::max(col->halfExtents * absScale, glm::vec3{0.05F});
