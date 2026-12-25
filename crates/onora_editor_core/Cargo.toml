@@ -1,0 +1,9 @@
+[package]
+name = "onora_editor_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+onora_engine = { path = "../onora_engine" }
+serde_json.workspace = true

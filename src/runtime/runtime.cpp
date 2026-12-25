@@ -2222,7 +2222,11 @@ auto Runtime::screenPointToRay(const glm::vec2& screenPx, glm::vec3& outOrigin, 
     if (lenSq <= 1e-8F) {
         return false;
     }
+    outOrigin = view_->camera().position;
     outDir = delta / std::sqrt(lenSq);
+    if (glm::dot(outDir, view_->camera().forward()) < 0.0F) {
+        outDir = -outDir;
+    }
     return true;
 }
 
@@ -2526,6 +2530,7 @@ void Runtime::resize(const gfx::Extent2D extent) {
     if (viewResources_) {
         viewResources_->resize(extent);
         scene_->afterResize();
+        view_->afterResize();
         return;
     }
     if (device_) {

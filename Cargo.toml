@@ -6,6 +6,9 @@ members = [
     "crates/onora_fab",
     "crates/onora",
     "crates/onora_launcher",
+    "crates/onora_engine",
+    "crates/onora_editor_core",
+    "crates/onora_editor",
 ]
 
 [workspace.package]
@@ -33,3 +36,6 @@ thiserror = "2.0.20"
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros"] }
 uuid = { version = "1.26.1", features = ["v4", "serde"] }
 walkdir = "2.5.0"
+
+[patch.crates-io]
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
