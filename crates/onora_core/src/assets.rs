@@ -100,7 +100,7 @@ impl AssetType {
             return Some(Self::InputConfig);
         }
         match path.extension()?.to_string_lossy().to_lowercase().as_str() {
-            "gltf" | "glb" => Some(Self::Mesh),
+            "gltf" | "glb" | "fbx" => Some(Self::Mesh),
             "png" | "jpg" | "jpeg" | "tga" | "exr" | "hdr" | "ktx2" | "dds" => Some(Self::Texture),
             _ => None,
         }
@@ -377,6 +377,7 @@ pub fn looks_like_file_ref(s: &str) -> bool {
     s.contains('/')
         || s.ends_with(".gltf")
         || s.ends_with(".glb")
+        || s.ends_with(".fbx")
         || s.ends_with(".png")
         || s.ends_with(".jpg")
         || s.ends_with(".jpeg")

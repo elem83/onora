@@ -188,10 +188,20 @@ fn bake_mesh_thumb_blender(
     let src_escaped = source.display().to_string().replace('\\', "\\\\").replace('\'', "\\'");
     let tmp_escaped = tmp.display().to_string().replace('\\', "\\\\").replace('\'', "\\'");
 
+    let import_op = match source
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("fbx") => format!("bpy.ops.import_scene.fbx(filepath='{src_escaped}')"),
+        _ => format!("bpy.ops.import_scene.gltf(filepath='{src_escaped}')"),
+    };
+
     let script = [
         "import bpy, mathutils".to_string(),
         "bpy.ops.wm.read_factory_settings(use_empty=True)".to_string(),
-        format!("bpy.ops.import_scene.gltf(filepath='{src_escaped}')"),
+        import_op,
         "scene = bpy.context.scene".to_string(),
         "meshes = [o for o in scene.objects if o.type == 'MESH']".to_string(),
         "if not meshes: raise RuntimeError('no mesh objects found')".to_string(),

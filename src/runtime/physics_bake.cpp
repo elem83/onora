@@ -33,6 +33,7 @@
 
 #include <blutmond.hpp>
 #include <print>
+#include <scene/fbx_loader.hpp>
 
 namespace onora {
 
@@ -221,7 +222,7 @@ auto bakePhysicsShape(const std::filesystem::path& gltfPath, const PhysicsBakeOp
     const auto t0 = std::chrono::steady_clock::now();
 
     reportProgress(options, 0.02F, "Loading glTF");
-    auto cpu = loadGltf(gltfPath);
+    auto cpu = loadScene(gltfPath);
     if (!cpu) {
         return std::unexpected(cpu.error());
     }

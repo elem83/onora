@@ -3826,8 +3826,11 @@ class EditorApp final : public onora::Application {
     }
 
     static auto isBakeableAsset(const std::string& path) -> bool {
-        const std::string ext = std::filesystem::path{path}.extension().string();
-        return ext == ".gltf" || ext == ".glb";
+        std::string ext = std::filesystem::path{path}.extension().string();
+        for (char& ch : ext) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        return ext == ".gltf" || ext == ".glb" || ext == ".fbx";
     }
 
     void startBake(const std::string& assetPath, const bool attachToEntity, const onora::Entity target) {
@@ -4642,7 +4645,7 @@ class EditorApp final : public onora::Application {
                     .assetName = {},
                     .kind = AssetKind::Prefab,
                 });
-            } else if (ext == ".gltf" || ext == ".glb") {
+            } else if (ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
                 assetEntries_.push_back({
                     .name = fname,
                     .path = entry.path().string(),

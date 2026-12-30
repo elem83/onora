@@ -43,7 +43,7 @@ auto main(int argc, char** argv) -> int {
     Args args = parse(argc, argv);
     if (args.help || args.inputs.empty()) {
         std::println(
-            "usage: gltf_physics_bake <scene.gltf|scene.glb>... [--cell N] [--max-triangles N] [--out DIR] [-v]");
+            "usage: gltf_physics_bake <scene.gltf|scene.glb|scene.fbx>... [--cell N] [--max-triangles N] [--out DIR] [-v]");
         return args.help ? 0 : 2;
     }
     args.options.verbose = true;
