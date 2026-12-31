@@ -4,10 +4,13 @@
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <imgui_internal.h>
 #include <print>
+#include <simdjson.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace onora::editor {
@@ -16,6 +19,79 @@ namespace {
 
 ImFont* gUiFont = nullptr;
 ImFont* gMonoFont = nullptr;
+
+struct ThemeColors {
+    ImU32 bgVoid = palette::kBgVoid;
+    ImU32 bgPanel = palette::kBgPanel;
+    ImU32 bgWell = palette::kBgWell;
+    ImU32 bgHover = palette::kBgHover;
+    ImU32 bgActive = palette::kBgActive;
+    ImU32 border = palette::kBorder;
+    ImU32 borderFocus = palette::kBorderFocus;
+    ImU32 textPrimary = palette::kTextPrimary;
+    ImU32 textSecondary = palette::kTextSecondary;
+    ImU32 textMuted = palette::kTextMuted;
+    ImU32 accent = palette::kAccent;
+    ImU32 accentHover = palette::kAccentHover;
+};
+
+auto parseHexColor(std::string_view hex, const ImU32 fallback) -> ImU32 {
+    if (hex.size() != 7 || hex[0] != '#') {
+        return fallback;
+    }
+    char buf[7];
+    for (size_t i = 0; i < 6; ++i) {
+        buf[i] = hex[i + 1];
+    }
+    buf[6] = '\0';
+    char* end = nullptr;
+    const unsigned long rgb = std::strtoul(buf, &end, 16);
+    if (end != buf + 6) {
+        return fallback;
+    }
+    const ImU32 r = static_cast<ImU32>((rgb >> 16U) & 0xFFU);
+    const ImU32 g = static_cast<ImU32>((rgb >> 8U) & 0xFFU);
+    const ImU32 b = static_cast<ImU32>(rgb & 0xFFU);
+    return IM_COL32(r, g, b, 255);
+}
+
+auto loadDesignTokens() -> ThemeColors {
+    ThemeColors t;
+    std::error_code ec;
+    const std::filesystem::path tokenPath = "assets/design-tokens.json";
+    if (!std::filesystem::is_regular_file(tokenPath, ec)) {
+        return t;
+    }
+    simdjson::dom::parser parser;
+    simdjson::dom::element doc;
+    if (parser.load(tokenPath.string()).get(doc) != simdjson::SUCCESS) {
+        return t;
+    }
+    simdjson::dom::element colors;
+    if (doc["editorColors"].get(colors) != simdjson::SUCCESS &&
+        doc["colors"].get(colors) != simdjson::SUCCESS) {
+        return t;
+    }
+    auto apply = [&](const char* key, ImU32& target) {
+        std::string_view hex;
+        if (colors[key].get(hex) == simdjson::SUCCESS) {
+            target = parseHexColor(hex, target);
+        }
+    };
+    apply("bgVoid", t.bgVoid);
+    apply("bgPanel", t.bgPanel);
+    apply("bgWell", t.bgWell);
+    apply("bgHover", t.bgHover);
+    apply("bgActive", t.bgActive);
+    apply("border", t.border);
+    apply("borderFocus", t.borderFocus);
+    apply("textPrimary", t.textPrimary);
+    apply("textSecondary", t.textSecondary);
+    apply("textMuted", t.textMuted);
+    apply("accent", t.accent);
+    apply("accentHover", t.accentHover);
+    return t;
+}
 
 auto withAlpha(const ImU32 col, const int alpha) -> ImVec4 {
     const ImU32 masked = (col & 0x00FFFFFFU) | (static_cast<ImU32>(alpha) << 24U);
@@ -46,6 +122,7 @@ void applyEditorTheme(GLFWwindow* window) {
 
     ImGuiStyle& s = ImGui::GetStyle();
     s = ImGuiStyle{};
+    s.ButtonTextAlign = ImVec2{0.5F, 0.5F};
 
     s.WindowRounding = 2.0F;
     s.ChildRounding = 2.0F;
@@ -73,72 +150,73 @@ void applyEditorTheme(GLFWwindow* window) {
     s.WindowMenuButtonPosition = ImGuiDir_None;
     s.DockingSeparatorSize = 1.0F;
 
+    const ThemeColors t = loadDesignTokens();
     ImVec4* c = s.Colors;
-    c[ImGuiCol_Text] = ImColor(palette::kTextPrimary);
-    c[ImGuiCol_TextDisabled] = ImColor(palette::kTextMuted);
-    c[ImGuiCol_WindowBg] = ImColor(palette::kBgPanel);
-    c[ImGuiCol_ChildBg] = ImColor(palette::kBgVoid);
-    c[ImGuiCol_PopupBg] = ImColor(palette::kBgWell);
-    c[ImGuiCol_Border] = ImColor(palette::kBorder);
+    c[ImGuiCol_Text] = ImColor(t.textPrimary);
+    c[ImGuiCol_TextDisabled] = ImColor(t.textMuted);
+    c[ImGuiCol_WindowBg] = ImColor(t.bgPanel);
+    c[ImGuiCol_ChildBg] = ImColor(t.bgVoid);
+    c[ImGuiCol_PopupBg] = ImColor(t.bgWell);
+    c[ImGuiCol_Border] = ImColor(t.border);
     c[ImGuiCol_BorderShadow] = ImVec4{0.0F, 0.0F, 0.0F, 0.0F};
 
-    c[ImGuiCol_FrameBg] = ImColor(palette::kBgWell);
-    c[ImGuiCol_FrameBgHovered] = ImColor(palette::kBgHover);
-    c[ImGuiCol_FrameBgActive] = ImColor(palette::kBgActive);
+    c[ImGuiCol_FrameBg] = ImColor(t.bgWell);
+    c[ImGuiCol_FrameBgHovered] = ImColor(t.bgHover);
+    c[ImGuiCol_FrameBgActive] = ImColor(t.bgActive);
 
-    c[ImGuiCol_TitleBg] = ImColor(palette::kBgVoid);
-    c[ImGuiCol_TitleBgActive] = ImColor(palette::kBgVoid);
-    c[ImGuiCol_TitleBgCollapsed] = ImColor(palette::kBgVoid);
-    c[ImGuiCol_MenuBarBg] = ImColor(palette::kBgVoid);
+    c[ImGuiCol_TitleBg] = ImColor(t.bgVoid);
+    c[ImGuiCol_TitleBgActive] = ImColor(t.bgVoid);
+    c[ImGuiCol_TitleBgCollapsed] = ImColor(t.bgVoid);
+    c[ImGuiCol_MenuBarBg] = ImColor(t.bgVoid);
 
-    c[ImGuiCol_ScrollbarBg] = ImColor(palette::kBgVoid);
-    c[ImGuiCol_ScrollbarGrab] = ImColor(IM_COL32(48, 48, 56, 255));
-    c[ImGuiCol_ScrollbarGrabHovered] = ImColor(IM_COL32(72, 72, 84, 255));
-    c[ImGuiCol_ScrollbarGrabActive] = ImColor(palette::kAccent);
+    c[ImGuiCol_ScrollbarBg] = ImColor(t.bgVoid);
+    c[ImGuiCol_ScrollbarGrab] = ImColor(IM_COL32(38, 38, 42, 255));
+    c[ImGuiCol_ScrollbarGrabHovered] = ImColor(IM_COL32(56, 56, 62, 255));
+    c[ImGuiCol_ScrollbarGrabActive] = ImColor(t.accent);
 
-    c[ImGuiCol_CheckMark] = ImColor(palette::kAccent);
-    c[ImGuiCol_SliderGrab] = ImColor(palette::kTextSecondary);
-    c[ImGuiCol_SliderGrabActive] = ImColor(palette::kAccent);
+    c[ImGuiCol_CheckMark] = ImColor(t.accent);
+    c[ImGuiCol_SliderGrab] = ImColor(t.textSecondary);
+    c[ImGuiCol_SliderGrabActive] = ImColor(t.accent);
 
-    c[ImGuiCol_Button] = ImColor(palette::kBgWell);
-    c[ImGuiCol_ButtonHovered] = ImColor(palette::kBgHover);
-    c[ImGuiCol_ButtonActive] = ImColor(palette::kBgActive);
+    c[ImGuiCol_Button] = ImColor(t.bgWell);
+    c[ImGuiCol_ButtonHovered] = ImColor(t.bgHover);
+    c[ImGuiCol_ButtonActive] = ImColor(t.bgActive);
 
-    c[ImGuiCol_Header] = withAlpha(palette::kAccent, 38);
-    c[ImGuiCol_HeaderHovered] = ImColor(palette::kBgHover);
-    c[ImGuiCol_HeaderActive] = withAlpha(palette::kAccent, 68);
+    c[ImGuiCol_Header] = withAlpha(t.accent, 38);
+    c[ImGuiCol_HeaderHovered] = ImColor(t.bgHover);
+    c[ImGuiCol_HeaderActive] = withAlpha(t.accent, 68);
 
-    c[ImGuiCol_Separator] = ImColor(palette::kBorder);
-    c[ImGuiCol_SeparatorHovered] = ImColor(palette::kBorderFocus);
-    c[ImGuiCol_SeparatorActive] = ImColor(palette::kAccent);
+    c[ImGuiCol_Separator] = ImColor(t.border);
+    c[ImGuiCol_SeparatorHovered] = ImColor(t.borderFocus);
+    c[ImGuiCol_SeparatorActive] = ImColor(t.accent);
 
     c[ImGuiCol_ResizeGrip] = ImVec4{0.0F, 0.0F, 0.0F, 0.0F};
-    c[ImGuiCol_ResizeGripHovered] = withAlpha(palette::kAccent, 120);
-    c[ImGuiCol_ResizeGripActive] = ImColor(palette::kAccent);
+    c[ImGuiCol_ResizeGripHovered] = withAlpha(t.accent, 120);
+    c[ImGuiCol_ResizeGripActive] = ImColor(t.accent);
 
-    c[ImGuiCol_Tab] = ImColor(palette::kBgVoid);
-    c[ImGuiCol_TabHovered] = ImColor(palette::kBgHover);
-    c[ImGuiCol_TabSelected] = ImColor(palette::kBgPanel);
-    c[ImGuiCol_TabSelectedOverline] = ImColor(palette::kAccent);
-    c[ImGuiCol_TabDimmed] = ImColor(palette::kBgVoid);
-    c[ImGuiCol_TabDimmedSelected] = ImColor(palette::kBgPanel);
+    c[ImGuiCol_Tab] = ImColor(t.bgVoid);
+    c[ImGuiCol_TabHovered] = ImColor(t.bgHover);
+    c[ImGuiCol_TabSelected] = ImColor(t.bgPanel);
+    c[ImGuiCol_TabSelectedOverline] = ImColor(t.accent);
+    c[ImGuiCol_TabDimmed] = ImColor(t.bgVoid);
+    c[ImGuiCol_TabDimmedSelected] = ImColor(t.bgPanel);
     c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4{0.0F, 0.0F, 0.0F, 0.0F};
 
-    c[ImGuiCol_DockingPreview] = withAlpha(palette::kAccent, 95);
-    c[ImGuiCol_DockingEmptyBg] = ImColor(palette::kBgVoid);
+    c[ImGuiCol_DockingPreview] = withAlpha(t.accent, 95);
+    c[ImGuiCol_DockingEmptyBg] = ImColor(t.bgVoid);
 
-    c[ImGuiCol_TableHeaderBg] = ImColor(palette::kBgWell);
-    c[ImGuiCol_TableBorderStrong] = ImColor(palette::kBorder);
-    c[ImGuiCol_TableBorderLight] = ImColor(IM_COL32(28, 28, 34, 255));
+    c[ImGuiCol_TableHeaderBg] = ImColor(t.bgWell);
+    c[ImGuiCol_TableBorderStrong] = ImColor(t.border);
+    c[ImGuiCol_TableBorderLight] = ImColor(IM_COL32(24, 24, 27, 255));
     c[ImGuiCol_TableRowBg] = ImVec4{0.0F, 0.0F, 0.0F, 0.0F};
     c[ImGuiCol_TableRowBgAlt] = ImVec4{1.0F, 1.0F, 1.0F, 0.018F};
 
-    c[ImGuiCol_PlotLines] = ImColor(palette::kAccent);
-    c[ImGuiCol_PlotLinesHovered] = ImColor(palette::kAccentHover);
-    c[ImGuiCol_PlotHistogram] = ImColor(palette::kAccent);
-    c[ImGuiCol_TextSelectedBg] = withAlpha(palette::kAccent, 85);
-    c[ImGuiCol_NavHighlight] = ImColor(palette::kAccent);
-    c[ImGuiCol_DragDropTarget] = ImColor(palette::kAccent);
+    c[ImGuiCol_PlotLines] = ImColor(t.accent);
+    c[ImGuiCol_PlotLinesHovered] = ImColor(t.accentHover);
+    c[ImGuiCol_PlotHistogram] = ImColor(t.accent);
+    c[ImGuiCol_TextSelectedBg] = withAlpha(t.accent, 85);
+    c[ImGuiCol_NavHighlight] = ImColor(t.accent);
+    c[ImGuiCol_DragDropTarget] = ImColor(t.accent);
 
     s.ScaleAllSizes(scale);
 
@@ -193,6 +271,21 @@ void sectionLabel(const char* label) {
     ImGui::TextUnformatted(label);
     ImGui::PopStyleColor();
     ImGui::Separator();
+}
+
+auto actionButton(const char* label, const float width, const bool danger) -> bool {
+    if (danger) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImColor(palette::kStopRed).Value);
+    }
+    const bool pressed = ImGui::Button(label, ImVec2{width, ImGui::GetFrameHeight()});
+    if (danger) {
+        ImGui::PopStyleColor();
+    }
+    return pressed;
+}
+
+auto fullWidthButton(const char* label, const bool danger) -> bool {
+    return actionButton(label, std::max(ImGui::GetContentRegionAvail().x, 80.0F), danger);
 }
 
 auto drawVec3Control(const char* label, glm::vec3& values, const float resetValue, const float speed,

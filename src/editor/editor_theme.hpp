@@ -37,18 +37,18 @@ inline constexpr const char* kGpu = "\uf2db";
 
 namespace palette {
 
-inline constexpr ImU32 kBgVoid = IM_COL32(10, 10, 12, 255);
-inline constexpr ImU32 kBgPanel = IM_COL32(17, 17, 20, 255);
-inline constexpr ImU32 kBgWell = IM_COL32(23, 23, 27, 255);
-inline constexpr ImU32 kBgHover = IM_COL32(32, 32, 38, 255);
-inline constexpr ImU32 kBgActive = IM_COL32(41, 41, 49, 255);
-inline constexpr ImU32 kBorder = IM_COL32(39, 39, 46, 255);
-inline constexpr ImU32 kBorderFocus = IM_COL32(68, 68, 80, 255);
-inline constexpr ImU32 kTextPrimary = IM_COL32(236, 238, 242, 255);
-inline constexpr ImU32 kTextSecondary = IM_COL32(142, 146, 156, 255);
-inline constexpr ImU32 kTextMuted = IM_COL32(92, 96, 106, 255);
-inline constexpr ImU32 kAccent = IM_COL32(217, 107, 79, 255);
-inline constexpr ImU32 kAccentHover = IM_COL32(235, 126, 98, 255);
+inline constexpr ImU32 kBgVoid = IM_COL32(6, 6, 7, 255);
+inline constexpr ImU32 kBgPanel = IM_COL32(12, 12, 13, 255);
+inline constexpr ImU32 kBgWell = IM_COL32(8, 8, 9, 255);
+inline constexpr ImU32 kBgHover = IM_COL32(28, 28, 31, 255);
+inline constexpr ImU32 kBgActive = IM_COL32(40, 40, 44, 255);
+inline constexpr ImU32 kBorder = IM_COL32(26, 26, 29, 255);
+inline constexpr ImU32 kBorderFocus = IM_COL32(219, 222, 225, 255);
+inline constexpr ImU32 kTextPrimary = IM_COL32(242, 243, 245, 255);
+inline constexpr ImU32 kTextSecondary = IM_COL32(181, 186, 193, 255);
+inline constexpr ImU32 kTextMuted = IM_COL32(128, 132, 142, 255);
+inline constexpr ImU32 kAccent = IM_COL32(242, 243, 245, 255);
+inline constexpr ImU32 kAccentHover = IM_COL32(255, 255, 255, 255);
 inline constexpr ImU32 kPlayGreen = IM_COL32(62, 196, 134, 255);
 inline constexpr ImU32 kStopRed = IM_COL32(224, 82, 82, 255);
 inline constexpr ImU32 kWarnAmber = IM_COL32(229, 174, 62, 255);
@@ -61,6 +61,8 @@ auto uiFont() -> ImFont*;
 auto monoFont() -> ImFont*;
 
 void sectionLabel(const char* label);
+auto actionButton(const char* label, float width = 0.0F, bool danger = false) -> bool;
+auto fullWidthButton(const char* label, bool danger = false) -> bool;
 auto drawVec3Control(const char* label, glm::vec3& values, float resetValue = 0.0F, float speed = 0.05F,
                      float columnWidth = 88.0F) -> bool;
 

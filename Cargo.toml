@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/onora_core",
+    "crates/onora_daemon",
+    "crates/onora_fab",
+    "crates/onora",
+    "crates/onora_launcher",
+    "crates/onora_engine",
+    "crates/onora_editor_core",
+    "crates/onora_editor",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+chrono = { version = "0.4.42", features = ["serde"] }
+clap = { version = "4.5.54", features = ["derive"] }
+crossterm = "0.29.0"
+dirs = "6.0.0"
+egs-api = "0.14.0"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+notify = "8.0.0"
+ratatui = "0.30.2"
+reqwest = { version = "0.13", default-features = false }
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+sha2 = "0.10.9"
+tempfile = "3.23.0"
+thiserror = "2.0.20"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros"] }
+uuid = { version = "1.26.1", features = ["v4", "serde"] }
+walkdir = "2.5.0"
+
+[patch.crates-io]
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }

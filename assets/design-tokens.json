@@ -1,0 +1,76 @@
+{
+  "version": 3,
+  "style": "unity-hub-grayscale",
+  "font": {
+    "ui": "Geist",
+    "mono": "Geist Mono",
+    "weights": {
+      "regular": 400,
+      "medium": 500,
+      "semibold": 600,
+      "bold": 700
+    },
+    "sizes": {
+      "micro": 11,
+      "small": 12,
+      "body": 13,
+      "title": 15
+    }
+  },
+  "colors": {
+    "bgApp": "#111112",
+    "bgSidebar": "#0a0a0b",
+    "bgPanel": "#1e1f22",
+    "bgWell": "#0c0c0d",
+    "bgHover": "#222225",
+    "bgSelected": "#29292d",
+    "border": "#1f1f22",
+    "borderStrong": "#3a3a40",
+    "textPrimary": "#f2f3f5",
+    "textSecondary": "#b5bac1",
+    "textMuted": "#80848e",
+    "focus": "#dbdee1",
+    "btnPrimaryBg": "#ffffff",
+    "btnPrimaryHover": "#e3e5e8",
+    "btnPrimaryText": "#0a0a0b",
+    "btnSecondaryBg": "#2a2a2e",
+    "btnSecondaryHover": "#3a3a40",
+    "rowActiveBg": "#1c1c1f"
+  },
+  "spacing": {
+    "xs": 4,
+    "sm": 6,
+    "md": 8,
+    "lg": 12,
+    "xl": 16,
+    "xxl": 20
+  },
+  "radii": {
+    "control": 4,
+    "panel": 4
+  },
+  "sizes": {
+    "topbar": 46,
+    "row": 42,
+    "listRow": 34,
+    "tableHead": 28,
+    "input": 28,
+    "button": 28,
+    "nav": 32,
+    "status": 26
+  },
+  "editorColors": {
+    "bgVoid": "#060607",
+    "bgPanel": "#0c0c0d",
+    "bgWell": "#080809",
+    "bgHover": "#1c1c1f",
+    "bgActive": "#28282c",
+    "border": "#1a1a1d",
+    "borderFocus": "#dbdee1",
+    "textPrimary": "#f2f3f5",
+    "textSecondary": "#b5bac1",
+    "textMuted": "#80848e",
+    "accent": "#f2f3f5",
+    "accentHover": "#ffffff"
+  }
+}

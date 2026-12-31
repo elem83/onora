@@ -1,0 +1,17 @@
+[package]
+name = "onora_editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["linked"]
+linked = ["onora_engine/linked"]
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+gpui_renderer_wgpu = "0.3.0"
+image = { workspace = true }
+onora_editor_core = { path = "../onora_editor_core" }
+onora_engine = { path = "../onora_engine" }

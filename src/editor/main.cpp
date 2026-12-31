@@ -5,12 +5,16 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "editor/command_palette.hpp"
+#include "editor/daemon_client.hpp"
 #include "editor/editor_theme.hpp"
 #include "editor/material_editor.hpp"
 #include "editor/viewport_overlay.hpp"
 #include "runtime/application.hpp"
+#include "runtime/mesh_primitives.hpp"
 #include "runtime/entrypoint.hpp"
 #include "runtime/physics_bake.hpp"
+#include <simdjson.h>
 
 #include <GLFW/glfw3.h>
 #define GLM_ENABLE_EXPERIMENTAL
@@ -20,8 +24,10 @@
 #include <atomic>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <mutex>
 #include <print>
+#include <span>
 #include <thread>
 #include <unordered_map>
 #include <glm/glm.hpp>
@@ -31,9 +37,16 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <memory>
+#include <stb_image.h>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#ifdef BLUTMOND_BACKEND_VULKAN
+#include "gfx/backend/vulkan/context_vulkan.hpp"
+#include "gfx/backend/vulkan/mapping.hpp"
+#include <imgui_impl_vulkan.h>
+#endif
 
 namespace {
 
@@ -44,6 +57,23 @@ enum class GizmoTool : uint8_t {
     Move,
     Rotate,
     Scale,
+};
+
+enum class ToolIcon : uint8_t {
+    Select,
+    Move,
+    Rotate,
+    Scale,
+};
+
+enum class GreyboxShape : uint8_t {
+    None,
+    Box,
+    Floor,
+    Stairs,
+    Ramp,
+    DoorOpening,
+    WindowOpening,
 };
 
 constexpr const char* kHierarchyTitle = "HIERARCHY";
@@ -501,20 +531,17 @@ void drawMaterialShaderPanel(onora::Runtime& runtime, const onora::Entity entity
                 if (effect != nullptr) {
                     (void)drawShaderParamsGrouped(effect, instance->params);
                 }
-                if (libraryInstance && ImGui::SmallButton("Save Material Instance File")) {
+                if (libraryInstance && onora::editor::fullWidthButton("Save Material Instance File")) {
                     (void)runtime.saveLibraryMaterialInstance(instance->name);
                 }
-                if (libraryInstance && ImGui::SmallButton("Save Parent Material File")) {
+                if (libraryInstance && onora::editor::fullWidthButton("Save Parent Material File")) {
                     (void)runtime.saveLibraryMaterialAsset(asset.name);
                 }
-                if (openInMaterialEditor != nullptr && ImGui::SmallButton("Open in Material Editor")) {
+                if (openInMaterialEditor != nullptr && onora::editor::fullWidthButton("Open in Material Editor")) {
                     *openInMaterialEditor = instance->name;
                 }
-                if (openInMaterialEditor != nullptr) {
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Open Parent Graph")) {
-                        *openInMaterialEditor = asset.name;
-                    }
+                if (openInMaterialEditor != nullptr && onora::editor::fullWidthButton("Open Parent Graph")) {
+                    *openInMaterialEditor = asset.name;
                 }
                 if (!binding.params.empty()) {
                     if (ImGui::TreeNodeEx("Binding Overrides", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -539,13 +566,13 @@ void drawMaterialShaderPanel(onora::Runtime& runtime, const onora::Entity entity
                 if (effect != nullptr) {
                     (void)drawShaderParamsGrouped(effect, asset.params);
                 }
-                if (libraryAsset && ImGui::SmallButton("Save Material Asset File")) {
+                if (libraryAsset && onora::editor::fullWidthButton("Save Material Asset File")) {
                     (void)runtime.saveLibraryMaterialAsset(asset.name);
                 }
-                if (openInMaterialEditor != nullptr && ImGui::SmallButton("Open in Material Editor")) {
+                if (openInMaterialEditor != nullptr && onora::editor::fullWidthButton("Open in Material Editor")) {
                     *openInMaterialEditor = asset.name;
                 }
-                if (libraryAsset && ImGui::SmallButton("Create Material Instance")) {
+                if (libraryAsset && onora::editor::fullWidthButton("Create Material Instance")) {
                     const std::string parentName = asset.name;
                     const std::string instanceName = uniqueAssetName(runtime, parentName + "_inst");
                     if (runtime.createMaterialInstance(parentName, instanceName)) {
@@ -587,7 +614,7 @@ void drawMaterialShaderPanel(onora::Runtime& runtime, const onora::Entity entity
             if (effect != nullptr) {
                 (void)drawShaderParamsGrouped(effect, binding.params);
             }
-            if (ImGui::SmallButton("Save as Material Asset")) {
+            if (onora::editor::fullWidthButton("Save as Material Asset")) {
                 onora::SceneMaterialAsset asset;
                 asset.name = uniqueAssetName(runtime, entityName);
                 asset.shader = binding.shader;
@@ -609,7 +636,7 @@ void drawMaterialShaderPanel(onora::Runtime& runtime, const onora::Entity entity
                 }
             }
         }
-        if (ImGui::SmallButton("Remove Material")) {
+        if (onora::editor::fullWidthButton("Remove Material", true)) {
             removeIdx = static_cast<int>(bi);
         }
         ImGui::PopID();
@@ -634,7 +661,7 @@ void drawMaterialShaderPanel(onora::Runtime& runtime, const onora::Entity entity
     if (matches.empty()) {
         ImGui::TextDisabled("No material shader assigned");
     }
-    if (ImGui::Button("+ Add Material Shader")) {
+    if (onora::editor::fullWidthButton("+ Add Material Shader")) {
         ImGui::OpenPopup("##addMaterialShader");
     }
     if (ImGui::BeginPopup("##addMaterialShader")) {
@@ -679,7 +706,7 @@ void drawPostProcessPanel(onora::Runtime& runtime) {
             if (effect != nullptr) {
                 (void)drawShaderParams(effect, post.params);
             }
-            if (ImGui::SmallButton("Remove Post Process")) {
+            if (onora::editor::fullWidthButton("Remove Post Process", true)) {
                 removeIdx = static_cast<int>(pi);
             }
             ImGui::TreePop();
@@ -693,7 +720,7 @@ void drawPostProcessPanel(onora::Runtime& runtime) {
     if (config.posts.empty()) {
         ImGui::TextDisabled("No post processes");
     }
-    if (ImGui::Button("+ Add Post Process")) {
+    if (onora::editor::fullWidthButton("+ Add Post Process")) {
         ImGui::OpenPopup("##addPostProcess");
     }
     if (ImGui::BeginPopup("##addPostProcess")) {
@@ -720,7 +747,7 @@ void drawPostProcessPanel(onora::Runtime& runtime) {
         }
         ImGui::EndPopup();
     }
-    if (ImGui::Button("Reload Shaders")) {
+    if (onora::editor::fullWidthButton("Reload Shaders")) {
         (void)shaderCatalog(true);
         runtime.reloadShaders();
     }
@@ -753,8 +780,14 @@ class EditorApp final : public onora::Application {
         if (std::filesystem::exists("assets/input.json")) {
             (void)runtime().input().loadConfig("assets/input.json");
         }
+        if (const char* sock = std::getenv("ONORA_DAEMON_SOCKET"); sock != nullptr && sock[0] != '\0') {
+            daemonClient_.setSocketPath(sock);
+        }
         runtime().input().setContextEnabled("Gameplay", false);
         refreshAssetsList();
+        if (!runtime().lastLoadError().empty()) {
+            showToast("Scene load failed: " + runtime().lastLoadError());
+        }
     }
 
     void onUpdate(const float dt) override {
@@ -763,7 +796,23 @@ class EditorApp final : public onora::Application {
         frameHistory_[frameHistoryIndex_] = smoothedFrameMs();
         frameHistoryIndex_ = (frameHistoryIndex_ + 1) % frameHistory_.size();
 
+        if (runtime().physicsRebuildInProgress()) {
+            runtime().pollPhysicsRebuild();
+            if (runtime().physicsRebuildInProgress()) {
+                return;
+            }
+            runtime().view().resetHistory();
+        }
+
         pollGameModuleWatcher(dt);
+        if (!playing_) {
+            std::string daemonMsg;
+            if (daemonClient_.pollForUpdates(dt, daemonMsg)) {
+                refreshAssetsList();
+                runtime().reloadMaterialAssets();
+                showToast(std::move(daemonMsg));
+            }
+        }
 
         if (playing_) {
             if (runtime().input().isActionPressed("Quit")) {
@@ -800,6 +849,9 @@ class EditorApp final : public onora::Application {
         if (showMaterialEditor_) {
             materialEditor_.draw(runtime(), &showMaterialEditor_);
         }
+        commandPalette_.draw();
+        drawToast();
+        drawPhysicsBuildPopup();
     }
 
    private:
@@ -827,7 +879,65 @@ class EditorApp final : public onora::Application {
         redoStack_.clear();
         sceneDirty_ = false;
         gizmoEditing_ = false;
+        resizeDragging_ = false;
+        resizeDirty_ = false;
+        openingDragging_ = false;
+        boxSelecting_ = false;
         inspectorEditing_ = false;
+    }
+
+    auto isEntitySelected(const onora::Entity entity) const -> bool {
+        if (entity.isNull() || selectionKind_ != SelectionKind::Entity) {
+            return false;
+        }
+        return std::find(selectedEntities_.begin(), selectedEntities_.end(), entity) != selectedEntities_.end();
+    }
+
+    void setEntitySelection(const onora::Entity entity) {
+        selectionKind_ = SelectionKind::Entity;
+        selectedEntities_.clear();
+        selectedEntity_ = entity;
+        if (!entity.isNull()) {
+            selectedEntities_.push_back(entity);
+        }
+    }
+
+    void setSelection(const SelectionKind kind, const onora::Entity entity) {
+        selectionKind_ = kind;
+        selectedEntity_ = entity;
+        selectedEntities_.clear();
+        if (kind == SelectionKind::Entity && !entity.isNull()) {
+            selectedEntities_.push_back(entity);
+        }
+    }
+
+    void setEntitySelectionList(std::vector<onora::Entity> entities) {
+        selectionKind_ = SelectionKind::Entity;
+        selectedEntities_ = std::move(entities);
+        selectedEntity_ = selectedEntities_.empty() ? onora::Entity::null() : selectedEntities_.back();
+    }
+
+    void toggleEntitySelection(const onora::Entity entity) {
+        if (entity.isNull()) {
+            return;
+        }
+        if (selectionKind_ != SelectionKind::Entity) {
+            setEntitySelection(entity);
+            return;
+        }
+        const auto it = std::find(selectedEntities_.begin(), selectedEntities_.end(), entity);
+        if (it != selectedEntities_.end()) {
+            selectedEntities_.erase(it);
+            if (selectedEntity_ == entity) {
+                selectedEntity_ = selectedEntities_.empty() ? onora::Entity::null() : selectedEntities_.back();
+            }
+        } else {
+            selectedEntities_.push_back(entity);
+            selectedEntity_ = entity;
+        }
+        if (selectedEntities_.empty()) {
+            selectedEntity_ = onora::Entity::null();
+        }
     }
 
     void restoreWithSelection(const onora::SceneData& state) {
@@ -838,11 +948,11 @@ class EditorApp final : public onora::Application {
             }
         }
         runtime().restoreSceneData(state);
-        selectedEntity_ = onora::Entity::null();
+        setEntitySelection(onora::Entity::null());
         if (!prevName.empty()) {
             for (const auto& [e, nc] : runtime().world().query<const onora::NameComponent>()) {
                 if (nc.name == prevName) {
-                    selectedEntity_ = e;
+                    setEntitySelection(e);
                     break;
                 }
             }
@@ -906,71 +1016,146 @@ class EditorApp final : public onora::Application {
 
     auto duplicateSelectedEntity() -> onora::Entity {
         auto& world = runtime().world();
-        if (!world.valid(selectedEntity_) || selectionKind_ != SelectionKind::Entity) {
+        if (selectionKind_ != SelectionKind::Entity) {
+            return onora::Entity::null();
+        }
+        std::vector<onora::Entity> sources = selectedEntities_;
+        if (sources.empty() && world.valid(selectedEntity_)) {
+            sources.push_back(selectedEntity_);
+        }
+        std::vector<onora::Entity> validSources;
+        for (const onora::Entity e : sources) {
+            if (world.valid(e)) {
+                validSources.push_back(e);
+            }
+        }
+        if (validSources.empty()) {
             return onora::Entity::null();
         }
         onora::SceneData before = runtime().exportSceneData();
-        onora::SceneEntity copy;
-        if (const auto* nc = world.tryGet<onora::NameComponent>(selectedEntity_)) {
-            copy.name = nc->name + " Copy";
-        }
-        if (const auto* xf = world.tryGet<onora::TransformComponent>(selectedEntity_)) {
-            copy.position = xf->position + glm::vec3{0.5F, 0.0F, 0.0F};
-            copy.rotationDeg = xf->rotationDeg;
-            copy.scale = xf->scale;
-        }
-        if (const auto* mc = world.tryGet<onora::MeshComponent>(selectedEntity_)) {
-            copy.asset = mc->asset;
-            copy.visible = mc->visible;
-            copy.castShadows = mc->castShadows;
-        }
-        if (const auto* baked = world.tryGet<onora::BakedMeshComponent>(selectedEntity_)) {
-            copy.hasBakedMesh = true;
-            copy.bakedAsset = baked->asset;
-            copy.bakedVisible = baked->visible;
-            copy.bakedSourceTriangles = baked->sourceTriangles;
-            copy.bakedTriangles = baked->bakedTriangles;
-        }
-        if (const auto* rb = world.tryGet<onora::RigidBodyComponent>(selectedEntity_)) {
-            copy.motion = rb->motion;
-            copy.mass = rb->mass;
-            copy.restitution = rb->restitution;
-            copy.friction = rb->friction;
-            copy.lockRotationX = rb->lockRotationX;
-            copy.lockRotationY = rb->lockRotationY;
-            copy.lockRotationZ = rb->lockRotationZ;
-        }
-        if (const auto* col = world.tryGet<onora::ColliderComponent>(selectedEntity_)) {
-            copy.colliderShape = col->shape;
-            copy.colliderHalfExtents = col->halfExtents;
-            copy.colliderRadius = col->radius;
-            copy.colliderHalfHeight = col->halfHeight;
-            copy.colliderOffset = col->offset;
-            copy.isTrigger = col->isTrigger;
-        }
-        if (const auto* sc = world.tryGet<onora::ScriptComponent>(selectedEntity_)) {
-            for (const auto& slot : sc->slots) {
-                copy.scripts.push_back(slot.typeName);
+        std::vector<onora::Entity> createdEntities;
+        const float offset = greyboxShape_ != GreyboxShape::None ? std::max(greyboxGrid_, 0.05F) : 0.5F;
+        for (const onora::Entity src : validSources) {
+            onora::SceneEntity copy;
+            if (const auto* nc = world.tryGet<onora::NameComponent>(src)) {
+                copy.name = nc->name + " Copy";
+            }
+            if (const auto* xf = world.tryGet<onora::TransformComponent>(src)) {
+                copy.position = xf->position + glm::vec3{offset, 0.0F, 0.0F};
+                copy.rotationDeg = xf->rotationDeg;
+                copy.scale = xf->scale;
+            }
+            if (const auto* mc = world.tryGet<onora::MeshComponent>(src)) {
+                copy.asset = mc->asset;
+                copy.visible = mc->visible;
+                copy.castShadows = mc->castShadows;
+            }
+            if (const auto* baked = world.tryGet<onora::BakedMeshComponent>(src)) {
+                copy.hasBakedMesh = true;
+                copy.bakedAsset = baked->asset;
+                copy.bakedVisible = baked->visible;
+                copy.bakedSourceTriangles = baked->sourceTriangles;
+                copy.bakedTriangles = baked->bakedTriangles;
+            }
+            if (const auto* rb = world.tryGet<onora::RigidBodyComponent>(src)) {
+                copy.motion = rb->motion;
+                copy.mass = rb->mass;
+                copy.restitution = rb->restitution;
+                copy.friction = rb->friction;
+                copy.lockRotationX = rb->lockRotationX;
+                copy.lockRotationY = rb->lockRotationY;
+                copy.lockRotationZ = rb->lockRotationZ;
+            }
+            if (const auto* col = world.tryGet<onora::ColliderComponent>(src)) {
+                copy.colliderShape = col->shape;
+                copy.colliderHalfExtents = col->halfExtents;
+                copy.colliderRadius = col->radius;
+                copy.colliderHalfHeight = col->halfHeight;
+                copy.colliderOffset = col->offset;
+                copy.isTrigger = col->isTrigger;
+            }
+            if (const auto* sc = world.tryGet<onora::ScriptComponent>(src)) {
+                for (const auto& slot : sc->slots) {
+                    copy.scripts.push_back(slot.typeName);
+                }
+            }
+            const onora::Entity created = runtime().spawnEntity(copy);
+            if (!created.isNull()) {
+                createdEntities.push_back(created);
             }
         }
-        const onora::Entity created = runtime().spawnEntity(copy);
-        if (!created.isNull()) {
-            selectedEntity_ = created;
+        if (!createdEntities.empty()) {
+            setEntitySelectionList(createdEntities);
             pushUndo("Duplicate Entity", std::move(before), runtime().exportSceneData());
         }
-        return created;
+        return createdEntities.empty() ? onora::Entity::null() : createdEntities.back();
     }
 
     void deleteSelected() {
         auto& world = runtime().world();
-        if (!world.valid(selectedEntity_) ||
-            (selectionKind_ != SelectionKind::Entity && selectionKind_ != SelectionKind::Light)) {
+        std::vector<onora::Entity> targets;
+        if (selectionKind_ == SelectionKind::Entity) {
+            targets = selectedEntities_;
+            if (targets.empty() && world.valid(selectedEntity_)) {
+                targets.push_back(selectedEntity_);
+            }
+        } else if (selectionKind_ == SelectionKind::Light && world.valid(selectedEntity_)) {
+            targets.push_back(selectedEntity_);
+        }
+        targets.erase(std::remove_if(targets.begin(), targets.end(),
+                                     [&](const onora::Entity e) { return !world.valid(e); }),
+                      targets.end());
+        if (targets.empty()) {
             return;
         }
         onora::SceneData before = runtime().exportSceneData();
-        runtime().removeEntity(selectedEntity_);
-        selectedEntity_ = onora::Entity::null();
+        for (const onora::Entity e : targets) {
+            runtime().removeEntity(e);
+        }
+        if (selectionKind_ == SelectionKind::Entity) {
+            setEntitySelectionList({});
+        } else {
+            setSelection(selectionKind_, onora::Entity::null());
+        }
         pushUndo("Delete Selected", std::move(before), runtime().exportSceneData());
+    }
+
+    void rotateSelectedYaw(const float degrees) {
+        if (playing_ || selectionKind_ != SelectionKind::Entity) {
+            return;
+        }
+        auto& world = runtime().world();
+        std::vector<onora::Entity> targets;
+        for (const onora::Entity e : selectedEntities_) {
+            if (!world.valid(e) || !world.has<onora::TransformComponent>(e)) {
+                continue;
+            }
+            if (const auto* hier = world.tryGet<onora::HierarchyComponent>(e);
+                hier != nullptr && !hier->parent.isNull()) {
+                continue;
+            }
+            targets.push_back(e);
+        }
+        if (targets.empty()) {
+            return;
+        }
+        onora::SceneData before = runtime().exportSceneData();
+        glm::vec3 pivot{0.0F};
+        for (const onora::Entity e : targets) {
+            pivot += world.get<onora::TransformComponent>(e).position;
+        }
+        pivot /= static_cast<float>(targets.size());
+        const float rad = glm::radians(degrees);
+        const float c = std::cos(rad);
+        const float s = std::sin(rad);
+        for (const onora::Entity e : targets) {
+            auto& xf = world.get<onora::TransformComponent>(e);
+            const glm::vec3 rel = xf.position - pivot;
+            xf.position = pivot + glm::vec3{(c * rel.x) + (s * rel.z), rel.y, (-s * rel.x) + (c * rel.z)};
+            xf.rotationDeg.y += degrees;
+            runtime().syncEntity(e);
+        }
+        pushUndo("Rotate Selection", std::move(before), runtime().exportSceneData());
     }
 
     void focusSelected() {
@@ -988,14 +1173,61 @@ class EditorApp final : public onora::Application {
     }
 
     void handleGlobalShortcuts() {
-        if (playing_ || ImGui::GetIO().WantTextInput) {
-            return;
-        }
         const ImGuiIO& io = ImGui::GetIO();
         const bool ctrl = io.KeyCtrl;
         const bool shift = io.KeyShift;
 
-        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+        if (!playing_ && ctrl && ImGui::IsKeyPressed(ImGuiKey_K, false)) {
+            rebuildCommandPalette();
+            commandPalette_.toggle();
+            return;
+        }
+        if (commandPalette_.isOpen() || playing_ || io.WantTextInput) {
+            return;
+        }
+
+        if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            if (openingDragging_) {
+                openingDragging_ = false;
+                return;
+            }
+            if (greyboxDragging_) {
+                greyboxDragging_ = false;
+                return;
+            }
+            if (boxSelecting_) {
+                boxSelecting_ = false;
+                return;
+            }
+            if (greyboxShape_ != GreyboxShape::None) {
+                greyboxShape_ = GreyboxShape::None;
+                return;
+            }
+        }
+        if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_B, false)) {
+            if (shift) {
+                greyboxShape_ = static_cast<GreyboxShape>((static_cast<int>(greyboxShape_) + 1) % 7);
+            } else {
+                greyboxShape_ = GreyboxShape::Box;
+            }
+            greyboxDragging_ = false;
+            openingDragging_ = false;
+            return;
+        }
+        if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_G, false)) {
+            showGrid_ = !showGrid_;
+            return;
+        }
+
+        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_1, false)) {
+            applyLayoutPreset(LayoutPreset::Level);
+        } else if (ctrl && ImGui::IsKeyPressed(ImGuiKey_2, false)) {
+            applyLayoutPreset(LayoutPreset::Material);
+        } else if (ctrl && ImGui::IsKeyPressed(ImGuiKey_3, false)) {
+            applyLayoutPreset(LayoutPreset::Lighting);
+        } else if (ctrl && ImGui::IsKeyPressed(ImGuiKey_4, false)) {
+            applyLayoutPreset(LayoutPreset::Clean);
+        } else if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
             triggerSaveScene(shift);
         } else if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
             if (shift) {
@@ -1009,12 +1241,21 @@ class EditorApp final : public onora::Application {
             (void)duplicateSelectedEntity();
         } else if (ctrl && ImGui::IsKeyPressed(ImGuiKey_R, false) && !runtime().activeScenePath().empty()) {
             if (runtime().loadScene(runtime().activeScenePath())) {
-                selectionKind_ = SelectionKind::Entity;
-                selectedEntity_ = onora::Entity::null();
+                setEntitySelection(onora::Entity::null());
                 clearHistory();
             }
         } else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
             deleteSelected();
+        } else if (!ctrl && (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, false) ||
+                             ImGui::IsKeyPressed(ImGuiKey_RightBracket, false))) {
+            if (selectionKind_ == SelectionKind::Entity && !selectedEntities_.empty()) {
+                const float step = shift ? 90.0F : 15.0F;
+                if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, false)) {
+                    rotateSelectedYaw(-step);
+                } else {
+                    rotateSelectedYaw(step);
+                }
+            }
         } else if (!ctrl && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
             focusSelected();
         } else if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
@@ -1101,7 +1342,7 @@ class EditorApp final : public onora::Application {
         if (ImGui::BeginPopupModal("Save Scene As", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::SetNextItemWidth(360.0F);
             ImGui::InputText("Path", saveAsBuf_.data(), saveAsBuf_.size());
-            if (ImGui::Button("Save", ImVec2{100.0F, 0.0F})) {
+            if (onora::editor::actionButton("Save", 100.0F)) {
                 const std::filesystem::path target{saveAsBuf_.data()};
                 if (!target.empty() && runtime().saveScene(target)) {
                     sceneDirty_ = false;
@@ -1110,7 +1351,7 @@ class EditorApp final : public onora::Application {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2{100.0F, 0.0F})) {
+            if (onora::editor::actionButton("Cancel", 100.0F)) {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
@@ -1136,8 +1377,7 @@ class EditorApp final : public onora::Application {
             }
             if (ImGui::MenuItem("Reload Scene", "Ctrl+R", false, !playing_) && !runtime().activeScenePath().empty()) {
                 if (runtime().loadScene(runtime().activeScenePath())) {
-                    selectionKind_ = SelectionKind::Entity;
-                    selectedEntity_ = onora::Entity::null();
+                    setEntitySelection(onora::Entity::null());
                     clearHistory();
                 }
             }
@@ -1180,6 +1420,26 @@ class EditorApp final : public onora::Application {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("View")) {
+            if (ImGui::MenuItem("Command Palette...", "Ctrl+K", false, !playing_)) {
+                rebuildCommandPalette();
+                commandPalette_.open();
+            }
+            if (ImGui::BeginMenu("Layout Presets")) {
+                if (ImGui::MenuItem("Level", "Ctrl+1")) {
+                    applyLayoutPreset(LayoutPreset::Level);
+                }
+                if (ImGui::MenuItem("Material", "Ctrl+2")) {
+                    applyLayoutPreset(LayoutPreset::Material);
+                }
+                if (ImGui::MenuItem("Lighting", "Ctrl+3")) {
+                    applyLayoutPreset(LayoutPreset::Lighting);
+                }
+                if (ImGui::MenuItem("Clean", "Ctrl+4")) {
+                    applyLayoutPreset(LayoutPreset::Clean);
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
             ImGui::MenuItem("Hierarchy", nullptr, &showHierarchy_);
             ImGui::MenuItem("Inspector", nullptr, &showInspector_);
             ImGui::MenuItem("Assets", nullptr, &showAssets_);
@@ -1219,42 +1479,120 @@ class EditorApp final : public onora::Application {
                 !ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
                 if (ImGui::IsKeyPressed(ImGuiKey_Q)) {
                     activeTool_ = GizmoTool::Select;
+                    greyboxShape_ = GreyboxShape::None;
+                    greyboxDragging_ = false;
+                    openingDragging_ = false;
                 } else if (ImGui::IsKeyPressed(ImGuiKey_W)) {
                     activeTool_ = GizmoTool::Move;
+                    greyboxShape_ = GreyboxShape::None;
+                    greyboxDragging_ = false;
+                    openingDragging_ = false;
                 } else if (ImGui::IsKeyPressed(ImGuiKey_E)) {
                     activeTool_ = GizmoTool::Rotate;
+                    greyboxShape_ = GreyboxShape::None;
+                    greyboxDragging_ = false;
+                    openingDragging_ = false;
                 } else if (ImGui::IsKeyPressed(ImGuiKey_R)) {
                     activeTool_ = GizmoTool::Scale;
+                    greyboxShape_ = GreyboxShape::None;
+                    greyboxDragging_ = false;
+                    openingDragging_ = false;
                 }
             }
 
-            auto toolButton = [&](const char* icon, const char* tooltip, const GizmoTool tool) {
+            auto drawToolIcon = [](ImDrawList* dl, const ToolIcon icon, const ImVec2 center, const ImU32 color) {
+                constexpr float th = 1.6F;
+                const float cx = center.x;
+                const float cy = center.y;
+                switch (icon) {
+                    case ToolIcon::Select: {
+                        const ImVec2 points[7] = {
+                            {cx - 3.0F, cy - 4.6F}, {cx - 3.0F, cy + 2.8F}, {cx - 1.3F, cy + 1.4F},
+                            {cx + 0.4F, cy + 4.6F}, {cx + 1.8F, cy + 4.0F}, {cx + 0.1F, cy + 0.9F},
+                            {cx + 2.6F, cy + 0.6F},
+                        };
+                        dl->AddPolyline(points, 7, color, ImDrawFlags_Closed, th);
+                        break;
+                    }
+                    case ToolIcon::Move: {
+                        constexpr float arm = 5.0F;
+                        constexpr float head = 2.0F;
+                        dl->AddLine(ImVec2{cx - arm, cy}, ImVec2{cx + arm, cy}, color, th);
+                        dl->AddLine(ImVec2{cx, cy - arm}, ImVec2{cx, cy + arm}, color, th);
+                        dl->AddTriangleFilled(ImVec2{cx - arm - 0.7F, cy}, ImVec2{cx - arm + head, cy - head},
+                                              ImVec2{cx - arm + head, cy + head}, color);
+                        dl->AddTriangleFilled(ImVec2{cx + arm + 0.7F, cy}, ImVec2{cx + arm - head, cy - head},
+                                              ImVec2{cx + arm - head, cy + head}, color);
+                        dl->AddTriangleFilled(ImVec2{cx, cy - arm - 0.7F}, ImVec2{cx - head, cy - arm + head},
+                                              ImVec2{cx + head, cy - arm + head}, color);
+                        dl->AddTriangleFilled(ImVec2{cx, cy + arm + 0.7F}, ImVec2{cx - head, cy + arm - head},
+                                              ImVec2{cx + head, cy + arm - head}, color);
+                        break;
+                    }
+                    case ToolIcon::Rotate: {
+                        constexpr float radius = 4.2F;
+                        constexpr float endAngle = 1.25F;
+                        dl->PathArcTo(center, radius, -2.35F, endAngle, 18);
+                        dl->PathStroke(color, 0, th);
+                        const ImVec2 end{cx + (radius * std::cos(endAngle)), cy + (radius * std::sin(endAngle))};
+                        const ImVec2 tangent{-std::sin(endAngle), std::cos(endAngle)};
+                        const ImVec2 normal{std::cos(endAngle), std::sin(endAngle)};
+                        const ImVec2 tip{end.x + (tangent.x * 2.1F), end.y + (tangent.y * 2.1F)};
+                        dl->AddTriangleFilled(tip, ImVec2{end.x + (normal.x * 2.0F), end.y + (normal.y * 2.0F)},
+                                              ImVec2{end.x - (normal.x * 2.0F), end.y - (normal.y * 2.0F)}, color);
+                        break;
+                    }
+                    case ToolIcon::Scale: {
+                        constexpr float arm = 4.4F;
+                        dl->AddLine(ImVec2{cx - arm, cy + arm}, ImVec2{cx + arm, cy - arm}, color, th);
+                        dl->AddTriangleFilled(ImVec2{cx + arm + 0.8F, cy - arm - 0.8F},
+                                              ImVec2{cx + arm - 2.4F, cy - arm - 0.2F},
+                                              ImVec2{cx + arm + 0.2F, cy - arm + 2.4F}, color);
+                        dl->AddTriangleFilled(ImVec2{cx - arm - 0.8F, cy + arm + 0.8F},
+                                              ImVec2{cx - arm + 2.4F, cy + arm + 0.2F},
+                                              ImVec2{cx - arm - 0.2F, cy + arm - 2.4F}, color);
+                        break;
+                    }
+                }
+            };
+
+            auto toolButton = [&](const ToolIcon icon, const char* tooltip, const GizmoTool tool) {
                 const bool active = activeTool_ == tool;
-                if (active) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImColor(onora::editor::palette::kAccent).Value);
-                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImColor(onora::editor::palette::kAccentHover).Value);
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kBgVoid).Value);
-                }
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{0.0F, 0.0F});
-                if (ImGui::Button(icon, ImVec2{26.0F, 24.0F})) {
+                const ImVec2 size{26.0F, 24.0F};
+                const ImVec2 pos = ImGui::GetCursorScreenPos();
+                ImGui::InvisibleButton(tooltip, size);
+                const bool hovered = ImGui::IsItemHovered();
+                const bool held = ImGui::IsItemActive();
+                if (ImGui::IsItemClicked()) {
                     activeTool_ = tool;
+                    greyboxShape_ = GreyboxShape::None;
+                    greyboxDragging_ = false;
+                    openingDragging_ = false;
                 }
-                ImGui::PopStyleVar();
-                if (active) {
-                    ImGui::PopStyleColor(3);
-                }
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImU32 bg = active ? (hovered ? onora::editor::palette::kAccentHover : onora::editor::palette::kAccent)
+                                        : (held ? onora::editor::palette::kBgActive
+                                                : (hovered ? onora::editor::palette::kBgHover
+                                                           : onora::editor::palette::kBgWell));
+                const ImU32 border = active ? onora::editor::palette::kAccent : onora::editor::palette::kBorder;
+                const ImU32 fg = active ? onora::editor::palette::kBgVoid
+                                        : (hovered ? onora::editor::palette::kTextPrimary
+                                                   : onora::editor::palette::kTextSecondary);
+                dl->AddRectFilled(pos, ImVec2{pos.x + size.x, pos.y + size.y}, bg, 3.0F);
+                dl->AddRect(pos, ImVec2{pos.x + size.x, pos.y + size.y}, border, 3.0F);
+                drawToolIcon(dl, icon, ImVec2{pos.x + (size.x * 0.5F), pos.y + (size.y * 0.5F)}, fg);
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("%s", tooltip);
                 }
             };
 
-            toolButton(onora::editor::icons::kSelect, "Select (Q)", GizmoTool::Select);
+            toolButton(ToolIcon::Select, "Select (Q)", GizmoTool::Select);
             ImGui::SameLine(0.0F, 2.0F);
-            toolButton(onora::editor::icons::kMove, "Move (W)", GizmoTool::Move);
+            toolButton(ToolIcon::Move, "Move (W)", GizmoTool::Move);
             ImGui::SameLine(0.0F, 2.0F);
-            toolButton(onora::editor::icons::kRotate, "Rotate (E)", GizmoTool::Rotate);
+            toolButton(ToolIcon::Rotate, "Rotate (E)", GizmoTool::Rotate);
             ImGui::SameLine(0.0F, 2.0F);
-            toolButton(onora::editor::icons::kScale, "Scale (R)", GizmoTool::Scale);
+            toolButton(ToolIcon::Scale, "Scale (R)", GizmoTool::Scale);
 
             auto toggleButton = [&](const char* label, const float width, const bool active, const ImU32 activeColor,
                                     const char* tooltip) {
@@ -1264,9 +1602,7 @@ class EditorApp final : public onora::Application {
                     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImColor(activeColor).Value);
                     ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kBgVoid).Value);
                 }
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{0.0F, 0.0F});
-                const bool pressed = ImGui::Button(label, ImVec2{width, 24.0F});
-                ImGui::PopStyleVar();
+                const bool pressed = onora::editor::actionButton(label, width);
                 if (active) {
                     ImGui::PopStyleColor(4);
                 }
@@ -1296,22 +1632,89 @@ class EditorApp final : public onora::Application {
             if (toggleButton("Colliders", 76.0F, showAllColliders_, onora::editor::palette::kPlayGreen, colliderTip)) {
                 showAllColliders_ = !showAllColliders_;
             }
+            ImGui::SameLine(0.0F, 4.0F);
+            const char* gridTip = showGrid_ ? "Viewport grid is visible. Click or press G to hide it."
+                                            : "Viewport grid is hidden. Click or press G to show it.";
+            if (toggleButton("Grid", 44.0F, showGrid_, onora::editor::palette::kAccent, gridTip)) {
+                showGrid_ = !showGrid_;
+            }
+            ImGui::SameLine(0.0F, 4.0F);
+            char greyboxLabel[48];
+            if (greyboxShape_ == GreyboxShape::None) {
+                std::snprintf(greyboxLabel, sizeof(greyboxLabel), "Greybox");
+            } else {
+                std::snprintf(greyboxLabel, sizeof(greyboxLabel), "Greybox: %s", greyboxShapeName());
+            }
+            const bool greyboxActive = greyboxShape_ != GreyboxShape::None;
+            if (greyboxActive) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImColor(onora::editor::palette::kAccent).Value);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImColor(onora::editor::palette::kAccentHover).Value);
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImColor(onora::editor::palette::kAccent).Value);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kBgVoid).Value);
+            }
+            if (onora::editor::actionButton(greyboxLabel, 118.0F)) {
+                ImGui::OpenPopup("##greyboxMenu");
+            }
+            if (greyboxActive) {
+                ImGui::PopStyleColor(4);
+            }
+            if (ImGui::IsItemHovered() && ImGui::IsPopupOpen("##greyboxMenu") == false) {
+                ImGui::SetTooltip("Drag on the scene to block out geometry. B = Box, Shift+B cycles shapes, Esc exits.");
+            }
+            if (ImGui::BeginPopup("##greyboxMenu")) {
+                if (ImGui::MenuItem("Box", "B", greyboxShape_ == GreyboxShape::Box)) {
+                    greyboxShape_ = GreyboxShape::Box;
+                }
+                if (ImGui::MenuItem("Floor", nullptr, greyboxShape_ == GreyboxShape::Floor)) {
+                    greyboxShape_ = GreyboxShape::Floor;
+                }
+                if (ImGui::MenuItem("Stairs", nullptr, greyboxShape_ == GreyboxShape::Stairs)) {
+                    greyboxShape_ = GreyboxShape::Stairs;
+                }
+                if (ImGui::MenuItem("Ramp", nullptr, greyboxShape_ == GreyboxShape::Ramp)) {
+                    greyboxShape_ = GreyboxShape::Ramp;
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Door Opening", nullptr, greyboxShape_ == GreyboxShape::DoorOpening)) {
+                    greyboxShape_ = GreyboxShape::DoorOpening;
+                    greyboxDragging_ = false;
+                    openingDragging_ = false;
+                }
+                if (ImGui::MenuItem("Window Opening", nullptr, greyboxShape_ == GreyboxShape::WindowOpening)) {
+                    greyboxShape_ = GreyboxShape::WindowOpening;
+                    greyboxDragging_ = false;
+                    openingDragging_ = false;
+                }
+                ImGui::Separator();
+                ImGui::SetNextItemWidth(120.0F);
+                ImGui::InputFloat("Height", &greyboxHeight_, 0.25F, 1.0F, "%.2f m");
+                ImGui::SetNextItemWidth(120.0F);
+                ImGui::InputFloat("Grid", &greyboxGrid_, 0.25F, 1.0F, "%.2f m");
+                greyboxHeight_ = std::max(greyboxHeight_, 0.25F);
+                greyboxGrid_ = std::max(greyboxGrid_, 0.05F);
+                ImGui::Separator();
+                if (ImGui::MenuItem("Off", "Esc", greyboxShape_ == GreyboxShape::None)) {
+                    greyboxShape_ = GreyboxShape::None;
+                    greyboxDragging_ = false;
+                    openingDragging_ = false;
+                }
+                ImGui::EndPopup();
+            }
 
             const float centerStart = std::max((vp->WorkSize.x * 0.5F) - 86.0F, 340.0F);
             ImGui::SameLine(centerStart);
 
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{10.0F, 0.0F});
             if (!playing_) {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kPlayGreen).Value);
                 const std::string playLabel = std::string{onora::editor::icons::kPlay} + " Play";
-                if (ImGui::Button(playLabel.c_str(), ImVec2{76.0F, 24.0F})) {
+                if (onora::editor::actionButton(playLabel.c_str(), 76.0F)) {
                     enterPlayMode();
                 }
                 ImGui::PopStyleColor();
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kStopRed).Value);
                 const std::string stopLabel = std::string{onora::editor::icons::kStop} + " Stop";
-                if (ImGui::Button(stopLabel.c_str(), ImVec2{76.0F, 24.0F})) {
+                if (onora::editor::actionButton(stopLabel.c_str(), 76.0F)) {
                     exitPlayMode();
                 }
                 ImGui::PopStyleColor();
@@ -1323,13 +1726,12 @@ class EditorApp final : public onora::Application {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImColor(onora::editor::palette::kWarnAmber).Value);
             }
             const std::string pauseLabel = std::string{onora::editor::icons::kPause} + (paused ? " Paused" : " Pause");
-            if (ImGui::Button(pauseLabel.c_str(), ImVec2{82.0F, 24.0F})) {
+            if (onora::editor::actionButton(pauseLabel.c_str(), 82.0F)) {
                 setRenderViewPaused(!paused);
             }
             if (paused) {
                 ImGui::PopStyleColor();
             }
-            ImGui::PopStyleVar();
             if (playing_ && ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Editor preview is paused while game runs (1 view/frame limit)");
             }
@@ -1372,35 +1774,63 @@ class EditorApp final : public onora::Application {
         ImGui::PopStyleVar(3);
 
         const ImGuiID dockId = ImGui::GetID("OnoraDockSpace");
-        if (!dockBuilt_) {
+        if (rebuildDockRequested_) {
+            rebuildDockRequested_ = false;
+            dockBuilt_ = true;
+            buildDockLayout(dockId, dockSize, pendingLayoutPreset_);
+        } else if (!dockBuilt_) {
             dockBuilt_ = true;
             if (!std::filesystem::exists("imgui.ini")) {
-                buildDefaultDockLayout(dockId, dockSize);
+                buildDockLayout(dockId, dockSize, LayoutPreset::Level);
             }
         }
         ImGui::DockSpace(dockId, ImVec2{0.0F, 0.0F}, ImGuiDockNodeFlags_None);
         ImGui::End();
     }
 
-    void buildDefaultDockLayout(const ImGuiID dockId, const ImVec2 dockSize) {
+    enum class LayoutPreset : uint8_t { Level, Material, Lighting, Clean };
+
+    void buildDockLayout(const ImGuiID dockId, const ImVec2 dockSize, const LayoutPreset preset) {
         ImGui::DockBuilderRemoveNode(dockId);
         ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
         ImGui::DockBuilderSetNodeSize(dockId, dockSize);
 
         ImGuiID mainId = dockId;
-        ImGuiID leftId = 0;
-        ImGuiID rightId = 0;
-        ImGuiID bottomId = 0;
-
-        ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Left, 0.19F, &leftId, &mainId);
-        ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Right, 0.27F, &rightId, &mainId);
-        ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Down, 0.25F, &bottomId, &mainId);
-
-        ImGui::DockBuilderDockWindow(kHierarchyTitle, leftId);
-        ImGui::DockBuilderDockWindow(kInspectorTitle, rightId);
-        ImGui::DockBuilderDockWindow(kAssetsTitle, bottomId);
-        ImGui::DockBuilderDockWindow(kProfilerTitle, bottomId);
-        ImGui::DockBuilderDockWindow(kViewportTitle, mainId);
+        if (preset == LayoutPreset::Level) {
+            ImGuiID leftId = 0;
+            ImGuiID rightId = 0;
+            ImGuiID bottomId = 0;
+            ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Left, 0.19F, &leftId, &mainId);
+            ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Right, 0.25F, &rightId, &mainId);
+            ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Down, 0.25F, &bottomId, &mainId);
+            ImGui::DockBuilderDockWindow(kHierarchyTitle, leftId);
+            ImGui::DockBuilderDockWindow(kInspectorTitle, rightId);
+            ImGui::DockBuilderDockWindow(kAssetsTitle, bottomId);
+            ImGui::DockBuilderDockWindow(kProfilerTitle, bottomId);
+            ImGui::DockBuilderDockWindow(kViewportTitle, mainId);
+        } else if (preset == LayoutPreset::Material) {
+            ImGuiID rightId = 0;
+            ImGuiID bottomId = 0;
+            ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Right, 0.30F, &rightId, &mainId);
+            ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Down, 0.28F, &bottomId, &mainId);
+            ImGui::DockBuilderDockWindow(kViewportTitle, mainId);
+            ImGui::DockBuilderDockWindow(kInspectorTitle, rightId);
+            ImGui::DockBuilderDockWindow(kAssetsTitle, bottomId);
+            ImGui::DockBuilderDockWindow("Material Editor", bottomId);
+        } else if (preset == LayoutPreset::Lighting) {
+            ImGuiID leftId = 0;
+            ImGuiID rightId = 0;
+            ImGuiID bottomId = 0;
+            ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Left, 0.20F, &leftId, &mainId);
+            ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Right, 0.28F, &rightId, &mainId);
+            ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Down, 0.22F, &bottomId, &mainId);
+            ImGui::DockBuilderDockWindow(kHierarchyTitle, leftId);
+            ImGui::DockBuilderDockWindow(kInspectorTitle, rightId);
+            ImGui::DockBuilderDockWindow(kProfilerTitle, bottomId);
+            ImGui::DockBuilderDockWindow(kViewportTitle, mainId);
+        } else {
+            ImGui::DockBuilderDockWindow(kViewportTitle, mainId);
+        }
         ImGui::DockBuilderFinish(dockId);
     }
 
@@ -1408,10 +1838,389 @@ class EditorApp final : public onora::Application {
         onora::SceneData before = runtime().exportSceneData();
         const onora::Entity spawned = runtime().spawnEntity(ent);
         if (!spawned.isNull()) {
-            selectionKind_ = SelectionKind::Entity;
-            selectedEntity_ = spawned;
+            setEntitySelection(spawned);
             pushUndo(undoDesc, std::move(before), runtime().exportSceneData());
         }
+    }
+
+    auto greyboxShapeName() const -> const char* {
+        switch (greyboxShape_) {
+            case GreyboxShape::Box: return "Box";
+            case GreyboxShape::Floor: return "Floor";
+            case GreyboxShape::Stairs: return "Stairs";
+            case GreyboxShape::Ramp: return "Ramp";
+            case GreyboxShape::DoorOpening: return "Door";
+            case GreyboxShape::WindowOpening: return "Window";
+            default: return "Greybox";
+        }
+    }
+
+    auto snapGreybox(const float value) const -> float {
+        const float grid = std::max(greyboxGrid_, 0.05F);
+        return std::round(value / grid) * grid;
+    }
+
+    auto greyboxPlan(const glm::vec3& anchor, const glm::vec3& current, const float baseY,
+                     std::vector<onora::SceneEntity>& out) const -> std::string {
+        out.clear();
+        const float grid = std::max(greyboxGrid_, 0.05F);
+        float minX = std::min(anchor.x, current.x);
+        float maxX = std::max(anchor.x, current.x);
+        float minZ = std::min(anchor.z, current.z);
+        float maxZ = std::max(anchor.z, current.z);
+        if (maxX - minX < grid * 0.5F) {
+            minX = anchor.x - (grid * 0.5F);
+            maxX = anchor.x + (grid * 0.5F);
+        }
+        if (maxZ - minZ < grid * 0.5F) {
+            minZ = anchor.z - (grid * 0.5F);
+            maxZ = anchor.z + (grid * 0.5F);
+        }
+        const float width = maxX - minX;
+        const float depth = maxZ - minZ;
+        const float centerX = (minX + maxX) * 0.5F;
+        const float centerZ = (minZ + maxZ) * 0.5F;
+        const float height = std::max(greyboxHeight_, 0.25F);
+        const size_t serial = runtime().world().aliveCount();
+        auto addBox = [&](std::string name, const glm::vec3 pos, const glm::vec3 scale) {
+            onora::SceneEntity ent;
+            ent.name = std::move(name);
+            ent.asset = onora::kGreyboxBoxAsset;
+            ent.position = pos;
+            ent.rotationDeg = {0.0F, 0.0F, 0.0F};
+            ent.scale = scale;
+            ent.motion = onora::BodyMotion::Static;
+            ent.colliderShape = onora::ColliderShape::Box;
+            ent.colliderOffset = {0.0F, 0.5F, 0.0F};
+            out.push_back(std::move(ent));
+        };
+        switch (greyboxShape_) {
+            case GreyboxShape::Box:
+                addBox(std::format("Greybox Box {}", serial), {centerX, baseY, centerZ}, {width, height, depth});
+                break;
+            case GreyboxShape::Floor: {
+                constexpr float thickness = 0.25F;
+                addBox(std::format("Greybox Floor {}", serial), {centerX, baseY, centerZ}, {width, thickness, depth});
+                break;
+            }
+            case GreyboxShape::Stairs: {
+                const int steps = std::clamp(static_cast<int>(std::round(height / 0.25F)), 2, 48);
+                const float rise = height / static_cast<float>(steps);
+                const float run = depth / static_cast<float>(steps);
+                for (int i = 0; i < steps; ++i) {
+                    addBox(std::format("Greybox Stairs {} {}", serial, i + 1),
+                           {centerX, baseY + (rise * static_cast<float>(i)),
+                            minZ + (run * (static_cast<float>(i) + 0.5F))},
+                           {width, rise, run});
+                }
+                break;
+            }
+            case GreyboxShape::Ramp: {
+                onora::SceneEntity ent;
+                ent.name = std::format("Greybox Ramp {}", serial);
+                ent.asset = onora::kGreyboxRampAsset;
+                ent.position = {centerX, baseY, centerZ};
+                ent.scale = {width, height, depth};
+                ent.motion = onora::BodyMotion::Static;
+                ent.colliderShape = onora::ColliderShape::Mesh;
+                ent.colliderOffset = {0.0F, 0.0F, 0.0F};
+                out.push_back(std::move(ent));
+                break;
+            }
+            default: break;
+        }
+        return std::format("{:.2f} x {:.2f} x {:.2f} m", width, height, depth);
+    }
+
+    void spawnGreyboxPlan(const std::vector<onora::SceneEntity>& plan) {
+        if (plan.empty()) {
+            return;
+        }
+        onora::SceneData before = runtime().exportSceneData();
+        onora::Entity last = onora::Entity::null();
+        for (const onora::SceneEntity& ent : plan) {
+            const onora::Entity spawned = runtime().spawnEntity(ent);
+            if (!spawned.isNull()) {
+                last = spawned;
+            }
+        }
+        if (!last.isNull()) {
+            setEntitySelection(last);
+            pushUndo("Greybox", std::move(before), runtime().exportSceneData());
+        }
+    }
+
+    void handleOpeningTool(const ImVec2 origin, const ImVec2 size, const bool viewportHovered) {
+        const bool isDoor = greyboxShape_ == GreyboxShape::DoorOpening;
+        auto& world = runtime().world();
+        auto computeOpeningRect = [&](float& hMin, float& hMax, float& vMin, float& vMax) {
+            const glm::vec3 dims = glm::abs(openingWallScale_);
+            const float halfH = (openingHorizAxis_ == 0 ? dims.x : dims.z) * 0.5F;
+            const float wallH = dims.y;
+            const float h0 = openingStartLocal_[openingHorizAxis_];
+            const float v0 = openingStartLocal_.y;
+            const float h1 = openingCurrentLocal_[openingHorizAxis_];
+            const float v1 = openingCurrentLocal_.y;
+            hMin = std::clamp(std::min(h0, h1), -halfH, halfH);
+            hMax = std::clamp(std::max(h0, h1), -halfH, halfH);
+            vMin = std::clamp(std::min(v0, v1), 0.0F, wallH);
+            vMax = std::clamp(std::max(v0, v1), 0.0F, wallH);
+            if (hMax - hMin < 0.15F || vMax - vMin < 0.15F) {
+                const float maxW = std::max(0.1F, (halfH * 2.0F) - 0.02F);
+                const float maxH = std::max(0.1F, wallH - 0.02F);
+                const float w = std::min(isDoor ? 1.0F : 1.2F, maxW);
+                const float h = std::min(isDoor ? 2.1F : 1.2F, maxH);
+                const float centerH = std::clamp(h0, -halfH + (w * 0.5F), halfH - (w * 0.5F));
+                hMin = centerH - (w * 0.5F);
+                hMax = centerH + (w * 0.5F);
+                if (isDoor) {
+                    vMin = 0.0F;
+                    vMax = h;
+                } else {
+                    const float centerV = std::clamp(v0, h * 0.5F, std::max(h * 0.5F, wallH - (h * 0.5F)));
+                    vMin = std::max(0.0F, centerV - (h * 0.5F));
+                    vMax = std::min(wallH, centerV + (h * 0.5F));
+                }
+            }
+        };
+        if (!openingDragging_) {
+            if (!viewportHovered || ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+                !ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGuizmo::IsOver() || ImGuizmo::IsUsing()) {
+                return;
+            }
+            glm::vec3 ro{};
+            glm::vec3 rd{};
+            onora::editor::screenPointToWorldRay(ImGui::GetMousePos(), origin, size, runtime().view().camera(), ro, rd);
+            const onora::editor::PickResult pick = onora::editor::pickSceneEntity(world, ro, rd);
+            if (!pick.hit || pick.kind != SelectionKind::Entity) {
+                return;
+            }
+            if (const auto* hier = world.tryGet<onora::HierarchyComponent>(pick.entity);
+                hier != nullptr && !hier->parent.isNull()) {
+                return;
+            }
+            const auto* xf = world.tryGet<onora::TransformComponent>(pick.entity);
+            const auto* mesh = world.tryGet<onora::MeshComponent>(pick.entity);
+            if (xf == nullptr || mesh == nullptr || mesh->asset != onora::kGreyboxBoxAsset) {
+                return;
+            }
+            glm::mat4 rot{1.0F};
+            rot = glm::rotate(rot, glm::radians(xf->rotationDeg.y), glm::vec3{0.0F, 1.0F, 0.0F});
+            rot = glm::rotate(rot, glm::radians(xf->rotationDeg.x), glm::vec3{1.0F, 0.0F, 0.0F});
+            rot = glm::rotate(rot, glm::radians(xf->rotationDeg.z), glm::vec3{0.0F, 0.0F, 1.0F});
+            const glm::mat4 invRot = glm::inverse(rot);
+            const glm::vec3 dims = glm::abs(xf->scale);
+            if (dims.x <= 1e-4F || dims.y <= 1e-4F || dims.z <= 1e-4F) {
+                return;
+            }
+            const glm::vec3 localOrigin = glm::vec3{invRot * glm::vec4{ro - xf->position, 1.0F}};
+            const glm::vec3 localDir = glm::vec3{invRot * glm::vec4{rd, 0.0F}};
+            const glm::vec3 bmin{-dims.x * 0.5F, 0.0F, -dims.z * 0.5F};
+            const glm::vec3 bmax{dims.x * 0.5F, dims.y, dims.z * 0.5F};
+            float tMin = 0.0F;
+            float tMax = 1.0e30F;
+            int hitAxis = -1;
+            int hitSign = 1;
+            for (int a = 0; a < 3; ++a) {
+                if (std::abs(localDir[a]) <= 1e-7F) {
+                    if (localOrigin[a] < bmin[a] || localOrigin[a] > bmax[a]) {
+                        return;
+                    }
+                    continue;
+                }
+                float t0 = 0.0F;
+                float t1 = 0.0F;
+                int sgn = 1;
+                if (localDir[a] > 0.0F) {
+                    t0 = (bmin[a] - localOrigin[a]) / localDir[a];
+                    t1 = (bmax[a] - localOrigin[a]) / localDir[a];
+                    sgn = -1;
+                } else {
+                    t0 = (bmax[a] - localOrigin[a]) / localDir[a];
+                    t1 = (bmin[a] - localOrigin[a]) / localDir[a];
+                    sgn = 1;
+                }
+                if (t0 > tMin) {
+                    tMin = t0;
+                    hitAxis = a;
+                    hitSign = sgn;
+                }
+                tMax = std::min(tMax, t1);
+                if (tMin > tMax) {
+                    return;
+                }
+            }
+            if (hitAxis < 0 || hitAxis == 1 || tMin < 0.0F) {
+                return;
+            }
+            glm::vec3 localHit = localOrigin + (localDir * tMin);
+            openingWall_ = pick.entity;
+            openingNormalAxis_ = hitAxis;
+            openingNormalSign_ = hitSign;
+            openingHorizAxis_ = hitAxis == 0 ? 2 : 0;
+            openingPlaneCoord_ = hitSign > 0 ? bmax[hitAxis] : bmin[hitAxis];
+            localHit[hitAxis] = openingPlaneCoord_;
+            const float halfH = (openingHorizAxis_ == 0 ? dims.x : dims.z) * 0.5F;
+            localHit[openingHorizAxis_] = std::clamp(localHit[openingHorizAxis_], -halfH, halfH);
+            localHit.y = std::clamp(localHit.y, 0.0F, dims.y);
+            openingStartLocal_ = localHit;
+            openingCurrentLocal_ = localHit;
+            openingWallPosition_ = xf->position;
+            openingWallScale_ = xf->scale;
+            openingWallRotationDeg_ = xf->rotationDeg;
+            openingWallRot_ = rot;
+            openingWallInvRot_ = invRot;
+            openingDragging_ = true;
+        }
+        const auto updateOpeningCurrent = [&]() {
+            glm::vec3 ro{};
+            glm::vec3 rd{};
+            onora::editor::screenPointToWorldRay(ImGui::GetMousePos(), origin, size, runtime().view().camera(), ro, rd);
+            const glm::vec3 localOrigin = glm::vec3{openingWallInvRot_ * glm::vec4{ro - openingWallPosition_, 1.0F}};
+            const glm::vec3 localDir = glm::vec3{openingWallInvRot_ * glm::vec4{rd, 0.0F}};
+            if (std::abs(localDir[openingNormalAxis_]) <= 1e-5F) {
+                return;
+            }
+            const float t = (openingPlaneCoord_ - localOrigin[openingNormalAxis_]) / localDir[openingNormalAxis_];
+            if (t <= 0.0F) {
+                return;
+            }
+            glm::vec3 p = localOrigin + (localDir * t);
+            const glm::vec3 dims = glm::abs(openingWallScale_);
+            const float halfH = (openingHorizAxis_ == 0 ? dims.x : dims.z) * 0.5F;
+            p[openingNormalAxis_] = openingPlaneCoord_;
+            p[openingHorizAxis_] = std::clamp(p[openingHorizAxis_], -halfH, halfH);
+            p.y = std::clamp(p.y, 0.0F, dims.y);
+            openingCurrentLocal_ = p;
+        };
+        if (openingDragging_) {
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                openingDragging_ = false;
+                return;
+            }
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                updateOpeningCurrent();
+            } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                updateOpeningCurrent();
+                float hMin = 0.0F;
+                float hMax = 0.0F;
+                float vMin = 0.0F;
+                float vMax = 0.0F;
+                computeOpeningRect(hMin, hMax, vMin, vMax);
+                const glm::vec3 dims = glm::abs(openingWallScale_);
+                const float halfX = dims.x * 0.5F;
+                const float halfZ = dims.z * 0.5F;
+                const float halfH = (openingHorizAxis_ == 0 ? dims.x : dims.z) * 0.5F;
+                std::string wallName = "Wall";
+                if (const auto* nc = world.tryGet<onora::NameComponent>(openingWall_)) {
+                    wallName = nc->name;
+                }
+                const onora::SceneData before = runtime().exportSceneData();
+                runtime().removeEntity(openingWall_);
+                std::vector<onora::SceneEntity> pieces;
+                int partIndex = 0;
+                auto addPiece = [&](const float xMin, const float xMax, const float yMin, const float yMax,
+                                    const float zMin, const float zMax) {
+                    if (xMax - xMin <= 1e-4F || yMax - yMin <= 1e-4F || zMax - zMin <= 1e-4F) {
+                        return;
+                    }
+                    onora::SceneEntity ent;
+                    ent.name = std::format("{} Part {}", wallName, ++partIndex);
+                    ent.asset = onora::kGreyboxBoxAsset;
+                    const glm::vec3 localPos{(xMin + xMax) * 0.5F, yMin, (zMin + zMax) * 0.5F};
+                    ent.position = openingWallPosition_ + glm::vec3{openingWallRot_ * glm::vec4{localPos, 1.0F}};
+                    ent.rotationDeg = openingWallRotationDeg_;
+                    ent.scale = {xMax - xMin, yMax - yMin, zMax - zMin};
+                    ent.motion = onora::BodyMotion::Static;
+                    ent.colliderShape = onora::ColliderShape::Box;
+                    ent.colliderOffset = {0.0F, 0.5F, 0.0F};
+                    pieces.push_back(std::move(ent));
+                };
+                auto addHSegment = [&](const float h0, const float h1, const float y0, const float y1) {
+                    if (openingHorizAxis_ == 0) {
+                        addPiece(h0, h1, y0, y1, -halfZ, halfZ);
+                    } else {
+                        addPiece(-halfX, halfX, y0, y1, h0, h1);
+                    }
+                };
+                addHSegment(-halfH, hMin, 0.0F, dims.y);
+                addHSegment(hMax, halfH, 0.0F, dims.y);
+                addHSegment(hMin, hMax, 0.0F, vMin);
+                addHSegment(hMin, hMax, vMax, dims.y);
+                std::vector<onora::Entity> created;
+                for (const onora::SceneEntity& p : pieces) {
+                    const onora::Entity spawned = runtime().spawnEntity(p);
+                    if (!spawned.isNull()) {
+                        created.push_back(spawned);
+                    }
+                }
+                onora::SceneEntity marker;
+                marker.name = std::format("{} Opening {}", isDoor ? "Door" : "Window", openingSerial_++);
+                const float hMid = (hMin + hMax) * 0.5F;
+                const float vMid = (vMin + vMax) * 0.5F;
+                const glm::vec3 markerLocal{openingHorizAxis_ == 0 ? hMid : 0.0F, vMid,
+                                            openingHorizAxis_ == 2 ? hMid : 0.0F};
+                marker.position = openingWallPosition_ + glm::vec3{openingWallRot_ * glm::vec4{markerLocal, 1.0F}};
+                marker.rotationDeg = openingWallRotationDeg_;
+                marker.scale = openingHorizAxis_ == 0 ? glm::vec3{hMax - hMin, vMax - vMin, dims.z}
+                                                      : glm::vec3{dims.x, vMax - vMin, hMax - hMin};
+                (void)runtime().spawnEntity(marker);
+                if (!created.empty()) {
+                    setEntitySelectionList(created);
+                    pushUndo(isDoor ? "Mark Door Opening" : "Mark Window Opening", before,
+                             runtime().exportSceneData());
+                }
+                openingDragging_ = false;
+                return;
+            }
+        }
+        if (!openingDragging_) {
+            return;
+        }
+        float hMin = 0.0F;
+        float hMax = 0.0F;
+        float vMin = 0.0F;
+        float vMax = 0.0F;
+        computeOpeningRect(hMin, hMax, vMin, vMax);
+        glm::vec3 p0{0.0F};
+        p0[openingNormalAxis_] = openingPlaneCoord_;
+        glm::vec3 p1 = p0;
+        glm::vec3 p2 = p0;
+        glm::vec3 p3 = p0;
+        p0[openingHorizAxis_] = hMin;
+        p0.y = vMin;
+        p1[openingHorizAxis_] = hMax;
+        p1.y = vMin;
+        p2[openingHorizAxis_] = hMax;
+        p2.y = vMax;
+        p3[openingHorizAxis_] = hMin;
+        p3.y = vMax;
+        const std::array<glm::vec3, 4> localCorners{p0, p1, p2, p3};
+        std::array<ImVec2, 4> screen{};
+        std::array<bool, 4> valid{};
+        for (int i = 0; i < 4; ++i) {
+            const glm::vec3 wp = openingWallPosition_ + glm::vec3{openingWallRot_ * glm::vec4{localCorners[i], 1.0F}};
+            glm::vec2 px{};
+            valid[i] = runtime().worldToScreen(wp, px);
+            screen[i] = ImVec2{origin.x + px.x, origin.y + px.y};
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->PushClipRect(origin, ImVec2{origin.x + size.x, origin.y + size.y}, true);
+        if (valid[0] && valid[1] && valid[2] && valid[3]) {
+            dl->AddQuadFilled(screen[0], screen[1], screen[2], screen[3], IM_COL32(242, 243, 245, 36));
+            for (int i = 0; i < 4; ++i) {
+                const int j = (i + 1) % 4;
+                dl->AddLine(screen[static_cast<size_t>(i)], screen[static_cast<size_t>(j)],
+                            onora::editor::palette::kAccent, 2.0F);
+            }
+        }
+        const std::string label = std::format("{} {:.2f} x {:.2f} m", isDoor ? "Door" : "Window", hMax - hMin,
+                                              vMax - vMin);
+        const ImVec2 mouse = ImGui::GetMousePos();
+        const ImVec2 tpos{mouse.x + 16.0F, mouse.y + 18.0F};
+        dl->AddText(ImVec2{tpos.x + 1.0F, tpos.y + 1.0F}, IM_COL32(0, 0, 0, 200), label.c_str());
+        dl->AddText(tpos, onora::editor::palette::kAccent, label.c_str());
+        dl->PopClipRect();
     }
 
     void drawHierarchyPanel() {
@@ -1422,7 +2231,9 @@ class EditorApp final : public onora::Application {
 
         auto& world = runtime().world();
         if (!playing_) {
-            if (ImGui::Button("+ Add")) {
+            const float halfWidth =
+                std::max((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5F, 80.0F);
+            if (onora::editor::actionButton("+ Add", halfWidth)) {
                 ImGui::OpenPopup("##addEntityPopup");
             }
             if (ImGui::BeginPopup("##addEntityPopup")) {
@@ -1499,8 +2310,7 @@ class EditorApp final : public onora::Application {
                     auto& xf = world.emplace<onora::TransformComponent>(
                         created, onora::TransformComponent{.position = ent.position});
                     xf.worldMatrix = xf.localMatrix();
-                    selectionKind_ = SelectionKind::Entity;
-                    selectedEntity_ = created;
+                    setEntitySelection(created);
                     pushUndo("Add Empty Entity", std::move(before), runtime().exportSceneData());
                 }
                 ImGui::Separator();
@@ -1513,8 +2323,7 @@ class EditorApp final : public onora::Application {
                     light.name = "Point Light " + std::to_string(lCount + 1);
                     light.position = pos;
                     const onora::Entity spawned = runtime().addPointLight(light);
-                    selectionKind_ = SelectionKind::Light;
-                    selectedEntity_ = spawned;
+                    setSelection(SelectionKind::Light, spawned);
                     pushUndo("Add Point Light", std::move(before), runtime().exportSceneData());
                 }
                 if (ImGui::MenuItem("Fog Volume")) {
@@ -1526,14 +2335,13 @@ class EditorApp final : public onora::Application {
                     vol.name = "Fog Volume " + std::to_string(vCount + 1);
                     vol.position = pos;
                     const onora::Entity spawned = runtime().addFogVolume(vol);
-                    selectionKind_ = SelectionKind::Entity;
-                    selectedEntity_ = spawned;
+                    setEntitySelection(spawned);
                     pushUndo("Add Fog Volume", std::move(before), runtime().exportSceneData());
                 }
                 ImGui::EndPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button("+ Light")) {
+            if (onora::editor::actionButton("+ Light", halfWidth)) {
                 onora::SceneData before = runtime().exportSceneData();
                 const size_t count = world.tryPool<onora::PointLightComponent>() != nullptr
                                          ? world.tryPool<onora::PointLightComponent>()->size()
@@ -1542,8 +2350,7 @@ class EditorApp final : public onora::Application {
                 light.name = "Point Light " + std::to_string(count + 1);
                 light.position = spawnPosInFront();
                 const onora::Entity spawned = runtime().addPointLight(light);
-                selectionKind_ = SelectionKind::Light;
-                selectedEntity_ = spawned;
+                setSelection(SelectionKind::Light, spawned);
                 pushUndo("Add Point Light", std::move(before), runtime().exportSceneData());
             }
             ImGui::Spacing();
@@ -1597,25 +2404,26 @@ class EditorApp final : public onora::Application {
                     const char* icon = (col != nullptr && col->isTrigger) ? onora::editor::icons::kLayers
                                                                           : onora::editor::icons::kCube;
                     std::snprintf(labelBuf.data(), labelBuf.size(), "%s  %s", icon, entName);
-                    const bool selected = selectionKind_ == SelectionKind::Entity && selectedEntity_ == e;
+                    const bool selected = isEntitySelected(e);
                     ImGui::PushID(static_cast<int>(e.index()));
                     if (ImGui::Selectable(labelBuf.data(), selected)) {
-                        selectionKind_ = SelectionKind::Entity;
-                        selectedEntity_ = e;
+                        if (ImGui::GetIO().KeyShift) {
+                            toggleEntitySelection(e);
+                        } else {
+                            setEntitySelection(e);
+                        }
                     }
                     if (!playing_ && ImGui::BeginDragDropTarget()) {
                         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ONORA_MATERIAL_ASSET")) {
                             const std::string_view matName{static_cast<const char*>(payload->Data)};
+                            setEntitySelection(e);
                             assignMaterialAssetToEntity(e, matName);
-                            selectionKind_ = SelectionKind::Entity;
-                            selectedEntity_ = e;
                         }
                         ImGui::EndDragDropTarget();
                     }
                     if (!playing_ && ImGui::BeginPopupContextItem("##entCtx")) {
                         if (ImGui::MenuItem("Focus (F)")) {
-                            selectionKind_ = SelectionKind::Entity;
-                            selectedEntity_ = e;
+                            setEntitySelection(e);
                             focusSelected();
                         }
                         if (ImGui::MenuItem("Duplicate (Ctrl+D)")) {
@@ -1637,13 +2445,11 @@ class EditorApp final : public onora::Application {
                 const bool selected = selectionKind_ == SelectionKind::Light && selectedEntity_ == e;
                 ImGui::PushID(static_cast<int>(100000U + e.index()));
                 if (ImGui::Selectable(labelBuf.data(), selected)) {
-                    selectionKind_ = SelectionKind::Light;
-                    selectedEntity_ = e;
+                    setSelection(SelectionKind::Light, e);
                 }
                 if (!playing_ && ImGui::BeginPopupContextItem("##lightCtx")) {
                     if (ImGui::MenuItem("Focus (F)")) {
-                        selectionKind_ = SelectionKind::Light;
-                        selectedEntity_ = e;
+                        setSelection(SelectionKind::Light, e);
                         focusSelected();
                     }
                     if (ImGui::MenuItem("Delete (Del)")) {
@@ -1657,29 +2463,30 @@ class EditorApp final : public onora::Application {
             if (matchesSearch("Directional Sun", filter)) {
                 const std::string label = std::string{onora::editor::icons::kSun} + "  Directional Sun";
                 if (ImGui::Selectable(label.c_str(), selectionKind_ == SelectionKind::SunLight)) {
-                    selectionKind_ = SelectionKind::SunLight;
+                    setSelection(SelectionKind::SunLight, onora::Entity::null());
                 }
             }
             if (matchesSearch("Main Camera", filter)) {
                 const std::string label = std::string{onora::editor::icons::kCamera} + "  Main Camera";
                 if (ImGui::Selectable(label.c_str(), selectionKind_ == SelectionKind::Camera)) {
-                    selectionKind_ = SelectionKind::Camera;
+                    setSelection(SelectionKind::Camera, onora::Entity::null());
                 }
             }
             ImGui::TreePop();
         }
 
         if (!duplicateTarget.isNull()) {
-            selectionKind_ = SelectionKind::Entity;
-            selectedEntity_ = duplicateTarget;
+            setEntitySelection(duplicateTarget);
             (void)duplicateSelectedEntity();
         }
         if (!deleteEntity.isNull()) {
             onora::SceneData before = runtime().exportSceneData();
-            if (selectedEntity_ == deleteEntity) {
-                selectedEntity_ = onora::Entity::null();
-            }
             runtime().removeEntity(deleteEntity);
+            selectedEntities_.erase(std::remove(selectedEntities_.begin(), selectedEntities_.end(), deleteEntity),
+                                    selectedEntities_.end());
+            if (selectedEntity_ == deleteEntity) {
+                selectedEntity_ = selectedEntities_.empty() ? onora::Entity::null() : selectedEntities_.back();
+            }
             pushUndo("Delete Entity", std::move(before), runtime().exportSceneData());
         }
 
@@ -1715,36 +2522,293 @@ class EditorApp final : public onora::Application {
                         onora::editor::pickSceneEntity(runtime().world(), ro, rd);
                     if (pick.hit && pick.kind == SelectionKind::Entity) {
                         const std::string_view matName{static_cast<const char*>(payload->Data)};
+                        setSelection(pick.kind, pick.entity);
                         assignMaterialAssetToEntity(pick.entity, matName);
-                        selectionKind_ = pick.kind;
-                        selectedEntity_ = pick.entity;
                     }
                 }
                 ImGui::EndDragDropTarget();
             }
 
-            if (!playing_ && !renderViewPaused() && !gizmoEditing_) {
+            if (!playing_ && !renderViewPaused() && !gizmoEditing_ && !resizeDragging_) {
                 updatePreviewCamera(lastDt_, hovered);
             }
 
             if (!playing_) {
                 onora::editor::drawViewportWireframes(ImGui::GetWindowDrawList(), winPos, imgSize,
                                                       runtime().view().camera(), runtime().world(), selectedEntity_,
-                                                      selectionKind_, showAllColliders_);
+                                                      selectionKind_, showAllColliders_, selectedEntities_.data(),
+                                                      selectedEntities_.size(), showGrid_);
             }
 
+            drawResizeHandles(winPos, imgSize, hovered);
             drawViewportGizmo(winPos, imgSize);
 
-            if (!playing_ && hovered && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing() &&
-                ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            const bool greyboxActive = !playing_ && greyboxShape_ != GreyboxShape::None;
+            const bool openingTool =
+                greyboxShape_ == GreyboxShape::DoorOpening || greyboxShape_ == GreyboxShape::WindowOpening;
+            if (greyboxActive && openingTool) {
+                handleOpeningTool(winPos, imgSize, hovered);
+            } else if (greyboxActive) {
+                auto pointerSurface = [&](glm::vec3& outPoint, glm::vec3& outNormal) -> bool {
+                    glm::vec3 ro{};
+                    glm::vec3 rd{};
+                    onora::editor::screenPointToWorldRay(ImGui::GetMousePos(), winPos, imgSize,
+                                                         runtime().view().camera(), ro, rd);
+                    const onora::editor::PickResult pick =
+                        onora::editor::pickSceneEntity(runtime().world(), ro, rd);
+                    if (pick.hit && pick.kind == SelectionKind::Entity && pick.distance > 0.05F &&
+                        glm::length(pick.normal) > 0.01F) {
+                        outPoint = pick.point;
+                        outNormal = pick.normal;
+                        return true;
+                    }
+                    if (std::abs(rd.y) > 1e-5F) {
+                        const float t = -ro.y / rd.y;
+                        if (t > 0.0F) {
+                            outPoint = ro + (rd * t);
+                            outNormal = {0.0F, 1.0F, 0.0F};
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                auto updateGreyboxCurrent = [&]() {
+                    glm::vec3 ro{};
+                    glm::vec3 rd{};
+                    onora::editor::screenPointToWorldRay(ImGui::GetMousePos(), winPos, imgSize,
+                                                         runtime().view().camera(), ro, rd);
+                    if (std::abs(rd.y) <= 1e-5F) {
+                        return;
+                    }
+                    const float t = (greyboxBaseY_ - ro.y) / rd.y;
+                    if (t <= 0.0F) {
+                        return;
+                    }
+                    const glm::vec3 p = ro + (rd * t);
+                    greyboxCurrent_ = {snapGreybox(p.x), greyboxBaseY_, snapGreybox(p.z)};
+                };
+
+                if (!greyboxDragging_ && hovered && !ImGui::IsMouseDown(ImGuiMouseButton_Right) &&
+                    ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
+                    glm::vec3 hitPoint{};
+                    glm::vec3 hitNormal{};
+                    if (pointerSurface(hitPoint, hitNormal)) {
+                        greyboxBaseY_ = hitNormal.y > 0.3F ? hitPoint.y : 0.0F;
+                        greyboxAnchor_ = {snapGreybox(hitPoint.x), greyboxBaseY_, snapGreybox(hitPoint.z)};
+                        greyboxCurrent_ = greyboxAnchor_;
+                        greyboxDragging_ = true;
+                    }
+                }
+
+                if (greyboxDragging_) {
+                    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                        ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                        greyboxDragging_ = false;
+                    } else if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                        updateGreyboxCurrent();
+                    } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                        updateGreyboxCurrent();
+                        std::vector<onora::SceneEntity> plan;
+                        (void)greyboxPlan(greyboxAnchor_, greyboxCurrent_, greyboxBaseY_, plan);
+                        spawnGreyboxPlan(plan);
+                        greyboxDragging_ = false;
+                    }
+                }
+
+                if (greyboxDragging_) {
+                    std::vector<onora::SceneEntity> plan;
+                    const std::string dims = greyboxPlan(greyboxAnchor_, greyboxCurrent_, greyboxBaseY_, plan);
+                    ImDrawList* vpDraw = ImGui::GetWindowDrawList();
+                    vpDraw->PushClipRect(winPos, ImVec2{winPos.x + imgSize.x, winPos.y + imgSize.y}, true);
+                    static constexpr std::array<glm::vec3, 8> kBoxCorners{{
+                        {-0.5F, 0.0F, -0.5F}, {0.5F, 0.0F, -0.5F}, {0.5F, 0.0F, 0.5F}, {-0.5F, 0.0F, 0.5F},
+                        {-0.5F, 1.0F, -0.5F}, {0.5F, 1.0F, -0.5F}, {0.5F, 1.0F, 0.5F}, {-0.5F, 1.0F, 0.5F},
+                    }};
+                    static constexpr std::array<std::array<int, 2>, 12> kBoxEdges{{
+                        {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+                        {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7},
+                    }};
+                    static constexpr std::array<glm::vec3, 6> kRampCorners{{
+                        {-0.5F, 0.0F, -0.5F}, {-0.5F, 0.0F, 0.5F}, {-0.5F, 1.0F, 0.5F},
+                        {0.5F, 0.0F, -0.5F},  {0.5F, 0.0F, 0.5F},  {0.5F, 1.0F, 0.5F},
+                    }};
+                    static constexpr std::array<std::array<int, 2>, 9> kRampEdges{{
+                        {0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5},
+                    }};
+                    auto drawPreviewShape = [&](const onora::SceneEntity& ent, const auto& corners, const auto& edges) {
+                        glm::mat4 m{1.0F};
+                        m = glm::translate(m, ent.position);
+                        m = glm::rotate(m, glm::radians(ent.rotationDeg.y), glm::vec3{0.0F, 1.0F, 0.0F});
+                        m = glm::rotate(m, glm::radians(ent.rotationDeg.x), glm::vec3{1.0F, 0.0F, 0.0F});
+                        m = glm::rotate(m, glm::radians(ent.rotationDeg.z), glm::vec3{0.0F, 0.0F, 1.0F});
+                        m = glm::scale(m, ent.scale);
+                        ImVec2 pts[8]{};
+                        bool ok[8]{};
+                        for (size_t i = 0; i < corners.size() && i < 8; ++i) {
+                            const glm::vec3 wp = glm::vec3{m * glm::vec4{corners[i], 1.0F}};
+                            glm::vec2 px{};
+                            ok[i] = runtime().worldToScreen(wp, px);
+                            pts[i] = ImVec2{winPos.x + px.x, winPos.y + px.y};
+                        }
+                        for (const auto& edge : edges) {
+                            if (ok[static_cast<size_t>(edge[0])] && ok[static_cast<size_t>(edge[1])]) {
+                                vpDraw->AddLine(pts[static_cast<size_t>(edge[0])],
+                                                pts[static_cast<size_t>(edge[1])],
+                                                onora::editor::palette::kAccent, 2.0F);
+                            }
+                        }
+                    };
+                    for (const onora::SceneEntity& ent : plan) {
+                        if (ent.asset == onora::kGreyboxRampAsset) {
+                            drawPreviewShape(ent, kRampCorners, kRampEdges);
+                        } else {
+                            drawPreviewShape(ent, kBoxCorners, kBoxEdges);
+                        }
+                    }
+                    const ImVec2 mouse = ImGui::GetMousePos();
+                    const ImVec2 tpos{mouse.x + 16.0F, mouse.y + 18.0F};
+                    vpDraw->AddText(ImVec2{tpos.x + 1.0F, tpos.y + 1.0F}, IM_COL32(0, 0, 0, 200), dims.c_str());
+                    vpDraw->AddText(tpos, onora::editor::palette::kAccent, dims.c_str());
+                    vpDraw->PopClipRect();
+                }
+            }
+
+            if (boxSelecting_) {
+                boxSelectCurrent_ = ImGui::GetMousePos();
+                ImDrawList* selDraw = ImGui::GetWindowDrawList();
+                selDraw->PushClipRect(winPos, ImVec2{winPos.x + imgSize.x, winPos.y + imgSize.y}, true);
+                ImVec2 selMin{boxSelectStart_.x, boxSelectStart_.y};
+                ImVec2 selMax{boxSelectCurrent_.x, boxSelectCurrent_.y};
+                if (selMin.x > selMax.x) {
+                    std::swap(selMin.x, selMax.x);
+                }
+                if (selMin.y > selMax.y) {
+                    std::swap(selMin.y, selMax.y);
+                }
+                selDraw->AddRectFilled(selMin, selMax, IM_COL32(242, 243, 245, 26));
+                selDraw->AddRect(selMin, selMax, onora::editor::palette::kAccent, 0.0F, 0, 1.5F);
+                selDraw->PopClipRect();
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                    ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                    boxSelecting_ = false;
+                } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                    const float dragW = std::abs(boxSelectCurrent_.x - boxSelectStart_.x);
+                    const float dragH = std::abs(boxSelectCurrent_.y - boxSelectStart_.y);
+                    if (dragW < 4.0F && dragH < 4.0F) {
+                        glm::vec3 ro{};
+                        glm::vec3 rd{};
+                        onora::editor::screenPointToWorldRay(boxSelectCurrent_, winPos, imgSize,
+                                                             runtime().view().camera(), ro, rd);
+                        const onora::editor::PickResult pick =
+                            onora::editor::pickSceneEntity(runtime().world(), ro, rd);
+                        if (pick.hit) {
+                            if (pick.kind == SelectionKind::Entity) {
+                                if (boxSelectAdd_) {
+                                    toggleEntitySelection(pick.entity);
+                                } else {
+                                    setEntitySelection(pick.entity);
+                                }
+                            } else {
+                                setSelection(pick.kind, pick.entity);
+                            }
+                        } else if (!boxSelectAdd_) {
+                            setEntitySelection(onora::Entity::null());
+                        }
+                    } else {
+                        std::vector<onora::Entity> hits;
+                        runtime().world().each<onora::TransformComponent, onora::MeshComponent>(
+                            [&](const onora::Entity entity, const onora::TransformComponent& xf,
+                                const onora::MeshComponent& mesh) {
+                                if (mesh.asset.empty()) {
+                                    return;
+                                }
+                                if (const auto* hier = runtime().world().tryGet<onora::HierarchyComponent>(entity);
+                                    hier != nullptr && !hier->parent.isNull()) {
+                                    return;
+                                }
+                                glm::vec3 localMin{};
+                                glm::vec3 localMax{};
+                                if (!resizeBoundsForAsset(mesh.asset, localMin, localMax)) {
+                                    return;
+                                }
+                                const glm::mat4 worldMat = xf.localMatrix();
+                                float minX = 1.0e30F;
+                                float minY = 1.0e30F;
+                                float maxX = -1.0e30F;
+                                float maxY = -1.0e30F;
+                                bool any = false;
+                                for (int i = 0; i < 8; ++i) {
+                                    const glm::vec3 corner{(i & 1) != 0 ? localMax.x : localMin.x,
+                                                           (i & 2) != 0 ? localMax.y : localMin.y,
+                                                           (i & 4) != 0 ? localMax.z : localMin.z};
+                                    const glm::vec3 wp = glm::vec3{worldMat * glm::vec4{corner, 1.0F}};
+                                    glm::vec2 px{};
+                                    if (!runtime().worldToScreen(wp, px)) {
+                                        continue;
+                                    }
+                                    const ImVec2 sp{winPos.x + px.x, winPos.y + px.y};
+                                    minX = std::min(minX, sp.x);
+                                    minY = std::min(minY, sp.y);
+                                    maxX = std::max(maxX, sp.x);
+                                    maxY = std::max(maxY, sp.y);
+                                    any = true;
+                                }
+                                if (!any) {
+                                    return;
+                                }
+                                const ImVec2 a{boxSelectStart_.x, boxSelectStart_.y};
+                                const ImVec2 b{boxSelectCurrent_.x, boxSelectCurrent_.y};
+                                const float rMinX = std::min(a.x, b.x);
+                                const float rMaxX = std::max(a.x, b.x);
+                                const float rMinY = std::min(a.y, b.y);
+                                const float rMaxY = std::max(a.y, b.y);
+                                if (maxX < rMinX || minX > rMaxX || maxY < rMinY || minY > rMaxY) {
+                                    return;
+                                }
+                                hits.push_back(entity);
+                            });
+                        if (boxSelectAdd_) {
+                            if (selectionKind_ != SelectionKind::Entity) {
+                                selectedEntities_.clear();
+                                selectionKind_ = SelectionKind::Entity;
+                            }
+                            for (const onora::Entity e : hits) {
+                                if (!isEntitySelected(e)) {
+                                    selectedEntities_.push_back(e);
+                                }
+                            }
+                            if (!selectedEntities_.empty()) {
+                                selectedEntity_ = selectedEntities_.back();
+                            }
+                        } else {
+                            setEntitySelectionList(hits);
+                        }
+                    }
+                    boxSelecting_ = false;
+                }
+            } else if (!greyboxActive && !resizeDragging_ && !playing_ && hovered && !ImGuizmo::IsOver() &&
+                       !ImGuizmo::IsUsing() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 glm::vec3 ro{};
                 glm::vec3 rd{};
                 onora::editor::screenPointToWorldRay(ImGui::GetMousePos(), winPos, imgSize, runtime().view().camera(),
                                                      ro, rd);
                 const onora::editor::PickResult pick = onora::editor::pickSceneEntity(runtime().world(), ro, rd);
-                if (pick.hit) {
-                    selectionKind_ = pick.kind;
-                    selectedEntity_ = pick.entity;
+                const bool shift = ImGui::GetIO().KeyShift;
+                if (activeTool_ == GizmoTool::Select || !pick.hit) {
+                    boxSelecting_ = true;
+                    boxSelectAdd_ = shift;
+                    boxSelectStart_ = ImGui::GetMousePos();
+                    boxSelectCurrent_ = boxSelectStart_;
+                } else if (pick.hit) {
+                    if (pick.kind == SelectionKind::Entity) {
+                        if (shift) {
+                            toggleEntitySelection(pick.entity);
+                        } else {
+                            setEntitySelection(pick.entity);
+                        }
+                    } else {
+                        setSelection(pick.kind, pick.entity);
+                    }
                 }
             }
 
@@ -1755,7 +2819,7 @@ class EditorApp final : public onora::Application {
                 std::string{stateStr} + "  " + std::to_string(ext.width) + "x" + std::to_string(ext.height);
             const ImVec2 textSize = ImGui::CalcTextSize(pillText.c_str());
             const ImVec2 pillMax{pillPos.x + textSize.x + 18.0F, pillPos.y + textSize.y + 8.0F};
-            dl->AddRectFilled(pillPos, pillMax, IM_COL32(10, 10, 12, 210), 3.0F);
+            dl->AddRectFilled(pillPos, pillMax, IM_COL32(10, 10, 11, 220), 3.0F);
             dl->AddRect(pillPos, pillMax, onora::editor::palette::kBorder, 3.0F);
             const ImU32 textCol =
                 playing_ ? onora::editor::palette::kPlayGreen : onora::editor::palette::kTextSecondary;
@@ -1765,8 +2829,427 @@ class EditorApp final : public onora::Application {
         ImGui::PopStyleVar();
     }
 
+    auto resizeBoundsForAsset(const std::string& asset, glm::vec3& outMin, glm::vec3& outMax) -> bool {
+        const std::string scenePath = runtime().activeScenePath().string();
+        if (scenePath != resizeBoundsScenePath_) {
+            resizeBoundsScenePath_ = scenePath;
+            resizeBoundsCache_.clear();
+        }
+        const auto it = resizeBoundsCache_.find(asset);
+        if (it != resizeBoundsCache_.end()) {
+            outMin = it->second.first;
+            outMax = it->second.second;
+            return true;
+        }
+        if (!runtime().meshLocalBounds(asset, outMin, outMax)) {
+            return false;
+        }
+        resizeBoundsCache_.emplace(asset, std::pair<glm::vec3, glm::vec3>{outMin, outMax});
+        return true;
+    }
+
+    void collectResizeSnapPlanes(const onora::Entity target, const glm::vec3& axisWorld,
+                                 const glm::vec3& latA, const glm::vec3& latB, const float movingMinA,
+                                 const float movingMaxA, const float movingMinB, const float movingMaxB,
+                                 const float lateralTolerance) {
+        resizeSnapPlanes_.clear();
+        auto& world = runtime().world();
+        auto intervalGap = [](const float aMin, const float aMax, const float bMin, const float bMax) {
+            return std::max({0.0F, aMin - bMax, bMin - aMax});
+        };
+        world.each<onora::TransformComponent, onora::MeshComponent>(
+            [&](const onora::Entity entity, const onora::TransformComponent& xf, const onora::MeshComponent& mesh) {
+                if (entity == target || mesh.asset.empty()) {
+                    return;
+                }
+                glm::vec3 localMin{};
+                glm::vec3 localMax{};
+                if (!resizeBoundsForAsset(mesh.asset, localMin, localMax)) {
+                    return;
+                }
+                const glm::mat4 worldMat = xf.worldMatrix;
+                bool axisAligned = false;
+                for (int k = 0; k < 3; ++k) {
+                    const glm::vec3 col{worldMat[k]};
+                    const float len = glm::length(col);
+                    if (len <= 1e-6F) {
+                        continue;
+                    }
+                    const glm::vec3 worldAxis = col / len;
+                    if (std::abs(glm::dot(worldAxis, axisWorld)) > 0.9F) {
+                        axisAligned = true;
+                        break;
+                    }
+                }
+                if (!axisAligned) {
+                    return;
+                }
+                float minProj = 1.0e30F;
+                float maxProj = -1.0e30F;
+                float minA = 1.0e30F;
+                float maxA = -1.0e30F;
+                float minB = 1.0e30F;
+                float maxB = -1.0e30F;
+                for (int i = 0; i < 8; ++i) {
+                    const glm::vec3 corner{(i & 1) != 0 ? localMax.x : localMin.x,
+                                           (i & 2) != 0 ? localMax.y : localMin.y,
+                                           (i & 4) != 0 ? localMax.z : localMin.z};
+                    const glm::vec3 wp = glm::vec3{worldMat * glm::vec4{corner, 1.0F}};
+                    const float proj = glm::dot(wp, axisWorld);
+                    minProj = std::min(minProj, proj);
+                    maxProj = std::max(maxProj, proj);
+                    const float pa = glm::dot(wp, latA);
+                    const float pb = glm::dot(wp, latB);
+                    minA = std::min(minA, pa);
+                    maxA = std::max(maxA, pa);
+                    minB = std::min(minB, pb);
+                    maxB = std::max(maxB, pb);
+                }
+                if (intervalGap(movingMinA, movingMaxA, minA, maxA) > lateralTolerance ||
+                    intervalGap(movingMinB, movingMaxB, minB, maxB) > lateralTolerance) {
+                    return;
+                }
+                std::string name = "Mesh";
+                if (const auto* nc = world.tryGet<onora::NameComponent>(entity); nc != nullptr && !nc->name.empty()) {
+                    name = nc->name;
+                }
+                resizeSnapPlanes_.push_back(ResizeSnapPlane{.coord = minProj, .label = name});
+                resizeSnapPlanes_.push_back(ResizeSnapPlane{.coord = maxProj, .label = name});
+            });
+        if (std::abs(axisWorld.y) > 0.9F) {
+            resizeSnapPlanes_.push_back(ResizeSnapPlane{.coord = 0.0F, .label = "Ground"});
+        }
+    }
+
+    void drawResizeHandles(const ImVec2 origin, const ImVec2 size, const bool viewportHovered) {
+        if (playing_ || greyboxShape_ != GreyboxShape::None || size.x < 32.0F || size.y < 32.0F) {
+            resizeDragging_ = false;
+            resizeDirty_ = false;
+            return;
+        }
+        if (activeTool_ == GizmoTool::Rotate && !resizeDragging_) {
+            return;
+        }
+        auto& world = runtime().world();
+        const onora::Entity target = resizeDragging_ ? resizeEntity_ : selectedEntity_;
+        if (selectionKind_ != SelectionKind::Entity || !world.valid(target)) {
+            resizeDragging_ = false;
+            return;
+        }
+        if (!resizeDragging_ && selectedEntities_.size() > 1) {
+            return;
+        }
+        if (const auto* hier = world.tryGet<onora::HierarchyComponent>(target);
+            hier != nullptr && !hier->parent.isNull()) {
+            resizeDragging_ = false;
+            return;
+        }
+        auto* xf = world.tryGet<onora::TransformComponent>(target);
+        const auto* mesh = world.tryGet<onora::MeshComponent>(target);
+        if (xf == nullptr || mesh == nullptr || mesh->asset.empty()) {
+            resizeDragging_ = false;
+            return;
+        }
+        glm::vec3 localMin{};
+        glm::vec3 localMax{};
+        if (!resizeDragging_) {
+            if (!resizeBoundsForAsset(mesh->asset, localMin, localMax)) {
+                return;
+            }
+        }
+        if (resizeDragging_) {
+            localMin = resizeLocalMin_;
+            localMax = resizeLocalMax_;
+        }
+        const glm::vec3 span = localMax - localMin;
+        if (span.x <= 1e-4F || span.y <= 1e-4F || span.z <= 1e-4F) {
+            resizeDragging_ = false;
+            return;
+        }
+        glm::mat4 rot{1.0F};
+        rot = glm::rotate(rot, glm::radians(xf->rotationDeg.y), glm::vec3{0.0F, 1.0F, 0.0F});
+        rot = glm::rotate(rot, glm::radians(xf->rotationDeg.x), glm::vec3{1.0F, 0.0F, 0.0F});
+        rot = glm::rotate(rot, glm::radians(xf->rotationDeg.z), glm::vec3{0.0F, 0.0F, 1.0F});
+        const auto localToWorld = [&](const glm::vec3& p) {
+            return xf->position + glm::vec3{rot * glm::vec4{xf->scale * p, 1.0F}};
+        };
+        auto applyResize = [&]() {
+            glm::vec3 ro{};
+            glm::vec3 rd{};
+            onora::editor::screenPointToWorldRay(ImGui::GetMousePos(), origin, size, runtime().view().camera(), ro, rd);
+            const float b = glm::dot(resizeAxisWorld_, rd);
+            const float denom = 1.0F - (b * b);
+            float delta = 0.0F;
+            bool valid = false;
+            if (denom > 1e-4F) {
+                const glm::vec3 w0 = resizeStartHandle_ - ro;
+                const float d = glm::dot(resizeAxisWorld_, w0);
+                const float e = glm::dot(rd, w0);
+                delta = (b * e - d) / denom;
+                valid = true;
+            } else {
+                const float d = glm::dot(rd, resizeAxisWorld_);
+                if (std::abs(d) > 1e-5F) {
+                    const float t = glm::dot(resizeStartHandle_ - ro, resizeAxisWorld_) / d;
+                    delta = glm::dot(ro + (rd * t) - resizeStartHandle_, resizeAxisWorld_);
+                    valid = true;
+                }
+            }
+            if (!valid) {
+                return;
+            }
+            const float axisSpan = resizeLocalMax_[resizeAxis_] - resizeLocalMin_[resizeAxis_];
+            if (axisSpan <= 1e-5F) {
+                return;
+            }
+            constexpr float kMinExtent = 0.05F;
+            const float freeFaceProj = glm::dot(resizeStartHandle_, resizeAxisWorld_) + delta;
+            const bool overrideAll = ImGui::GetIO().KeyAlt;
+            const bool ignoreGeometry = overrideAll || ImGui::GetIO().KeyShift;
+            const float grid = (!overrideAll && (snapEnabled_ || ImGui::GetIO().KeyCtrl))
+                                   ? std::max(greyboxGrid_, 0.05F)
+                                   : 0.0F;
+            float newExtent =
+                (axisSpan * resizeStartScale_[resizeAxis_]) + (static_cast<float>(resizeSide_) * delta);
+            bool snappedGeometry = false;
+            if (!ignoreGeometry) {
+                const float threshold = std::max(0.25F, std::min(greyboxGrid_ * 0.5F, 1.0F));
+                float bestDist = threshold;
+                const ResizeSnapPlane* bestPlane = nullptr;
+                for (const ResizeSnapPlane& plane : resizeSnapPlanes_) {
+                    const float dist = std::abs(plane.coord - freeFaceProj);
+                    if (dist >= bestDist) {
+                        continue;
+                    }
+                    const float candidate = resizeSide_ > 0 ? (plane.coord - resizeStartFixedProj_)
+                                                            : (resizeStartFixedProj_ - plane.coord);
+                    if (candidate < kMinExtent) {
+                        continue;
+                    }
+                    bestDist = dist;
+                    bestPlane = &plane;
+                }
+                if (bestPlane != nullptr) {
+                    newExtent = resizeSide_ > 0 ? (bestPlane->coord - resizeStartFixedProj_)
+                                                : (resizeStartFixedProj_ - bestPlane->coord);
+                    newExtent = std::max(newExtent, kMinExtent);
+                    resizeSnapLabel_ = "Snap: " + bestPlane->label;
+                    snappedGeometry = true;
+                }
+            }
+            if (!snappedGeometry) {
+                if (grid > 0.01F) {
+                    int worldAxis = -1;
+                    for (int k = 0; k < 3; ++k) {
+                        if (std::abs(resizeAxisWorld_[k]) > 0.999F) {
+                            worldAxis = k;
+                        }
+                    }
+                    if (worldAxis >= 0) {
+                        const float snappedCoord = std::round(freeFaceProj / grid) * grid;
+                        const float candidate = resizeSide_ > 0 ? (snappedCoord - resizeStartFixedProj_)
+                                                                : (resizeStartFixedProj_ - snappedCoord);
+                        if (candidate >= kMinExtent) {
+                            newExtent = candidate;
+                        } else {
+                            newExtent = std::max(std::round(newExtent / grid) * grid, grid);
+                        }
+                    } else {
+                        newExtent = std::max(std::round(newExtent / grid) * grid, grid);
+                    }
+                    resizeSnapLabel_ = "Snap: Grid";
+                } else {
+                    newExtent = std::max(newExtent, kMinExtent);
+                    resizeSnapLabel_ = overrideAll ? "Free (Alt)" : "Free";
+                }
+            }
+            const float newScale = newExtent / axisSpan;
+            const float fixedCoord = resizeSide_ > 0 ? resizeLocalMin_[resizeAxis_] : resizeLocalMax_[resizeAxis_];
+            xf->scale[resizeAxis_] = newScale;
+            xf->position =
+                resizeStartPosition_ + (resizeAxisWorld_ * ((resizeStartScale_[resizeAxis_] - newScale) * fixedCoord));
+            runtime().syncEntity(resizeEntity_);
+            resizeDirty_ = true;
+        };
+        if (resizeDragging_) {
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                xf->position = resizeStartPosition_;
+                xf->scale = resizeStartScale_;
+                runtime().syncEntity(resizeEntity_);
+                resizeDragging_ = false;
+                resizeDirty_ = false;
+                return;
+            }
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                applyResize();
+            } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                applyResize();
+                if (resizeDirty_) {
+                    pushUndo("Resize", std::move(resizeBefore_), runtime().exportSceneData());
+                }
+                resizeDragging_ = false;
+                resizeDirty_ = false;
+            }
+        }
+        struct FaceHandle {
+            int axis = 0;
+            int side = 1;
+            glm::vec3 worldPos{0.0F};
+            ImVec2 screen{};
+            bool visible = false;
+        };
+        std::array<FaceHandle, 6> handles{};
+        size_t handleCount = 0;
+        const glm::vec3 camPos = runtime().view().camera().position;
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int side : {-1, 1}) {
+                glm::vec3 lp{0.0F};
+                for (int j = 0; j < 3; ++j) {
+                    if (j == axis) {
+                        lp[j] = side > 0 ? localMax[j] : localMin[j];
+                    } else {
+                        lp[j] = (localMin[j] + localMax[j]) * 0.5F;
+                    }
+                }
+                const glm::vec3 wp = localToWorld(lp);
+                const glm::vec3 axisUnit = axis == 0 ? glm::vec3{1.0F, 0.0F, 0.0F}
+                                                      : (axis == 1 ? glm::vec3{0.0F, 1.0F, 0.0F} : glm::vec3{0.0F, 0.0F, 1.0F});
+                const glm::vec3 normal = glm::normalize(glm::vec3{rot * glm::vec4{axisUnit * static_cast<float>(side), 0.0F}});
+                const bool frontFacing = glm::dot(camPos - wp, normal) > 0.0F;
+                glm::vec2 px{};
+                const bool projected = runtime().worldToScreen(wp, px);
+                handles[handleCount] = FaceHandle{
+                    .axis = axis,
+                    .side = side,
+                    .worldPos = wp,
+                    .screen = ImVec2{origin.x + px.x, origin.y + px.y},
+                    .visible = frontFacing && projected,
+                };
+                ++handleCount;
+            }
+        }
+        int hoveredHandle = -1;
+        const ImVec2 mouse = ImGui::GetMousePos();
+        if (!resizeDragging_) {
+            float bestDist = 12.0F * 12.0F;
+            for (size_t i = 0; i < handleCount; ++i) {
+                if (!handles[i].visible) {
+                    continue;
+                }
+                const float dx = mouse.x - handles[i].screen.x;
+                const float dy = mouse.y - handles[i].screen.y;
+                const float d2 = (dx * dx) + (dy * dy);
+                if (d2 < bestDist) {
+                    bestDist = d2;
+                    hoveredHandle = static_cast<int>(i);
+                }
+            }
+            if (hoveredHandle >= 0 && viewportHovered && !ImGui::IsMouseDown(ImGuiMouseButton_Right) &&
+                ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                const FaceHandle& h = handles[static_cast<size_t>(hoveredHandle)];
+                resizeDragging_ = true;
+                resizeDirty_ = false;
+                resizeEntity_ = target;
+                resizeAxis_ = h.axis;
+                resizeSide_ = h.side;
+                const glm::vec3 axisUnit = h.axis == 0 ? glm::vec3{1.0F, 0.0F, 0.0F}
+                                                       : (h.axis == 1 ? glm::vec3{0.0F, 1.0F, 0.0F}
+                                                                      : glm::vec3{0.0F, 0.0F, 1.0F});
+                resizeAxisWorld_ = glm::normalize(glm::vec3{rot * glm::vec4{axisUnit, 0.0F}});
+                resizeStartHandle_ = h.worldPos;
+                resizeStartPosition_ = xf->position;
+                resizeStartScale_ = xf->scale;
+                resizeLocalMin_ = localMin;
+                resizeLocalMax_ = localMax;
+                glm::vec3 fixedLocal{0.0F};
+                fixedLocal[resizeAxis_] = resizeSide_ > 0 ? localMin[resizeAxis_] : localMax[resizeAxis_];
+                resizeStartFixedProj_ = glm::dot(localToWorld(fixedLocal), resizeAxisWorld_);
+                resizeSnapLabel_ = "Free";
+                const glm::vec3 latRef = std::abs(resizeAxisWorld_.x) < 0.9F ? glm::vec3{1.0F, 0.0F, 0.0F}
+                                                                             : glm::vec3{0.0F, 1.0F, 0.0F};
+                const glm::vec3 latA = glm::normalize(glm::cross(resizeAxisWorld_, latRef));
+                const glm::vec3 latB = glm::normalize(glm::cross(resizeAxisWorld_, latA));
+                float movingMinA = 1.0e30F;
+                float movingMaxA = -1.0e30F;
+                float movingMinB = 1.0e30F;
+                float movingMaxB = -1.0e30F;
+                for (int c = 0; c < 4; ++c) {
+                    glm::vec3 corner{0.0F};
+                    corner[resizeAxis_] = resizeSide_ > 0 ? localMax[resizeAxis_] : localMin[resizeAxis_];
+                    const int a0 = resizeAxis_ == 0 ? 1 : 0;
+                    const int a1 = resizeAxis_ == 2 ? 1 : 2;
+                    corner[a0] = (c & 1) != 0 ? localMax[a0] : localMin[a0];
+                    corner[a1] = (c & 2) != 0 ? localMax[a1] : localMin[a1];
+                    const glm::vec3 wp = localToWorld(corner);
+                    const float pa = glm::dot(wp, latA);
+                    const float pb = glm::dot(wp, latB);
+                    movingMinA = std::min(movingMinA, pa);
+                    movingMaxA = std::max(movingMaxA, pa);
+                    movingMinB = std::min(movingMinB, pb);
+                    movingMaxB = std::max(movingMaxB, pb);
+                }
+                const float snapThreshold = std::max(0.25F, std::min(greyboxGrid_ * 0.5F, 1.0F));
+                collectResizeSnapPlanes(target, resizeAxisWorld_, latA, latB, movingMinA, movingMaxA, movingMinB,
+                                        movingMaxB, snapThreshold);
+                resizeBefore_ = runtime().exportSceneData();
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+            }
+        }
+        if (hoveredHandle >= 0) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->PushClipRect(origin, ImVec2{origin.x + size.x, origin.y + size.y}, true);
+        static constexpr std::array<std::array<int, 2>, 12> kBoxEdges{{
+            {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7},
+        }};
+        std::array<glm::vec3, 8> corners{};
+        for (int i = 0; i < 8; ++i) {
+            corners[i] = localToWorld(glm::vec3{(i & 1) != 0 ? localMax.x : localMin.x,
+                                                (i & 2) != 0 ? localMax.y : localMin.y,
+                                                (i & 4) != 0 ? localMax.z : localMin.z});
+        }
+        std::array<ImVec2, 8> projected{};
+        std::array<bool, 8> validCorner{};
+        for (int i = 0; i < 8; ++i) {
+            glm::vec2 px{};
+            validCorner[i] = runtime().worldToScreen(corners[i], px);
+            projected[i] = ImVec2{origin.x + px.x, origin.y + px.y};
+        }
+        for (const auto& edge : kBoxEdges) {
+            if (validCorner[static_cast<size_t>(edge[0])] && validCorner[static_cast<size_t>(edge[1])]) {
+                dl->AddLine(projected[static_cast<size_t>(edge[0])], projected[static_cast<size_t>(edge[1])],
+                            IM_COL32(242, 243, 245, 65), 1.0F);
+            }
+        }
+        for (size_t i = 0; i < handleCount; ++i) {
+            const FaceHandle& h = handles[i];
+            if (!h.visible) {
+                continue;
+            }
+            const bool active = resizeDragging_ && h.axis == resizeAxis_ && h.side == resizeSide_;
+            const bool hot = active || static_cast<int>(i) == hoveredHandle;
+            const float half = hot ? 5.5F : 4.0F;
+            const ImVec2 a{h.screen.x - half, h.screen.y - half};
+            const ImVec2 b{h.screen.x + half, h.screen.y + half};
+            dl->AddRectFilled(a, b, hot ? onora::editor::palette::kAccentHover : onora::editor::palette::kAccent, 1.0F);
+            dl->AddRect(a, b, onora::editor::palette::kBgVoid, 1.0F, 0, 1.0F);
+        }
+        if (resizeDragging_) {
+            const glm::vec3 dims{span.x * xf->scale.x, span.y * xf->scale.y, span.z * xf->scale.z};
+            const std::string label = std::format("{:.2f} x {:.2f} x {:.2f} m  |  {}", dims.x, dims.y, dims.z,
+                                                  resizeSnapLabel_.empty() ? "Free" : resizeSnapLabel_);
+            const ImVec2 tpos{mouse.x + 16.0F, mouse.y + 18.0F};
+            dl->AddText(ImVec2{tpos.x + 1.0F, tpos.y + 1.0F}, IM_COL32(0, 0, 0, 200), label.c_str());
+            dl->AddText(tpos, onora::editor::palette::kAccent, label.c_str());
+        }
+        dl->PopClipRect();
+    }
+
     void drawViewportGizmo(const ImVec2 origin, const ImVec2 size) {
-        if (playing_ || activeTool_ == GizmoTool::Select || size.x < 64.0F || size.y < 64.0F) {
+        if (playing_ || activeTool_ == GizmoTool::Select || greyboxShape_ != GreyboxShape::None || resizeDragging_ ||
+            size.x < 64.0F || size.y < 64.0F) {
             gizmoEditing_ = false;
             return;
         }
@@ -1815,6 +3298,7 @@ class EditorApp final : public onora::Application {
             snapPtr = snapValues;
         }
 
+        const glm::mat4 modelBefore = model;
         const bool manipulated = ImGuizmo::Manipulate(glm::value_ptr(viewMat), glm::value_ptr(projMat), op, mode,
                                                       glm::value_ptr(model), nullptr, snapPtr);
         const bool usingNow = ImGuizmo::IsUsing();
@@ -1827,8 +3311,27 @@ class EditorApp final : public onora::Application {
         if (manipulated) {
             gizmoDirty_ = true;
             if (isEntity) {
+                const glm::mat4 delta = model * glm::inverse(modelBefore);
                 decomposeWorldMatrix(model, xf.position, xf.rotationDeg, xf.scale);
                 runtime().syncEntity(selectedEntity_);
+                if (selectedEntities_.size() > 1) {
+                    for (const onora::Entity other : selectedEntities_) {
+                        if (other == selectedEntity_ || !world.valid(other)) {
+                            continue;
+                        }
+                        if (const auto* hier = world.tryGet<onora::HierarchyComponent>(other);
+                            hier != nullptr && !hier->parent.isNull()) {
+                            continue;
+                        }
+                        auto* oxf = world.tryGet<onora::TransformComponent>(other);
+                        if (oxf == nullptr) {
+                            continue;
+                        }
+                        const glm::mat4 otherNew = delta * oxf->localMatrix();
+                        decomposeWorldMatrix(otherNew, oxf->position, oxf->rotationDeg, oxf->scale);
+                        runtime().syncEntity(other);
+                    }
+                }
             } else {
                 xf.position = glm::vec3{model[3]};
                 runtime().syncLight(selectedEntity_);
@@ -1858,7 +3361,7 @@ class EditorApp final : public onora::Application {
                 ImGui::SameLine();
                 ImGui::TextUnformatted(sc->slots[si].typeName.c_str());
                 ImGui::SameLine();
-                if (!playing_ && ImGui::SmallButton("x")) {
+                if (!playing_ && onora::editor::actionButton("x", 24.0F, true)) {
                     removeIdx = static_cast<int>(si);
                 }
                 ImGui::PopID();
@@ -1876,7 +3379,7 @@ class EditorApp final : public onora::Application {
         }
 
         if (!playing_) {
-            if (ImGui::Button("+ Add Script")) {
+            if (onora::editor::fullWidthButton("+ Add Script")) {
                 ImGui::OpenPopup("##addScriptPopup");
             }
             if (ImGui::BeginPopup("##addScriptPopup")) {
@@ -1899,7 +3402,7 @@ class EditorApp final : public onora::Application {
                 ImGui::InputTextWithHint("##customScript", "Custom script name...", customScriptBuf_.data(),
                                          customScriptBuf_.size());
                 ImGui::SameLine();
-                if (ImGui::Button("Add") && customScriptBuf_[0] != '\0') {
+                if (onora::editor::actionButton("Add") && customScriptBuf_[0] != '\0') {
                     onora::SceneData before = runtime().exportSceneData();
                     auto& sc = world.has<onora::ScriptComponent>(target)
                                    ? world.get<onora::ScriptComponent>(target)
@@ -1946,22 +3449,26 @@ class EditorApp final : public onora::Application {
             onora::editor::sectionLabel("MESH");
             if (auto* mesh = world.tryGet<onora::MeshComponent>(selectedEntity_)) {
                 ImGui::TextDisabled("%s", mesh->asset.c_str());
+                const bool oldVisible = mesh->visible;
                 if (ImGui::Checkbox("Visible", &mesh->visible)) {
-                    mesh->visible = !mesh->visible;
+                    const bool newVisible = mesh->visible;
+                    mesh->visible = oldVisible;
                     onora::SceneData before = runtime().exportSceneData();
-                    mesh->visible = !mesh->visible;
+                    mesh->visible = newVisible;
                     xfChanged = true;
                     pushUndo("Toggle Visible", std::move(before), runtime().exportSceneData());
                 }
                 ImGui::SameLine();
+                const bool oldCastShadows = mesh->castShadows;
                 if (ImGui::Checkbox("Cast Shadows", &mesh->castShadows)) {
-                    mesh->castShadows = !mesh->castShadows;
+                    const bool newCastShadows = mesh->castShadows;
+                    mesh->castShadows = oldCastShadows;
                     onora::SceneData before = runtime().exportSceneData();
-                    mesh->castShadows = !mesh->castShadows;
+                    mesh->castShadows = newCastShadows;
                     xfChanged = true;
                     pushUndo("Toggle Cast Shadows", std::move(before), runtime().exportSceneData());
                 }
-                if (!playing_ && ImGui::SmallButton("Remove Mesh")) {
+                if (!playing_ && onora::editor::fullWidthButton("Remove Mesh", true)) {
                     onora::SceneData before = runtime().exportSceneData();
                     for (const auto& inst : mesh->instances) {
                         runtime().scene().despawn(inst.handle);
@@ -1974,27 +3481,28 @@ class EditorApp final : public onora::Application {
                         onora::editor::sectionLabel("BAKED MESH");
                         ImGui::TextDisabled("%s", baked->asset.c_str());
                         ImGui::Text("%u -> %u triangles", baked->sourceTriangles, baked->bakedTriangles);
+                        const bool oldBakedVisible = baked->visible;
                         if (ImGui::Checkbox("Visible##bakedVisible", &baked->visible)) {
-                            baked->visible = !baked->visible;
+                            const bool newBakedVisible = baked->visible;
+                            baked->visible = oldBakedVisible;
                             onora::SceneData before = runtime().exportSceneData();
-                            baked->visible = !baked->visible;
+                            baked->visible = newBakedVisible;
                             xfChanged = true;
                             pushUndo("Toggle Baked Mesh Visibility", std::move(before),
                                      runtime().exportSceneData());
                         }
-                        if (!playing_ && ImGui::SmallButton("Re-bake Physics Mesh")) {
+                        if (!playing_ && onora::editor::fullWidthButton("Re-bake Physics Mesh")) {
                             if (!bakeActive_) {
                                 startBake(mesh->asset, true, selectedEntity_);
                             }
                         }
-                        ImGui::SameLine();
-                        if (!playing_ && ImGui::SmallButton("Remove Baked Mesh")) {
+                        if (!playing_ && onora::editor::fullWidthButton("Remove Baked Mesh", true)) {
                             onora::SceneData before = runtime().exportSceneData();
                             world.remove<onora::BakedMeshComponent>(selectedEntity_);
                             pushUndo("Remove Baked Mesh", std::move(before), runtime().exportSceneData());
                         }
                     } else if (!playing_) {
-                        if (ImGui::SmallButton("Bake Physics Mesh")) {
+                        if (onora::editor::fullWidthButton("Bake Physics Mesh")) {
                             startBake(mesh->asset, true, selectedEntity_);
                         }
                     }
@@ -2044,19 +3552,19 @@ class EditorApp final : public onora::Application {
                         anim->dirty = true;
                         xfChanged = true;
                     }
-                    if (!playing_ && ImGui::SmallButton("Remove Animation")) {
+                    if (!playing_ && onora::editor::fullWidthButton("Remove Animation", true)) {
                         onora::SceneData before = runtime().exportSceneData();
                         world.remove<onora::AnimationComponent>(selectedEntity_);
                         pushUndo("Remove Animation", std::move(before), runtime().exportSceneData());
                     }
-                } else if (!playing_ && ImGui::SmallButton("+ Add Animation")) {
+                } else if (!playing_ && onora::editor::fullWidthButton("+ Add Animation")) {
                     onora::SceneData before = runtime().exportSceneData();
                     world.emplace<onora::AnimationComponent>(selectedEntity_, onora::AnimationComponent{});
                     world.emplaceOrReplace<onora::DirtyTransformTag>(selectedEntity_);
                     pushUndo("Add Animation", std::move(before), runtime().exportSceneData());
                 }
             } else if (!playing_) {
-                if (ImGui::SmallButton("+ Add Cube Mesh")) {
+                if (onora::editor::fullWidthButton("+ Add Cube Mesh")) {
                     onora::SceneData before = runtime().exportSceneData();
                     onora::SceneEntity desc;
                     if (const auto* nc = world.tryGet<onora::NameComponent>(selectedEntity_)) {
@@ -2089,7 +3597,7 @@ class EditorApp final : public onora::Application {
                         }
                     }
                     runtime().removeEntity(selectedEntity_);
-                    selectedEntity_ = runtime().spawnEntity(desc);
+                    setEntitySelection(runtime().spawnEntity(desc));
                     pushUndo("Add Cube Mesh", std::move(before), runtime().exportSceneData());
                 }
             }
@@ -2146,8 +3654,8 @@ class EditorApp final : public onora::Application {
                         ImGui::TextDisabled(hasBaked ? "Baked shape: cache/physics" : "Baked shape: none (full mesh at runtime)");
                         const auto* meshComp = world.tryGet<onora::MeshComponent>(selectedEntity_);
                         if (!playing_ && meshComp != nullptr && isBakeableAsset(meshComp->asset) &&
-                            ImGui::SmallButton(hasBaked ? "Re-bake Physics Mesh##physicsBake"
-                                                        : "Bake Physics Mesh##physicsBake")) {
+                            onora::editor::fullWidthButton(hasBaked ? "Re-bake Physics Mesh##physicsBake"
+                                                           : "Bake Physics Mesh##physicsBake")) {
                             startBake(meshComp->asset, true, selectedEntity_);
                         }
                     }
@@ -2253,7 +3761,7 @@ class EditorApp final : public onora::Application {
                 anyEditChanged |= onora::editor::drawVec3Control("Position", camXf.position, 0.0F, 0.05F);
                 anyEditChanged |= onora::editor::drawVec3Control("Rotation", camXf.rotationDeg, 0.0F, 0.5F);
                 anyEditChanged |= ImGui::SliderFloat("FOV", &camComp.fovDeg, 25.0F, 110.0F, "%.1f deg");
-                if (!playing_ && ImGui::Button("Match Preview")) {
+                if (!playing_ && onora::editor::fullWidthButton("Match Preview")) {
                     const onora::SceneData before = runtime().exportSceneData();
                     const auto pose = runtime().view().camera().pose();
                     camXf.position = pose.position;
@@ -2261,8 +3769,7 @@ class EditorApp final : public onora::Application {
                     camComp.fovDeg = glm::degrees(runtime().view().camera().fovY);
                     pushUndo("Match Game Camera", before, runtime().exportSceneData());
                 }
-                ImGui::SameLine();
-                if (!playing_ && ImGui::Button("Snap Preview")) {
+                if (!playing_ && onora::editor::fullWidthButton("Snap Preview")) {
                     runtime().view().camera().setPose({
                         .position = camXf.position,
                         .yaw = glm::radians(camXf.rotationDeg.y),
@@ -2319,8 +3826,11 @@ class EditorApp final : public onora::Application {
     }
 
     static auto isBakeableAsset(const std::string& path) -> bool {
-        const std::string ext = std::filesystem::path{path}.extension().string();
-        return ext == ".gltf" || ext == ".glb";
+        std::string ext = std::filesystem::path{path}.extension().string();
+        for (char& ch : ext) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        return ext == ".gltf" || ext == ".glb" || ext == ".fbx";
     }
 
     void startBake(const std::string& assetPath, const bool attachToEntity, const onora::Entity target) {
@@ -2412,8 +3922,7 @@ class EditorApp final : public onora::Application {
                 const auto* mc = world.tryGet<onora::MeshComponent>(candidate);
                 if (nc != nullptr && mc != nullptr && nc->name == bakeJob_.targetName &&
                     mc->asset == bakeJob_.targetAsset) {
-                    selectedEntity_ = candidate;
-                    selectionKind_ = SelectionKind::Entity;
+                    setEntitySelection(candidate);
                     break;
                 }
             }
@@ -2471,17 +3980,18 @@ class EditorApp final : public onora::Application {
             ImGui::End();
             return;
         }
-        if (ImGui::Button("\uf021  Refresh")) {
+        if (onora::editor::actionButton("\uf021  Refresh")) {
             refreshAssetsList();
+            showToast("Assets refreshed");
         }
         ImGui::SameLine();
-        const char* filters[] = {"All", "Scenes", "Meshes", "Materials", "Textures"};
-        for (int i = 0; i < 5; ++i) {
+        const char* filters[] = {"All", "Scenes", "Meshes", "Materials", "Textures", "Prefabs", "Library"};
+        for (int i = 0; i < 7; ++i) {
             const bool active = assetFilter_ == i;
             if (active) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.26F, 0.42F, 0.68F, 1.0F});
             }
-            if (ImGui::SmallButton(filters[i])) {
+            if (onora::editor::actionButton(filters[i])) {
                 assetFilter_ = i;
             }
             if (active) {
@@ -2489,7 +3999,47 @@ class EditorApp final : public onora::Application {
             }
             ImGui::SameLine();
         }
+        ImGui::SetNextItemWidth(220.0F);
+        ImGui::InputTextWithHint("##assetSearch", "Filter (name, type:, tag:, collection:)", assetSearch_,
+                                 sizeof(assetSearch_));
+        if (daemonClient_.queueStatus().connected) {
+            ImGui::SameLine();
+            if (onora::editor::actionButton("Bake Thumbs")) {
+                if (daemonClient_.triggerBakeThumbs(false)) {
+                    showToast("Queued thumbnail bake");
+                }
+            }
+            ImGui::SameLine();
+            if (onora::editor::actionButton("Cook")) {
+                if (daemonClient_.triggerCook()) {
+                    showToast("Queued cook job");
+                }
+            }
+            ImGui::SameLine();
+            if (onora::editor::actionButton("Library Paths")) {
+                libraryRoots_.clear();
+                libraryConfiguredRoots_.clear();
+                daemonClient_.fetchLibraryRoots(libraryRoots_, libraryConfiguredRoots_);
+                libraryRootDraft_[0] = '\0';
+                openLibraryRootsModal_ = true;
+            }
+        }
+        ImGui::SameLine();
         ImGui::TextDisabled("Drag MAT/MI to Viewport | Drag TEX to Material Editor");
+        size_t errorCount = 0;
+        for (const auto& entry : assetEntries_) {
+            if (entry.status == "error") {
+                ++errorCount;
+            }
+        }
+        const auto& qs = daemonClient_.queueStatus();
+        if (qs.connected) {
+            ImGui::TextDisabled("Daemon: online | queue=%zu | active=%s | done=%llu | errors=%zu", qs.depth,
+                                qs.activeJob.empty() ? "idle" : qs.activeJob.c_str(),
+                                static_cast<unsigned long long>(qs.completed), errorCount);
+        } else {
+            ImGui::TextDisabled("Daemon: offline (filesystem fallback) | errors=%zu", errorCount);
+        }
         if (bakeActive_) {
             ImGui::Separator();
             drawBakeProgress();
@@ -2498,12 +4048,41 @@ class EditorApp final : public onora::Application {
         }
         ImGui::Separator();
 
+        if (ImGui::BeginTable("##assetsSplit", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("Collections", ImGuiTableColumnFlags_WidthFixed, 136.0F);
+            ImGui::TableSetupColumn("Items", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            std::map<std::string, size_t> collectionCounts;
+            for (const auto& entry : assetEntries_) {
+                if (!entry.collection.empty()) {
+                    ++collectionCounts[entry.collection];
+                }
+            }
+            if (ImGui::Selectable("All Collections", selectedCollection_.empty())) {
+                selectedCollection_.clear();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%zu)", assetEntries_.size());
+            for (const auto& [col, count] : collectionCounts) {
+                const bool sel = selectedCollection_ == col;
+                if (ImGui::Selectable(col.c_str(), sel)) {
+                    selectedCollection_ = col;
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("(%zu)", count);
+            }
+            ImGui::TableSetColumnIndex(1);
+
         const float cellSize = 112.0F;
         const float panelW = ImGui::GetContentRegionAvail().x;
         const int cols = std::max(static_cast<int>(panelW / cellSize), 1);
 
         if (ImGui::BeginTable("##assetsGrid", cols)) {
             for (const auto& entry : assetEntries_) {
+                if (!selectedCollection_.empty() && entry.collection != selectedCollection_) {
+                    continue;
+                }
                 if (assetFilter_ == 1 && entry.kind != AssetKind::Scene) {
                     continue;
                 }
@@ -2517,35 +4096,108 @@ class EditorApp final : public onora::Application {
                 if (assetFilter_ == 4 && entry.kind != AssetKind::Texture) {
                     continue;
                 }
+                if (assetFilter_ == 5 && entry.kind != AssetKind::Prefab) {
+                    continue;
+                }
+                if (assetFilter_ == 6 && !entry.isLibrary) {
+                    continue;
+                }
+                if (!matchesAssetSearch(entry, assetSearch_)) {
+                    continue;
+                }
                 ImGui::TableNextColumn();
                 ImGui::PushID(entry.path.c_str());
                 const bool isMat = entry.kind == AssetKind::Material || entry.kind == AssetKind::MaterialInstance;
                 const bool isTex = entry.kind == AssetKind::Texture;
-                const char* label = entry.kind == AssetKind::Scene
-                                        ? onora::editor::icons::kLayers
-                                        : (entry.kind == AssetKind::Material
-                                               ? "MAT"
-                                               : (entry.kind == AssetKind::MaterialInstance
-                                                      ? "MI"
-                                                      : (isTex ? "TEX" : onora::editor::icons::kCube)));
-                if (entry.kind == AssetKind::Material) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.18F, 0.40F, 0.28F, 1.0F});
-                } else if (entry.kind == AssetKind::MaterialInstance) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.20F, 0.34F, 0.54F, 1.0F});
-                } else if (isTex) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.46F, 0.28F, 0.18F, 1.0F});
+                const bool isPrefab = entry.kind == AssetKind::Prefab;
+                const char* label = entry.isLibrary
+                                        ? "LIB"
+                                        : (entry.kind == AssetKind::Scene
+                                               ? onora::editor::icons::kLayers
+                                               : (isPrefab
+                                                      ? "PFB"
+                                                      : (entry.kind == AssetKind::Material
+                                                             ? "MAT"
+                                                             : (entry.kind == AssetKind::MaterialInstance
+                                                                    ? "MI"
+                                                                    : (isTex ? "TEX" : onora::editor::icons::kCube)))));
+                const ImTextureID thumbId = ensureAssetThumb(entry.thumbnailPath);
+                bool pushedColor = false;
+                if (thumbId != 0) {
+                    ImGui::ImageButton("##thumb", thumbId, ImVec2{72.0F, 48.0F});
+                } else {
+                    if (entry.isLibrary) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.20F, 0.24F, 0.30F, 1.0F});
+                        pushedColor = true;
+                    } else if (entry.kind == AssetKind::Material) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.18F, 0.40F, 0.28F, 1.0F});
+                        pushedColor = true;
+                    } else if (entry.kind == AssetKind::MaterialInstance) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.20F, 0.34F, 0.54F, 1.0F});
+                        pushedColor = true;
+                    } else if (isTex) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.46F, 0.28F, 0.18F, 1.0F});
+                        pushedColor = true;
+                    } else if (isPrefab) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.42F, 0.24F, 0.48F, 1.0F});
+                        pushedColor = true;
+                    }
+                    ImGui::Button(label, ImVec2{72.0F, 48.0F});
                 }
-                ImGui::Button(label, ImVec2{72.0F, 48.0F});
-                if (isMat) {
+                if (pushedColor) {
                     ImGui::PopStyleColor();
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::BeginTooltip();
+                    ImGui::TextUnformatted(entry.path.c_str());
+                    if (entry.isLibrary) {
+                        ImGui::TextDisabled("Library asset - double-click to import into the project");
+                        if (!entry.metadata.empty()) {
+                            ImGui::TextDisabled("Info: %s", entry.metadata.c_str());
+                        }
+                        if (entry.sizeBytes > 0) {
+                            ImGui::TextDisabled("Size: %.1f KB", static_cast<double>(entry.sizeBytes) / 1024.0);
+                        }
+                        if (!entry.collection.empty()) {
+                            ImGui::TextDisabled("Library: %s", entry.collection.c_str());
+                        }
+                    } else if (entry.hasMeta) {
+                        ImGui::TextDisabled("GUID: %s", entry.guid.c_str());
+                        if (!entry.status.empty()) {
+                            ImGui::TextDisabled("Status: %s", entry.status.c_str());
+                        }
+                        if (!entry.collection.empty()) {
+                            ImGui::TextDisabled("Collection: %s", entry.collection.c_str());
+                        }
+                        if (!entry.tags.empty()) {
+                            ImGui::TextDisabled("Tags: %s", entry.tags.c_str());
+                        }
+                        if (entry.dependencyCount > 0) {
+                            ImGui::TextDisabled("Deps: %zu", entry.dependencyCount);
+                        }
+                        if (entry.usedByCount > 0) {
+                            ImGui::TextDisabled("Used by (%zu): %s", entry.usedByCount, entry.usedBySummary.c_str());
+                        }
+                        if (!entry.thumbnailPath.empty()) {
+                            ImGui::TextDisabled("Thumb: %s", entry.thumbnailPath.c_str());
+                        }
+                        if (!entry.diagnosticsSummary.empty()) {
+                            ImGui::TextColored(ImColor(onora::editor::palette::kStopRed).Value, "%s",
+                                               entry.diagnosticsSummary.c_str());
+                        }
+                    } else {
+                        ImGui::TextDisabled("No .meta sidecar (run 'onora assets scan')");
+                    }
+                    ImGui::EndTooltip();
+                }
+                if (isMat && !entry.isLibrary) {
                     if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
                         ImGui::SetDragDropPayload("ONORA_MATERIAL_ASSET", entry.assetName.c_str(),
                                                   entry.assetName.size() + 1);
                         ImGui::Text("%s %s", label, entry.assetName.c_str());
                         ImGui::EndDragDropSource();
                     }
-                } else if (isTex) {
-                    ImGui::PopStyleColor();
+                } else if (isTex && !entry.isLibrary) {
                     if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
                         ImGui::SetDragDropPayload("ONORA_TEXTURE_ASSET", entry.path.c_str(),
                                                   entry.path.size() + 1);
@@ -2554,15 +4206,24 @@ class EditorApp final : public onora::Application {
                     }
                 }
                 if (!playing_ && !isTex && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    if (entry.kind == AssetKind::Scene) {
+                    if (entry.isLibrary) {
+                        const std::string stem = std::filesystem::path{entry.name}.stem().string();
+                        std::snprintf(libraryImportPath_.data(), libraryImportPath_.size(), "%s", entry.path.c_str());
+                        std::snprintf(libraryImportName_.data(), libraryImportName_.size(), "%s", stem.c_str());
+                        libraryImportCollection_[0] = '\0';
+                        libraryImportTags_[0] = '\0';
+                        openLibraryImportModal_ = true;
+                    } else if (entry.kind == AssetKind::Scene) {
                         if (runtime().loadScene(entry.path)) {
-                            selectionKind_ = SelectionKind::Entity;
-                            selectedEntity_ = onora::Entity::null();
+                            setEntitySelection(onora::Entity::null());
                             clearHistory();
+                            showToast("Loaded scene " + entry.name);
                         }
                     } else if (isMat) {
                         showMaterialEditor_ = true;
                         materialEditor_.openAsset(runtime(), entry.assetName);
+                    } else if (isPrefab) {
+                        spawnPrefabFromFile(entry.path);
                     } else {
                         onora::SceneEntity ent;
                         ent.name = std::filesystem::path(entry.name).stem().string();
@@ -2570,9 +4231,27 @@ class EditorApp final : public onora::Application {
                         ent.position = spawnPosInFront();
                         ent.motion = onora::BodyMotion::Static;
                         spawnPresetEntity("Spawn Asset", std::move(ent));
+                        showToast("Spawned " + entry.name);
                     }
                 }
-                if (!playing_ && entry.kind != AssetKind::Scene && !isTex && ImGui::BeginPopupContextItem("##assetCtx")) {
+                if (!playing_ && ImGui::BeginPopupContextItem("##assetCtx")) {
+                    if (entry.isLibrary) {
+                        if (ImGui::MenuItem("Import into Project...")) {
+                            const std::string stem = std::filesystem::path{entry.name}.stem().string();
+                            std::snprintf(libraryImportPath_.data(), libraryImportPath_.size(), "%s", entry.path.c_str());
+                            std::snprintf(libraryImportName_.data(), libraryImportName_.size(), "%s", stem.c_str());
+                            libraryImportCollection_[0] = '\0';
+                            libraryImportTags_[0] = '\0';
+                            openLibraryImportModal_ = true;
+                        }
+                        if (ImGui::MenuItem("Copy Path")) {
+                            ImGui::SetClipboardText(entry.path.c_str());
+                            showToast("Copied path");
+                        }
+                        ImGui::EndPopup();
+                        ImGui::PopID();
+                        continue;
+                    }
                     if (isMat) {
                         if (ImGui::MenuItem("Open in Material Editor")) {
                             showMaterialEditor_ = true;
@@ -2590,7 +4269,7 @@ class EditorApp final : public onora::Application {
                             ImGui::MenuItem("Apply to Selected Entity")) {
                             assignMaterialAssetToEntity(selectedEntity_, entry.assetName);
                         }
-                    } else {
+                    } else if (entry.kind != AssetKind::Scene && !isTex) {
                         if (ImGui::MenuItem("Spawn in Scene")) {
                             onora::SceneEntity ent;
                             ent.name = std::filesystem::path(entry.name).stem().string();
@@ -2601,8 +4280,7 @@ class EditorApp final : public onora::Application {
                         }
                         if (ImGui::MenuItem("Open Raw Asset")) {
                             if (runtime().loadScene(entry.path)) {
-                                selectionKind_ = SelectionKind::Entity;
-                                selectedEntity_ = onora::Entity::null();
+                                setEntitySelection(onora::Entity::null());
                                 clearHistory();
                             }
                         }
@@ -2611,14 +4289,207 @@ class EditorApp final : public onora::Application {
                             startBake(entry.path, false, onora::Entity::null());
                         }
                     }
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Copy Path")) {
+                        ImGui::SetClipboardText(entry.path.c_str());
+                        showToast("Copied path");
+                    }
+                    if (entry.hasMeta && ImGui::MenuItem("Copy GUID")) {
+                        ImGui::SetClipboardText(entry.guid.c_str());
+                        showToast("Copied GUID");
+                    }
+                    if (entry.hasMeta && daemonClient_.queueStatus().connected && ImGui::MenuItem("Cook This Asset")) {
+                        if (daemonClient_.triggerCookAsset(entry.path)) {
+                            showToast("Queued cook for " + entry.name);
+                        }
+                    }
+                    if (daemonClient_.queueStatus().connected && ImGui::MenuItem("Move / Rename...")) {
+                        moveAssetSrc_ = entry.path;
+                        std::snprintf(moveAssetDst_.data(), moveAssetDst_.size(), "%s", entry.path.c_str());
+                        openMoveAssetModal_ = true;
+                    }
+                    if (entry.hasMeta && daemonClient_.queueStatus().connected && ImGui::BeginMenu("Sort into...")) {
+                        const char* presets[] = {"meshes", "textures", "materials", "prefabs", "concrete", "props"};
+                        for (const char* col : presets) {
+                            if (ImGui::MenuItem(col, nullptr, entry.collection == col)) {
+                                if (daemonClient_.sortAsset(entry.guid, col)) {
+                                    refreshAssetsList();
+                                    showToast(std::string{"Sorted into "} + col);
+                                }
+                            }
+                        }
+                        ImGui::EndMenu();
+                    }
                     ImGui::EndPopup();
                 }
+                const bool isErr = entry.status == "error";
+                const bool isWarn = entry.status == "warning";
+                const ImVec4 dotColor = isErr
+                                            ? ImColor(onora::editor::palette::kStopRed).Value
+                                            : (isWarn ? ImColor(onora::editor::palette::kWarnAmber).Value
+                                                      : (entry.hasMeta ? ImColor(onora::editor::palette::kPlayGreen).Value
+                                                                       : ImColor(onora::editor::palette::kTextMuted).Value));
+                const char* badge = isErr ? "[E]" : (isWarn ? "[W]" : (entry.hasMeta ? "[OK]" : "[ ]"));
+                ImGui::TextColored(dotColor, "%s", badge);
+                ImGui::SameLine();
                 ImGui::TextWrapped("%s", isMat ? entry.assetName.c_str() : entry.name.c_str());
                 ImGui::PopID();
             }
             ImGui::EndTable();
         }
+            ImGui::EndTable();
+        }
+        if (openMoveAssetModal_) {
+            ImGui::OpenPopup("Move / Rename Asset");
+            openMoveAssetModal_ = false;
+        }
+        if (ImGui::BeginPopupModal("Move / Rename Asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextDisabled("From: %s", moveAssetSrc_.c_str());
+            ImGui::SetNextItemWidth(380.0F);
+            ImGui::InputText("To", moveAssetDst_.data(), moveAssetDst_.size());
+            if (onora::editor::actionButton("Move", 100.0F)) {
+                const std::string dst{moveAssetDst_.data()};
+                if (!dst.empty() && dst != moveAssetSrc_) {
+                    if (daemonClient_.moveAsset(moveAssetSrc_, dst)) {
+                        refreshAssetsList();
+                        showToast("Moved to " + dst);
+                    } else {
+                        showToast("Move failed");
+                    }
+                }
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (onora::editor::actionButton("Cancel", 100.0F)) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        if (openLibraryRootsModal_) {
+            ImGui::OpenPopup("Library Folders");
+            openLibraryRootsModal_ = false;
+        }
+        if (ImGui::BeginPopupModal("Library Folders", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextDisabled("Library roots:");
+            for (const std::string& root : libraryRoots_) {
+                const bool configured = std::find(libraryConfiguredRoots_.begin(), libraryConfiguredRoots_.end(), root) !=
+                                        libraryConfiguredRoots_.end();
+                ImGui::PushID(root.c_str());
+                ImGui::TextUnformatted(root.c_str());
+                if (configured) {
+                    ImGui::SameLine();
+                    if (onora::editor::actionButton("Remove", 72.0F)) {
+                        if (daemonClient_.removeLibraryRoot(root)) {
+                            libraryRoots_.clear();
+                            libraryConfiguredRoots_.clear();
+                            daemonClient_.fetchLibraryRoots(libraryRoots_, libraryConfiguredRoots_);
+                            refreshAssetsList();
+                            showToast("Removed library folder");
+                        }
+                    }
+                }
+                ImGui::PopID();
+            }
+            ImGui::Separator();
+            ImGui::SetNextItemWidth(380.0F);
+            ImGui::InputTextWithHint("Folder", "Path to asset folder", libraryRootDraft_.data(),
+                                     libraryRootDraft_.size());
+            if (onora::editor::actionButton("Add Folder", 104.0F)) {
+                const std::string path{libraryRootDraft_.data()};
+                if (!path.empty() && daemonClient_.addLibraryRoot(path)) {
+                    libraryRootDraft_[0] = '\0';
+                    libraryRoots_.clear();
+                    libraryConfiguredRoots_.clear();
+                    daemonClient_.fetchLibraryRoots(libraryRoots_, libraryConfiguredRoots_);
+                    refreshAssetsList();
+                    showToast("Added library folder");
+                } else {
+                    showToast("Failed to add library folder");
+                }
+            }
+            ImGui::SameLine();
+            if (onora::editor::actionButton("Close", 80.0F)) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        if (openLibraryImportModal_) {
+            ImGui::OpenPopup("Import Library Asset");
+            openLibraryImportModal_ = false;
+        }
+        if (ImGui::BeginPopupModal("Import Library Asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextDisabled("Source: %s", libraryImportPath_.data());
+            ImGui::SetNextItemWidth(380.0F);
+            ImGui::InputText("Name", libraryImportName_.data(), libraryImportName_.size());
+            ImGui::SetNextItemWidth(380.0F);
+            ImGui::InputTextWithHint("Collection", "meshes, props, characters...", libraryImportCollection_.data(),
+                                     libraryImportCollection_.size());
+            ImGui::SetNextItemWidth(380.0F);
+            ImGui::InputTextWithHint("Tags", "prop, wooden, crate (comma separated)", libraryImportTags_.data(),
+                                     libraryImportTags_.size());
+            if (onora::editor::actionButton("Import", 100.0F)) {
+                if (daemonClient_.importLibraryAsset(libraryImportPath_.data(), libraryImportCollection_.data(),
+                                                     libraryImportTags_.data())) {
+                    refreshAssetsList();
+                    showToast("Imported library asset");
+                    ImGui::CloseCurrentPopup();
+                } else {
+                    showToast("Library import failed");
+                }
+            }
+            ImGui::SameLine();
+            if (onora::editor::actionButton("Cancel", 100.0F)) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
         ImGui::End();
+    }
+
+    auto ensureAssetThumb(const std::string& path) -> ImTextureID {
+        if (path.empty()) {
+            return 0;
+        }
+        auto it = assetThumbs_.find(path);
+        if (it != assetThumbs_.end()) {
+            return static_cast<ImTextureID>(it->second.descriptor);
+        }
+        AssetThumbTex tex{};
+        tex.attempted = true;
+        std::string fullPath = path;
+        if (!std::filesystem::exists(fullPath)) {
+            const char* proj = std::getenv("ONORA_PROJECT");
+            if (proj != nullptr && proj[0] != '\0') {
+                fullPath = (std::filesystem::path{proj} / path).string();
+            }
+        }
+        int w = 0;
+        int h = 0;
+        int comp = 0;
+        unsigned char* pixels = stbi_load(fullPath.c_str(), &w, &h, &comp, 4);
+        if (pixels != nullptr && w > 0 && h > 0) {
+            const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4U;
+            tex.image = blutmond::createImage(
+                runtime().context(),
+                blutmond::ImageDesc{
+                    .format = gfx::Format::R8G8B8A8Unorm,
+                    .extent = {.width = static_cast<uint32_t>(w), .height = static_cast<uint32_t>(h), .depth = 1},
+                    .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst,
+                });
+            runtime().upload().uploadImage2D(tex.image, std::as_bytes(std::span<const uint8_t>{pixels, bytes}));
+            runtime().upload().flush();
+            stbi_image_free(pixels);
+#ifdef BLUTMOND_BACKEND_VULKAN
+            tex.descriptor = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ImGui_ImplVulkan_AddTexture(
+                gfx::backend::vulkan::vkImageView(tex.image.view),
+                gfx::backend::vulkan::toVkImageState(gfx::ImageState::ShaderReadOnly))));
+#endif
+        } else if (pixels != nullptr) {
+            stbi_image_free(pixels);
+        }
+        const ImTextureID out = static_cast<ImTextureID>(tex.descriptor);
+        assetThumbs_.emplace(path, std::move(tex));
+        return out;
     }
 
     void drawProfilerPanel() {
@@ -2644,6 +4515,93 @@ class EditorApp final : public onora::Application {
 
     void refreshAssetsList() {
         assetEntries_.clear();
+        std::vector<onora::editor::RegistryAsset> regAssets;
+        if (daemonClient_.fetchAssets(regAssets)) {
+            for (const auto& r : regAssets) {
+                const std::filesystem::path p{r.path};
+                const std::string fname = p.filename().string();
+                AssetKind kind = AssetKind::Mesh;
+                std::string assetName;
+                if (r.assetType == "scene") {
+                    kind = AssetKind::Scene;
+                } else if (r.assetType == "material_instance" || fname.ends_with(".material_instance.json")) {
+                    kind = AssetKind::MaterialInstance;
+                    assetName = fname.ends_with(".material_instance.json")
+                                    ? fname.substr(0, fname.size() - std::string_view{".material_instance.json"}.size())
+                                    : r.name;
+                } else if (r.assetType == "material") {
+                    kind = AssetKind::Material;
+                    assetName = fname.ends_with(".material.json")
+                                    ? fname.substr(0, fname.size() - std::string_view{".material.json"}.size())
+                                    : r.name;
+                } else if (r.assetType == "texture") {
+                    kind = AssetKind::Texture;
+                } else if (r.assetType == "prefab") {
+                    kind = AssetKind::Prefab;
+                } else if (r.assetType != "mesh") {
+                    continue;
+                }
+                assetEntries_.push_back({
+                    .name = fname,
+                    .path = r.path,
+                    .assetName = std::move(assetName),
+                    .guid = r.guid,
+                    .collection = r.collection,
+                    .tags = r.tags,
+                    .status = r.status,
+                    .diagnosticsSummary = r.diagnosticsSummary,
+                    .usedBySummary = r.usedBySummary,
+                    .thumbnailPath = r.thumbnailPath,
+                    .dependencyCount = r.dependencyCount,
+                    .usedByCount = r.usedByCount,
+                    .hasMeta = !r.guid.empty(),
+                    .kind = kind,
+                });
+            }
+            std::vector<onora::editor::RegistryAsset> libAssets;
+            if (daemonClient_.fetchLibraryAssets(libAssets)) {
+                for (const auto& r : libAssets) {
+                    AssetKind kind = AssetKind::Mesh;
+                    std::string assetName;
+                    if (r.assetType == "scene") {
+                        kind = AssetKind::Scene;
+                    } else if (r.assetType == "material_instance") {
+                        kind = AssetKind::MaterialInstance;
+                        assetName = r.name;
+                    } else if (r.assetType == "material") {
+                        kind = AssetKind::Material;
+                        assetName = r.name;
+                    } else if (r.assetType == "texture") {
+                        kind = AssetKind::Texture;
+                    } else if (r.assetType == "prefab") {
+                        kind = AssetKind::Prefab;
+                    }
+                    const std::filesystem::path p{r.path};
+                    assetEntries_.push_back({
+                        .name = p.filename().string(),
+                        .path = r.path,
+                        .assetName = std::move(assetName),
+                        .collection = r.collection,
+                        .status = "library",
+                        .thumbnailPath = r.thumbnailPath,
+                        .metadata = r.metadata,
+                        .sizeBytes = r.sizeBytes,
+                        .isLibrary = true,
+                        .kind = kind,
+                    });
+                }
+            }
+            std::ranges::sort(assetEntries_, [](const AssetEntry& a, const AssetEntry& b) {
+                if (a.isLibrary != b.isLibrary) {
+                    return !a.isLibrary;
+                }
+                if (a.kind != b.kind) {
+                    return static_cast<int>(a.kind) < static_cast<int>(b.kind);
+                }
+                return a.name < b.name;
+            });
+            return;
+        }
         std::error_code ec;
         if (!std::filesystem::is_directory("assets", ec)) {
             return;
@@ -2680,7 +4638,14 @@ class EditorApp final : public onora::Application {
                     .assetName = {},
                     .kind = AssetKind::Scene,
                 });
-            } else if (ext == ".gltf" || ext == ".glb") {
+            } else if (fname.ends_with(".prefab.json")) {
+                assetEntries_.push_back({
+                    .name = fname,
+                    .path = entry.path().string(),
+                    .assetName = {},
+                    .kind = AssetKind::Prefab,
+                });
+            } else if (ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
                 assetEntries_.push_back({
                     .name = fname,
                     .path = entry.path().string(),
@@ -2703,6 +4668,396 @@ class EditorApp final : public onora::Application {
             }
             return a.name < b.name;
         });
+        for (auto& asset : assetEntries_) {
+            loadSidecarMeta(asset);
+        }
+    }
+
+    enum class AssetKind : uint8_t { Scene, Mesh, Material, MaterialInstance, Texture, Prefab };
+
+    struct AssetEntry {
+        std::string name;
+        std::string path;
+        std::string assetName;
+        std::string guid;
+        std::string collection;
+        std::string tags;
+        std::string status;
+        std::string diagnosticsSummary;
+        std::string usedBySummary;
+        std::string thumbnailPath;
+        std::string metadata;
+        uint64_t sizeBytes = 0;
+        size_t dependencyCount = 0;
+        size_t usedByCount = 0;
+        bool hasMeta = false;
+        bool isLibrary = false;
+        AssetKind kind = AssetKind::Mesh;
+    };
+
+    void spawnPrefabFromFile(const std::filesystem::path& prefabPath) {
+        simdjson::dom::parser parser;
+        simdjson::dom::element doc;
+        if (parser.load(prefabPath.string()).get(doc) != simdjson::SUCCESS) {
+            showToast("Failed to load prefab: " + prefabPath.filename().string());
+            return;
+        }
+        std::string_view assetPath;
+        if (doc["asset"].get(assetPath) != simdjson::SUCCESS || assetPath.empty()) {
+            showToast("Prefab missing 'asset' field");
+            return;
+        }
+        const glm::vec3 basePos = spawnPosInFront();
+        onora::SceneData before = runtime().exportSceneData();
+        onora::SceneEntity ent;
+        ent.name = prefabPath.stem().stem().string();
+        ent.asset = std::string{assetPath};
+        ent.position = basePos;
+        ent.motion = onora::BodyMotion::Static;
+        const onora::Entity spawned = runtime().spawnEntity(ent);
+
+        simdjson::dom::array lights;
+        if (doc["lights"].get(lights) == simdjson::SUCCESS) {
+            for (const simdjson::dom::element l : lights) {
+                onora::SceneLight light;
+                std::string_view lname;
+                light.name = (l["name"].get(lname) == simdjson::SUCCESS) ? std::string{lname} : "Prefab Light";
+                glm::vec3 offset{0.0F, 2.0F, 0.0F};
+                simdjson::dom::array pos;
+                if (l["position"].get(pos) == simdjson::SUCCESS && pos.size() >= 3) {
+                    offset.x = static_cast<float>(pos.at(0).get_double().value());
+                    offset.y = static_cast<float>(pos.at(1).get_double().value());
+                    offset.z = static_cast<float>(pos.at(2).get_double().value());
+                }
+                light.position = basePos + offset;
+                double energy = 15.0;
+                if (l["energy"].get(energy) == simdjson::SUCCESS) {
+                    light.intensity = static_cast<float>(energy);
+                }
+                double radius = 10.0;
+                if (l["radius"].get(radius) == simdjson::SUCCESS) {
+                    light.radius = static_cast<float>(radius);
+                }
+                simdjson::dom::array col;
+                if (l["color"].get(col) == simdjson::SUCCESS && col.size() >= 3) {
+                    light.color.x = static_cast<float>(col.at(0).get_double().value());
+                    light.color.y = static_cast<float>(col.at(1).get_double().value());
+                    light.color.z = static_cast<float>(col.at(2).get_double().value());
+                }
+                (void)runtime().addPointLight(light);
+            }
+        }
+
+        simdjson::dom::array sockets;
+        if (doc["sockets"].get(sockets) == simdjson::SUCCESS) {
+            for (const simdjson::dom::element sock : sockets) {
+                onora::SceneEntity sockEnt;
+                std::string_view sname;
+                sockEnt.name = (sock["name"].get(sname) == simdjson::SUCCESS) ? std::string{sname} : "Socket";
+                simdjson::dom::array pos;
+                if (sock["position"].get(pos) == simdjson::SUCCESS && pos.size() >= 3) {
+                    sockEnt.position = basePos + glm::vec3{
+                                                     static_cast<float>(pos.at(0).get_double().value()),
+                                                     static_cast<float>(pos.at(1).get_double().value()),
+                                                     static_cast<float>(pos.at(2).get_double().value()),
+                                                 };
+                }
+                simdjson::dom::array rot;
+                if (sock["rotationDeg"].get(rot) == simdjson::SUCCESS && rot.size() >= 3) {
+                    sockEnt.rotationDeg = glm::vec3{
+                        static_cast<float>(rot.at(0).get_double().value()),
+                        static_cast<float>(rot.at(1).get_double().value()),
+                        static_cast<float>(rot.at(2).get_double().value()),
+                    };
+                }
+                simdjson::dom::array scl;
+                if (sock["scale"].get(scl) == simdjson::SUCCESS && scl.size() >= 3) {
+                    sockEnt.scale = glm::vec3{
+                        static_cast<float>(scl.at(0).get_double().value()),
+                        static_cast<float>(scl.at(1).get_double().value()),
+                        static_cast<float>(scl.at(2).get_double().value()),
+                    };
+                }
+                sockEnt.visible = false;
+                (void)runtime().spawnEntity(sockEnt);
+            }
+        }
+
+        if (!spawned.isNull()) {
+            setEntitySelection(spawned);
+            pushUndo("Spawn Prefab", std::move(before), runtime().exportSceneData());
+            showToast("Spawned prefab " + ent.name);
+        }
+    }
+
+    static auto toLowerAscii(const std::string_view s) -> std::string {
+        std::string out;
+        out.reserve(s.size());
+        for (const char c : s) {
+            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+        return out;
+    }
+
+    static auto assetKindName(const AssetKind kind) -> const char* {
+        switch (kind) {
+            case AssetKind::Scene:
+                return "scene";
+            case AssetKind::Mesh:
+                return "mesh";
+            case AssetKind::Material:
+            case AssetKind::MaterialInstance:
+                return "material";
+            case AssetKind::Texture:
+                return "texture";
+            case AssetKind::Prefab:
+                return "prefab";
+        }
+        return "asset";
+    }
+
+    static void loadSidecarMeta(AssetEntry& entry) {
+        const std::filesystem::path metaPath = entry.path + ".meta";
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(metaPath, ec)) {
+            return;
+        }
+        simdjson::dom::parser parser;
+        simdjson::dom::element doc;
+        if (parser.load(metaPath.string()).get(doc) != simdjson::SUCCESS) {
+            return;
+        }
+        entry.hasMeta = true;
+        std::string_view guid;
+        if (doc["guid"].get(guid) == simdjson::SUCCESS) {
+            entry.guid = std::string{guid};
+        }
+        std::string_view collection;
+        if (doc["collection"].get(collection) == simdjson::SUCCESS) {
+            entry.collection = std::string{collection};
+        }
+        simdjson::dom::array tags;
+        if (doc["tags"].get(tags) == simdjson::SUCCESS) {
+            std::string joined;
+            for (const simdjson::dom::element tagEl : tags) {
+                std::string_view tagStr;
+                if (tagEl.get(tagStr) == simdjson::SUCCESS) {
+                    if (!joined.empty()) {
+                        joined += ", ";
+                    }
+                    joined += tagStr;
+                }
+            }
+            entry.tags = std::move(joined);
+        }
+    }
+
+    static auto matchesAssetSearch(const AssetEntry& entry, const std::string_view query) -> bool {
+        if (query.empty()) {
+            return true;
+        }
+        const std::string lowerQuery = toLowerAscii(query);
+        const std::string kindStr = assetKindName(entry.kind);
+        const std::string lowerCollection = toLowerAscii(entry.collection);
+        const std::string lowerTags = toLowerAscii(entry.tags);
+        const std::string hay = toLowerAscii(entry.name + " " + entry.path + " " + entry.assetName + " " +
+                                             entry.guid + " " + entry.collection + " " + entry.tags);
+        size_t start = 0;
+        while (start < lowerQuery.size()) {
+            const size_t space = lowerQuery.find(' ', start);
+            const std::string_view token = space == std::string::npos
+                                               ? std::string_view{lowerQuery}.substr(start)
+                                               : std::string_view{lowerQuery}.substr(start, space - start);
+            if (!token.empty()) {
+                if (token.starts_with("type:")) {
+                    if (kindStr != token.substr(5)) {
+                        return false;
+                    }
+                } else if (token.starts_with("tag:")) {
+                    if (lowerTags.find(token.substr(4)) == std::string::npos) {
+                        return false;
+                    }
+                } else if (token.starts_with("collection:")) {
+                    if (lowerCollection != token.substr(11)) {
+                        return false;
+                    }
+                } else if (hay.find(token) == std::string::npos) {
+                    return false;
+                }
+            }
+            if (space == std::string::npos) {
+                break;
+            }
+            start = space + 1;
+        }
+        return true;
+    }
+
+    void showToast(std::string message) {
+        toastMessage_ = std::move(message);
+        toastTimer_ = 2.8F;
+    }
+
+    void drawToast() {
+        if (toastTimer_ <= 0.0F || toastMessage_.empty()) {
+            return;
+        }
+        toastTimer_ -= std::max(lastDt_, 0.016F);
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        const ImVec2 pos{vp->WorkPos.x + vp->WorkSize.x - 16.0F, vp->WorkPos.y + vp->WorkSize.y - 16.0F};
+        ImGui::SetNextWindowPos(pos, ImGuiCond_Always, ImVec2{1.0F, 1.0F});
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImColor(onora::editor::palette::kBgWell).Value);
+        ImGui::PushStyleColor(ImGuiCol_Border, ImColor(onora::editor::palette::kAccent).Value);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0F);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0F);
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
+        if (ImGui::Begin("##OnoraToast", nullptr, flags)) {
+            ImGui::TextUnformatted(toastMessage_.c_str());
+        }
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+    }
+
+    void applyLayoutPreset(const LayoutPreset preset) {
+        pendingLayoutPreset_ = preset;
+        rebuildDockRequested_ = true;
+        switch (preset) {
+            case LayoutPreset::Level:
+                showHierarchy_ = true;
+                showInspector_ = true;
+                showAssets_ = true;
+                showProfiler_ = false;
+                showMaterialEditor_ = false;
+                showToast("Layout: Level");
+                break;
+            case LayoutPreset::Material:
+                showHierarchy_ = false;
+                showInspector_ = true;
+                showAssets_ = true;
+                showProfiler_ = false;
+                showMaterialEditor_ = true;
+                showToast("Layout: Material");
+                break;
+            case LayoutPreset::Lighting:
+                showHierarchy_ = true;
+                showInspector_ = true;
+                showAssets_ = false;
+                showProfiler_ = true;
+                showMaterialEditor_ = false;
+                showToast("Layout: Lighting");
+                break;
+            case LayoutPreset::Clean:
+                showHierarchy_ = false;
+                showInspector_ = false;
+                showAssets_ = false;
+                showProfiler_ = false;
+                showMaterialEditor_ = false;
+                showToast("Layout: Clean");
+                break;
+        }
+    }
+
+    void rebuildCommandPalette() {
+        std::vector<onora::editor::PaletteItem> items;
+        items.push_back({"CMD", "Save Scene", "", "Ctrl+S", [this] {
+                             triggerSaveScene(runtime().activeScenePath().extension() != ".json");
+                             showToast("Saved scene");
+                         }});
+        items.push_back({"CMD", "Undo", undoStack_.empty() ? "" : undoStack_.back().description, "Ctrl+Z",
+                         [this] { performUndo(); }});
+        items.push_back({"CMD", "Redo", redoStack_.empty() ? "" : redoStack_.back().description, "Ctrl+Y",
+                         [this] { performRedo(); }});
+        items.push_back({"CMD", "Duplicate Selected", "", "Ctrl+D", [this] { (void)duplicateSelectedEntity(); }});
+        items.push_back({"CMD", "Delete Selected", "", "Del", [this] { deleteSelected(); }});
+        items.push_back({"CMD", "Focus Selected", "", "F", [this] { focusSelected(); }});
+        items.push_back({"CMD", "Refresh Assets", "", "", [this] {
+                             refreshAssetsList();
+                             showToast("Assets refreshed");
+                         }});
+        items.push_back({"CMD", "Open Material Editor", "", "", [this] { showMaterialEditor_ = true; }});
+        items.push_back({"CMD", "Reload Game Module", "", "F5", [this] {
+                             if (runtime().reloadGameModule()) {
+                                 syncWatchedModuleBaseline();
+                                 showToast("Reloaded game module");
+                             }
+                         }});
+        items.push_back({"VIEW", "Layout: Level", "", "Ctrl+1", [this] { applyLayoutPreset(LayoutPreset::Level); }});
+        items.push_back(
+            {"VIEW", "Layout: Material", "", "Ctrl+2", [this] { applyLayoutPreset(LayoutPreset::Material); }});
+        items.push_back(
+            {"VIEW", "Layout: Lighting", "", "Ctrl+3", [this] { applyLayoutPreset(LayoutPreset::Lighting); }});
+        items.push_back({"VIEW", "Layout: Clean", "", "Ctrl+4", [this] { applyLayoutPreset(LayoutPreset::Clean); }});
+
+        runtime().world().each<onora::NameComponent>(
+            [&](const onora::Entity entity, const onora::NameComponent& name) {
+                items.push_back({"ENTITY", name.name, "", "", [this, entity] {
+                                     setEntitySelection(entity);
+                                     focusSelected();
+                                 }});
+            });
+
+        for (const auto& entry : assetEntries_) {
+            const bool isMat = entry.kind == AssetKind::Material || entry.kind == AssetKind::MaterialInstance;
+            const std::string display = isMat ? entry.assetName : entry.name;
+            items.push_back({"ASSET", display, entry.path, "", [this, entry, isMat] {
+                                 if (entry.kind == AssetKind::Scene) {
+                                     if (runtime().loadScene(entry.path)) {
+                                         setEntitySelection(onora::Entity::null());
+                                         clearHistory();
+                                         showToast("Loaded scene " + entry.name);
+                                     }
+                                 } else if (isMat) {
+                                     showMaterialEditor_ = true;
+                                     materialEditor_.openAsset(runtime(), entry.assetName);
+                                 } else if (entry.kind == AssetKind::Prefab) {
+                                     spawnPrefabFromFile(entry.path);
+                                 } else if (entry.kind == AssetKind::Mesh) {
+                                     onora::SceneEntity ent;
+                                     ent.name = std::filesystem::path(entry.name).stem().string();
+                                     ent.asset = entry.path;
+                                     ent.position = spawnPosInFront();
+                                     ent.motion = onora::BodyMotion::Static;
+                                     spawnPresetEntity("Spawn Asset", std::move(ent));
+                                     showToast("Spawned " + entry.name);
+                                 }
+                             }});
+        }
+
+        commandPalette_.setItems(std::move(items));
+    }
+
+    void drawPhysicsBuildPopup() {
+        constexpr const char* kTitle = "Building Physics Shapes";
+        const bool building = runtime().physicsRebuildInProgress();
+        if (building) {
+            if (!ImGui::IsPopupOpen(kTitle)) {
+                ImGui::OpenPopup(kTitle);
+            }
+            if (ImGui::BeginPopupModal(kTitle, nullptr,
+                                       ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+                const double elapsed = runtime().physicsRebuildElapsedSeconds();
+                const int dots = static_cast<int>(elapsed * 3.0) % 4;
+                std::string line = "Building physics shapes";
+                line.append(static_cast<size_t>(dots), '.');
+                ImGui::TextUnformatted(line.c_str());
+                ImGui::TextDisabled("Elapsed: %.1f s", elapsed);
+                ImGui::ProgressBar(static_cast<float>(std::fmod(elapsed * 0.35, 1.0)), ImVec2{280.0F, 0.0F});
+                ImGui::TextDisabled("Large meshes take a while. Prebake with scripts/bake_physics.sh.");
+                ImGui::EndPopup();
+            }
+            physicsPopupOpen_ = true;
+        } else if (physicsPopupOpen_) {
+            if (ImGui::IsPopupOpen(kTitle) &&
+                ImGui::BeginPopupModal(kTitle, nullptr,
+                                       ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            physicsPopupOpen_ = false;
+        }
     }
 
     void enterPlayMode() {
@@ -2715,7 +5070,7 @@ class EditorApp final : public onora::Application {
         }
         runtime().input().setContextEnabled("Gameplay", true);
         runtime().input().setContextEnabled("Paused", false);
-        runtime().rebuildPhysics();
+        runtime().startPhysicsRebuildAsync();
         runtime().view().resetHistory();
     }
 
@@ -2768,16 +5123,33 @@ class EditorApp final : public onora::Application {
         }
     }
 
-    enum class AssetKind : uint8_t { Scene, Mesh, Material, MaterialInstance, Texture };
-
-    struct AssetEntry {
-        std::string name;
-        std::string path;
-        std::string assetName;
-        AssetKind kind = AssetKind::Mesh;
-    };
-
     int assetFilter_ = 0;
+    char assetSearch_[128]{};
+    std::string selectedCollection_;
+    bool openMoveAssetModal_ = false;
+    std::string moveAssetSrc_;
+    std::array<char, 256> moveAssetDst_{};
+    bool openLibraryRootsModal_ = false;
+    bool openLibraryImportModal_ = false;
+    std::array<char, 512> libraryRootDraft_{};
+    std::array<char, 512> libraryImportPath_{};
+    std::array<char, 192> libraryImportName_{};
+    std::array<char, 128> libraryImportCollection_{};
+    std::array<char, 192> libraryImportTags_{};
+    std::vector<std::string> libraryRoots_;
+    std::vector<std::string> libraryConfiguredRoots_;
+    struct AssetThumbTex {
+        bool attempted = false;
+        blutmond::Image image{};
+        uint64_t descriptor = 0;
+    };
+    std::unordered_map<std::string, AssetThumbTex> assetThumbs_;
+    std::string toastMessage_;
+    float toastTimer_ = 0.0F;
+    onora::editor::CommandPalette commandPalette_;
+    onora::editor::DaemonClient daemonClient_;
+    LayoutPreset pendingLayoutPreset_ = LayoutPreset::Level;
+    bool rebuildDockRequested_ = false;
 
     bool dockBuilt_ = false;
     bool viewportShown_ = false;
@@ -2790,6 +5162,8 @@ class EditorApp final : public onora::Application {
     bool playing_ = false;
     bool gizmoLocal_ = false;
     bool snapEnabled_ = false;
+    bool showGrid_ = true;
+    bool physicsPopupOpen_ = false;
     bool sceneDirty_ = false;
     bool openSaveAsModal_ = false;
     float snapTranslate_ = 0.25F;
@@ -2798,8 +5172,34 @@ class EditorApp final : public onora::Application {
     float previewCamSpeed_ = 3.5F;
 
     GizmoTool activeTool_ = GizmoTool::Move;
+    GreyboxShape greyboxShape_ = GreyboxShape::None;
+    bool greyboxDragging_ = false;
+    glm::vec3 greyboxAnchor_{0.0F};
+    glm::vec3 greyboxCurrent_{0.0F};
+    float greyboxBaseY_ = 0.0F;
+    float greyboxHeight_ = 3.0F;
+    float greyboxGrid_ = 1.0F;
+    bool openingDragging_ = false;
+    onora::Entity openingWall_ = onora::Entity::null();
+    int openingNormalAxis_ = 0;
+    int openingNormalSign_ = 1;
+    int openingHorizAxis_ = 2;
+    float openingPlaneCoord_ = 0.0F;
+    glm::vec3 openingStartLocal_{0.0F};
+    glm::vec3 openingCurrentLocal_{0.0F};
+    glm::vec3 openingWallPosition_{0.0F};
+    glm::vec3 openingWallScale_{1.0F};
+    glm::vec3 openingWallRotationDeg_{0.0F};
+    glm::mat4 openingWallRot_{1.0F};
+    glm::mat4 openingWallInvRot_{1.0F};
+    int openingSerial_ = 1;
+    bool boxSelecting_ = false;
+    bool boxSelectAdd_ = false;
+    ImVec2 boxSelectStart_{};
+    ImVec2 boxSelectCurrent_{};
     SelectionKind selectionKind_ = SelectionKind::Entity;
     onora::Entity selectedEntity_ = onora::Entity::null();
+    std::vector<onora::Entity> selectedEntities_;
     std::array<char, 128> searchBuf_{};
     std::array<char, 128> customScriptBuf_{};
     std::array<char, 256> saveAsBuf_{};
@@ -2810,6 +5210,27 @@ class EditorApp final : public onora::Application {
     bool gizmoEditing_ = false;
     bool gizmoDirty_ = false;
     onora::SceneData gizmoBefore_{};
+    bool resizeDragging_ = false;
+    bool resizeDirty_ = false;
+    onora::Entity resizeEntity_ = onora::Entity::null();
+    int resizeAxis_ = 0;
+    int resizeSide_ = 1;
+    glm::vec3 resizeAxisWorld_{0.0F};
+    glm::vec3 resizeStartHandle_{0.0F};
+    glm::vec3 resizeStartPosition_{0.0F};
+    glm::vec3 resizeStartScale_{1.0F};
+    glm::vec3 resizeLocalMin_{0.0F};
+    glm::vec3 resizeLocalMax_{0.0F};
+    onora::SceneData resizeBefore_{};
+    std::unordered_map<std::string, std::pair<glm::vec3, glm::vec3>> resizeBoundsCache_;
+    std::string resizeBoundsScenePath_;
+    struct ResizeSnapPlane {
+        float coord = 0.0F;
+        std::string label;
+    };
+    std::vector<ResizeSnapPlane> resizeSnapPlanes_;
+    float resizeStartFixedProj_ = 0.0F;
+    std::string resizeSnapLabel_ = "Free";
 
     bool inspectorEditing_ = false;
     bool inspectorDirty_ = false;

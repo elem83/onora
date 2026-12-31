@@ -23,6 +23,8 @@ struct PickResult {
     SelectionKind kind = SelectionKind::Entity;
     Entity entity = Entity::null();
     float distance = 0.0F;
+    glm::vec3 point{0.0F};
+    glm::vec3 normal{0.0F, 1.0F, 0.0F};
 };
 
 void screenPointToWorldRay(ImVec2 screenPos, ImVec2 viewportOrigin, ImVec2 viewportSize, const blutmond::Camera& camera,
@@ -33,6 +35,7 @@ void screenPointToWorldRay(ImVec2 screenPos, ImVec2 viewportOrigin, ImVec2 viewp
 
 void drawViewportWireframes(ImDrawList* dl, ImVec2 viewportOrigin, ImVec2 viewportSize, const blutmond::Camera& camera,
                             const World& world, Entity selectedEntity, SelectionKind selectionKind,
-                            bool drawAllColliders);
+                            bool drawAllColliders, const Entity* selectedEntities = nullptr,
+                            size_t selectedEntityCount = 0, bool drawGrid = true);
 
 }  // namespace onora::editor

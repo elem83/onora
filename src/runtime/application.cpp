@@ -977,6 +977,9 @@ auto Application::runStandalone() -> int {
             blutmond::writePng(config_.screenshotPath, dev->extent(), rgba);
         }
     }
+    if (std::getenv("ONORA_PRINT_GPU_TIMERS") != nullptr) {
+        runtime_->renderer().printGpuTimers();
+    }
     onShutdown();
     return 0;
 }
@@ -1079,7 +1082,7 @@ auto Application::runEditor() -> int {
                 .view = targetView,
                 .layout = gfx::ImageState::ColorAttachment,
                 .loadOp = gfx::LoadOp::Clear,
-                .clear = gfx::ClearValue::fromFloat({0.043F, 0.043F, 0.051F, 1.0F})}},
+                .clear = gfx::ClearValue::fromFloat({0.024F, 0.024F, 0.027F, 1.0F})}},
             .colorAttachmentCount = 1,
         };
         frame.encoder->beginRendering(renderingInfo);
@@ -1120,6 +1123,9 @@ auto Application::runEditor() -> int {
                           ed.offscreenExtent, blutmond::kLdrFormat, rgba)) {
             blutmond::writePng(config_.screenshotPath, ed.offscreenExtent, rgba);
         }
+    }
+    if (std::getenv("ONORA_PRINT_GPU_TIMERS") != nullptr) {
+        ed.runtime->renderer().printGpuTimers();
     }
     onShutdown();
     return 0;
@@ -1229,7 +1235,7 @@ auto Application::runEditor() -> int {
                 .view = targetView,
                 .layout = gfx::ImageState::ColorAttachment,
                 .loadOp = gfx::LoadOp::Clear,
-                .clear = gfx::ClearValue::fromFloat({0.043F, 0.043F, 0.051F, 1.0F})}},
+                .clear = gfx::ClearValue::fromFloat({0.024F, 0.024F, 0.027F, 1.0F})}},
             .colorAttachmentCount = 1,
         };
         frame.encoder->beginRendering(renderingInfo);
@@ -1268,6 +1274,9 @@ auto Application::runEditor() -> int {
                           ed.offscreenExtent, blutmond::kLdrFormat, rgba)) {
             blutmond::writePng(config_.screenshotPath, ed.offscreenExtent, rgba);
         }
+    }
+    if (std::getenv("ONORA_PRINT_GPU_TIMERS") != nullptr) {
+        ed.runtime->renderer().printGpuTimers();
     }
     onShutdown();
     return 0;

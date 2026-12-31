@@ -1,4 +1,5 @@
 #include "runtime/runtime.hpp"
+#include "runtime/mesh_primitives.hpp"
 #include "runtime/materials/compiler.hpp"
 #include "runtime/materials/serialization.hpp"
 
@@ -253,6 +254,9 @@ Runtime::AdoptedState::AdoptedState(const blutmond::ContextConfig& cfg)
 
 Runtime::Runtime(const RuntimeConfig& config) : textures_(config.textures) {
     settings_ = std::make_unique<blutmond::Settings>(blutmond::defaultSettings());
+    if (std::getenv("ONORA_PRINT_GPU_TIMERS") != nullptr) {
+        settings_->gpuTiming = true;
+    }
     settings_->maxTextureSize = config.textures.maxSize;
     settings_->taa = config.taa;
 
@@ -307,12 +311,21 @@ Runtime::Runtime(const RuntimeConfig& config) : textures_(config.textures) {
 
     if (!config.initialScene.empty()) {
         if (!loadScene(config.initialScene)) {
-            panic("failed to load initial scene");
+            const std::string initialError = lastLoadError_;
+            std::println(stderr, "onora: failed to load initial scene '{}'; starting with an empty scene",
+                         config.initialScene.string());
+            SceneData empty;
+            empty.name = "Empty";
+            if (!applySceneData(empty, true)) {
+                panic("failed to initialise empty scene");
+            }
+            lastLoadError_ = initialError;
         }
     }
 }
 
 Runtime::~Runtime() {
+    cancelPhysicsRebuild();
     stopScripts();
     unloadGameModule();
     physics_.clear();
@@ -341,6 +354,9 @@ auto Runtime::textureLoadSettings() const -> blutmond::SceneLoadSettings {
     load.compressTextures = textures_.compressed;
     load.textureCacheDir = textures_.cacheDir;
     load.allowTextureEncode = textures_.allowRuntimeEncode;
+    load.customCpuSceneLoader = [](const std::filesystem::path& path, std::string& error) {
+        return loadBuiltinCpuScene(path, error);
+    };
     return load;
 }
 
@@ -1128,9 +1144,15 @@ auto Runtime::createMaterialInstance(const std::string_view parentName, const st
 }
 
 void Runtime::pollShaders() {
-    if (!view_) {
+    if (!view_ || physicsBuildPending_) {
         return;
     }
+    const auto pollNow = std::chrono::steady_clock::now();
+    if (lastShaderPoll_.time_since_epoch().count() != 0 &&
+        pollNow - lastShaderPoll_ < std::chrono::milliseconds(500)) {
+        return;
+    }
+    lastShaderPoll_ = pollNow;
     bool changed = false;
     auto check = [&](const std::string& path) {
         if (path.empty()) {
@@ -1177,7 +1199,11 @@ void Runtime::pollShaders() {
         reloadMaterialAssets();
         changed = true;
     }
-    if (frameCount_ % 30 == 0) {
+    const bool scanMaterialDirs =
+        lastMaterialDirScan_.time_since_epoch().count() == 0 ||
+        pollNow - lastMaterialDirScan_ >= std::chrono::seconds(2);
+    if (scanMaterialDirs) {
+        lastMaterialDirScan_ = pollNow;
         std::vector<std::filesystem::path> currentFiles;
         std::error_code ec;
         if (std::filesystem::is_directory("assets/materials", ec)) {
@@ -1344,9 +1370,11 @@ void Runtime::unloadGameModule() {
 
 auto Runtime::loadScene(const std::filesystem::path& path) -> bool {
     if (!std::filesystem::exists(path)) {
-        std::println(stderr, "onora: scene file not found: {}", path.string());
+        lastLoadError_ = std::format("scene file not found: {}", path.string());
+        std::println(stderr, "onora: {}", lastLoadError_);
         return false;
     }
+    cancelPhysicsRebuild();
     stopScripts();
     physics_.clear();
     physicsActive_ = false;
@@ -1362,6 +1390,7 @@ auto Runtime::loadScene(const std::filesystem::path& path) -> bool {
 }
 
 auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -> bool {
+    lastLoadError_.clear();
     stopScripts();
     stopPhysics();
     pendingDestroyEntities_.clear();
@@ -1384,8 +1413,9 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
             if (ent.asset.empty()) {
                 continue;
             }
-            if (!std::filesystem::exists(ent.asset)) {
-                std::println(stderr, "onora: entity '{}' asset not found: {}", ent.name, ent.asset);
+            if (!std::filesystem::exists(ent.asset) && !isBuiltinMeshAsset(ent.asset)) {
+                lastLoadError_ = std::format("entity '{}' asset not found: {}", ent.name, ent.asset);
+                std::println(stderr, "onora: {}", lastLoadError_);
                 return false;
             }
             if (!assetToSubscene.contains(ent.asset)) {
@@ -1393,9 +1423,15 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
                 uniqueAssets.push_back(ent.asset);
             }
         }
-
+        for (const char* builtin : {kGreyboxBoxAsset, kGreyboxRampAsset}) {
+            if (!assetToSubscene.contains(builtin)) {
+                assetToSubscene[builtin] = uniqueAssets.size();
+                uniqueAssets.push_back(builtin);
+            }
+        }
         if (uniqueAssets.empty()) {
-            std::println(stderr, "onora: scene '{}' has no mesh entities", data.name);
+            lastLoadError_ = std::format("scene '{}' has no mesh entities", data.name);
+            std::println(stderr, "onora: {}", lastLoadError_);
             return false;
         }
 
@@ -1521,6 +1557,7 @@ auto Runtime::applySceneData(const SceneData& data, const bool forceReloadGpu) -
 auto Runtime::loadStructuredScene(const std::filesystem::path& path) -> bool {
     auto parsed = loadSceneFile(path);
     if (!parsed) {
+        lastLoadError_ = parsed.error();
         std::println(stderr, "onora: {}", parsed.error());
         return false;
     }
@@ -1536,7 +1573,8 @@ auto Runtime::loadRawGltfScene(const std::filesystem::path& path) -> bool {
     blutmond::SceneLoadSettings load = textureLoadSettings();
     load.scene = path.string();
     if (scene_->load(load) == blutmond::LoadResult::Failed) {
-        std::println(stderr, "onora: failed to load scene: {}", path.string());
+        lastLoadError_ = std::format("failed to load scene: {}", path.string());
+        std::println(stderr, "onora: {}", lastLoadError_);
         return false;
     }
 
@@ -1926,7 +1964,7 @@ auto Runtime::spawnEntity(const SceneEntity& entity) -> Entity {
         }
         return created;
     }
-    if (!std::filesystem::exists(entity.asset)) {
+    if (!std::filesystem::exists(entity.asset) && !isBuiltinMeshAsset(entity.asset)) {
         return Entity::null();
     }
 
@@ -2184,7 +2222,11 @@ auto Runtime::screenPointToRay(const glm::vec2& screenPx, glm::vec3& outOrigin, 
     if (lenSq <= 1e-8F) {
         return false;
     }
+    outOrigin = view_->camera().position;
     outDir = delta / std::sqrt(lenSq);
+    if (glm::dot(outDir, view_->camera().forward()) < 0.0F) {
+        outDir = -outDir;
+    }
     return true;
 }
 
@@ -2209,6 +2251,40 @@ auto Runtime::worldToScreen(const glm::vec3& worldPos, glm::vec2& outPx) const -
     return ndc.z >= 0.0F && ndc.z <= 1.0F;
 }
 
+auto Runtime::meshLocalBounds(const std::string_view assetPath, glm::vec3& outMin, glm::vec3& outMax) const -> bool {
+    if (scene_ == nullptr || assetPath.empty()) {
+        return false;
+    }
+    const auto& assets = scene_->assets();
+    for (uint32_t i = 0; i < assets.capacity(); ++i) {
+        const auto* asset = assets.liveAt(i);
+        if (asset == nullptr || asset->path.string() != assetPath) {
+            continue;
+        }
+        bool any = false;
+        glm::vec3 mn{1.0e30F};
+        glm::vec3 mx{-1.0e30F};
+        for (const CpuEntity& ent : asset->cpu.entities) {
+            if (ent.meshGroupIndex >= asset->cpu.meshGroups.size()) {
+                continue;
+            }
+            const MeshInput& mesh = asset->cpu.meshGroups[ent.meshGroupIndex].mesh;
+            for (const float3& p : mesh.positions) {
+                const glm::vec3 wp = glm::vec3{ent.world * glm::vec4{p, 1.0F}};
+                mn = glm::min(mn, wp);
+                mx = glm::max(mx, wp);
+                any = true;
+            }
+        }
+        if (any) {
+            outMin = mn;
+            outMax = mx;
+            return true;
+        }
+    }
+    return false;
+}
+
 void Runtime::savePersistentBytes(const std::string_view key, std::vector<uint8_t> data) {
     persistentState_[std::string{key}] = std::move(data);
 }
@@ -2226,9 +2302,59 @@ void Runtime::clearPersistentState() {
 }
 
 void Runtime::rebuildPhysics() {
+    cancelPhysicsRebuild();
     physics_.rebuild(world_, scene_.get());
     physicsActive_ = true;
     fixedAccumulator_ = 0.0F;
+}
+
+void Runtime::startPhysicsRebuildAsync() {
+    if (physicsBuildPending_) {
+        return;
+    }
+    physicsBuildResult_ = std::make_unique<PhysicsWorld>();
+    physicsBuildDone_.store(false, std::memory_order_release);
+    physicsBuildPending_ = true;
+    physicsBuildStart_ = std::chrono::steady_clock::now();
+    PhysicsWorld* result = physicsBuildResult_.get();
+    physicsBuildThread_ = std::thread([this, result]() {
+        result->rebuild(world_, scene_.get());
+        physicsBuildDone_.store(true, std::memory_order_release);
+    });
+}
+
+void Runtime::pollPhysicsRebuild() {
+    if (!physicsBuildPending_ || !physicsBuildDone_.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (physicsBuildThread_.joinable()) {
+        physicsBuildThread_.join();
+    }
+    physics_.swap(*physicsBuildResult_);
+    physicsBuildResult_.reset();
+    physicsBuildPending_ = false;
+    physicsBuildDone_.store(false, std::memory_order_release);
+    physicsActive_ = true;
+    fixedAccumulator_ = 0.0F;
+}
+
+void Runtime::cancelPhysicsRebuild() {
+    if (!physicsBuildPending_) {
+        return;
+    }
+    if (physicsBuildThread_.joinable()) {
+        physicsBuildThread_.join();
+    }
+    physicsBuildResult_.reset();
+    physicsBuildPending_ = false;
+    physicsBuildDone_.store(false, std::memory_order_release);
+}
+
+auto Runtime::physicsRebuildElapsedSeconds() const -> double {
+    if (!physicsBuildPending_) {
+        return 0.0;
+    }
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - physicsBuildStart_).count();
 }
 
 void Runtime::stepSimulation(const float dt, const bool runScripts) {
@@ -2404,6 +2530,7 @@ void Runtime::resize(const gfx::Extent2D extent) {
     if (viewResources_) {
         viewResources_->resize(extent);
         scene_->afterResize();
+        view_->afterResize();
         return;
     }
     if (device_) {

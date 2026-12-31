@@ -41,7 +41,7 @@ auto parse(int argc, char** argv) -> Args {
 auto main(int argc, char** argv) -> int {
     const Args args = parse(argc, argv);
     if (args.help || args.inputs.empty()) {
-        std::println("usage: onora_cook <scene.gltf|dir>... [--cache-dir DIR] [--max-size N] [--prune-days N] [-v]");
+        std::println("usage: onora_cook <scene.gltf|scene.fbx|dir>... [--cache-dir DIR] [--max-size N] [--prune-days N] [-v]");
         return args.help ? 0 : 2;
     }
     return onora::cookAssetTree(args.inputs, args.options);

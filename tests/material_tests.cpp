@@ -348,6 +348,49 @@ void testVertexColor() {
 
 }  // namespace
 
+void testGeneratedPackMaterialCompiles() {
+    const std::string_view json = R"({
+    "version": 2,
+    "props": {
+      "blendMode": "opaque",
+      "shadingModel": "default_lit",
+      "twoSided": false
+    },
+    "nodes": [
+      { "guid": 1, "type": "TextureSampleParameter2D", "name": "Base Color Map", "parameter": "base_color_map", "group": "Surface", "texture": "assets/textures/moss/moss_basecolor.jpg", "srgb": true, "x": 40, "y": 40 },
+      { "guid": 2, "type": "TextureSampleParameter2D", "name": "Roughness Map", "parameter": "roughness_map", "group": "Surface", "texture": "assets/textures/moss/moss_roughness.jpg", "srgb": false, "x": 40, "y": 220 },
+      { "guid": 3, "type": "TextureSampleParameter2D", "name": "AO Map", "parameter": "ao_map", "group": "Surface", "texture": "assets/textures/moss/moss_ao.jpg", "srgb": false, "x": 40, "y": 400 },
+      { "guid": 4, "type": "TextureSampleParameter2D", "name": "Normal Map", "parameter": "normal_map", "group": "Surface", "texture": "assets/textures/moss/moss_normal.jpg", "srgb": false, "x": 40, "y": 580 },
+      { "guid": 5, "type": "Constant", "name": "Two", "x": 260, "y": 540, "values": [2.0] },
+      { "guid": 6, "type": "Multiply", "name": "NormScale", "x": 380, "y": 580 },
+      { "guid": 7, "type": "Constant", "name": "One", "x": 460, "y": 540, "values": [1.0] },
+      { "guid": 8, "type": "Subtract", "name": "NormUnpack", "x": 580, "y": 580 }
+    ],
+    "edges": [
+      { "fromGuid": 1, "fromPin": "RGB", "toGuid": 0, "toPin": "BaseColor" },
+      { "fromGuid": 2, "fromPin": "R", "toGuid": 0, "toPin": "Roughness" },
+      { "fromGuid": 3, "fromPin": "R", "toGuid": 0, "toPin": "AmbientOcclusion" },
+      { "fromGuid": 4, "fromPin": "RGB", "toGuid": 6, "toPin": "A" },
+      { "fromGuid": 5, "fromPin": "Value", "toGuid": 6, "toPin": "B" },
+      { "fromGuid": 6, "fromPin": "Out", "toGuid": 8, "toPin": "A" },
+      { "fromGuid": 7, "fromPin": "Value", "toGuid": 8, "toPin": "B" },
+      { "fromGuid": 8, "fromPin": "Out", "toGuid": 0, "toPin": "Normal" }
+    ]
+  })";
+    auto parsed = parseMaterialGraph(json);
+    check(parsed.has_value(), "generated material parses");
+    if (!parsed) {
+        return;
+    }
+    auto compiled = compileMaterialGraph(*parsed);
+    check(compiled.has_value(), "generated material compiles");
+    if (!compiled) {
+        return;
+    }
+    check(compiled->textures.size() == 4, "generated material exposes 4 texture params");
+    check(compiled->source.find("albedo") != std::string::npos, "generated material writes albedo");
+}
+
 int main() {
     testCatalog();
     testValidGraph();
@@ -365,6 +408,7 @@ int main() {
     testNormalFromHeight();
     testMaterialLayerLibrary();
     testVertexColor();
+    testGeneratedPackMaterialCompiles();
     std::printf("%s (%d failures)\n", failures == 0 ? "ALL PASS" : "FAILURES", failures);
     return failures == 0 ? 0 : 1;
 }

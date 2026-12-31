@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <blutmond.hpp>
+#include <cctype>
 #include <format>
 #include <print>
 #include <system_error>
@@ -11,8 +12,11 @@ namespace onora {
 namespace {
 
 auto isSceneFile(const std::filesystem::path& path) -> bool {
-    const std::string ext = path.extension().string();
-    return ext == ".gltf" || ext == ".glb";
+    std::string ext = path.extension().string();
+    for (char& ch : ext) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return ext == ".gltf" || ext == ".glb" || ext == ".fbx";
 }
 
 // expands directories recursively; files are taken as-is. results are sorted so a cook is reproducible.
@@ -35,7 +39,7 @@ void collectScenes(const std::filesystem::path& input, std::vector<std::string>&
         out.push_back(input.string());
         return;
     }
-    std::println(stderr, "onora_cook: skipping '{}': not a .gltf or .glb", input.string());
+    std::println(stderr, "onora_cook: skipping '{}': not a .gltf, .glb, or .fbx", input.string());
 }
 
 }  // namespace
